@@ -1,0 +1,171 @@
+# Freelancy — Productivity, Project & Visit Workspace
+
+Freelancy is a full-stack productivity web application for managing **Full-time** and **Freelance** work by project. It combines task planning & deadlines, calendar synchronization (Google Calendar & Microsoft Outlook), customer visit scheduling with automatic IDR travel expense tracking, project budget monitoring, daily work logs, filtered reports, automated alerts, and local username/password access control.
+
+---
+
+## Core Features
+
+- **Projects & Tasks:** Organize Full-time and Freelance projects with custom **Project Codes**, statuses (`active`, `on_hold`, `completed`, `archived` with archive visibility toggle), task priorities, planned work dates, and deadline dates.
+- **Calendar Timeline:** Interactive monthly timeline displaying planned do-dates, task deadlines, scheduled customer visits, and live events synced from Google Calendar and/or Microsoft Outlook.
+- **Customer Visits & Auto-Synced Travel Costs (IDR):** Schedule customer visits (date, time, location, purpose) and select transport mode (**Car** or **Motorcycle**) with gas/oil and toll costs in Indonesian Rupiah (`Rp`). Visit travel expenses automatically sync to the linked project's budget and appear on the calendar, with weekly and monthly (past & upcoming) travel spend summaries.
+- **Budgets & Expenses:** Track spending against project budget caps across categories (`software`, `hardware`, `contractor`, `travel`, `marketing`, `operations`, `other`) with automated budget warning alerts.
+- **Daily Work Log & Reports:** Quick **Daily Entry** capture from the top bar, progress tracking (`doing` / `done`), and filtered reporting by **Work Track** (Full-time / Freelance), **Project**, and date range with **CSV**, **JSON**, **ICS calendar**, and **Print/PDF** exports.
+- **Settings & Calendar Integrations:** Dedicated **Settings** menu for signing in to **Google Calendar** and **Microsoft Outlook**, toggling auto-sync defaults, configuring deadline/budget alert rules, and changing your account password.
+- **Local Authentication & Access Management:** Username/password sign-in gate with a one-time first-run administrator setup and an **Access & Users** management console to create users, reset passwords, disable accounts, and authorize specific roles (`Admin`, `Member`, `Viewer`) and workspace menus.
+
+---
+
+## Tech Stack
+
+- **Frontend:** React 19, TypeScript, Vite, Tailwind CSS v4, Lucide Icons
+- **Backend:** Express (`server.ts`) handling local authentication, role/menu authorization, and Microsoft Outlook OAuth / Graph API proxying
+- **Google Calendar:** Firebase Authentication + Google Calendar API (`calendar.events` scope)
+
+---
+
+## Prerequisites
+
+- **Node.js** `v22.18+` recommended (for native `node server.ts` execution in production), or **Node.js `v20+`** using `tsx`
+- **npm** (or **bun**)
+
+---
+
+## Step-by-Step Local Deployment Guide
+
+### 1. Install Dependencies
+
+From the project root directory:
+
+```bash
+npm install
+```
+
+### 2. Configure Environment Variables
+
+Copy `.env.example` to `.env`:
+
+```bash
+cp .env.example .env
+```
+
+Edit `.env` for local usage:
+
+```env
+# Port for the Express + Vite server (default: 3000)
+PORT=3000
+
+# Base URL where the app runs locally (used for Outlook OAuth callback)
+APP_URL="http://localhost:3000"
+
+# Optional: Set a fixed administrator account via environment variables.
+# Leave blank to use the interactive First-Run Admin Setup screen instead.
+LOCAL_ADMIN_USERNAME=""
+LOCAL_ADMIN_PASSWORD=""
+
+# Optional: Required only if enabling Microsoft Outlook email & calendar sync
+OUTLOOK_CLIENT_ID=""
+OUTLOOK_CLIENT_SECRET=""
+OUTLOOK_TENANT_ID="common"
+```
+
+> **Note:** Never commit `.env` or `.data/` to version control (both are already listed in `.gitignore`).
+
+### 3. Run Locally in Development Mode
+
+Start the Express backend with Vite middleware attached on port `3000`:
+
+```bash
+npm run dev
+```
+
+Open your browser to:
+
+```text
+http://localhost:3000
+```
+
+### 4. Build & Run Locally in Production Mode
+
+To verify TypeScript types, build the optimized frontend bundle into `dist/`, and serve it from the Express server:
+
+1. **Run type checking:**
+   ```bash
+   npm run lint
+   ```
+
+2. **Build the production frontend assets:**
+   ```bash
+   npm run build
+   ```
+
+3. **Start the production server:**
+   - On **Node.js v22.18+** (or v23+):
+     ```bash
+     NODE_ENV=production npm start
+     ```
+   - On **Node.js v20 – v22.17** (or if TypeScript stripping is unavailable in your Node version):
+     ```bash
+     NODE_ENV=production npx tsx server.ts
+     ```
+
+4. Open `http://localhost:3000` in your browser.
+
+---
+
+## Initial Login & User Access Setup
+
+1. On your first visit to `http://localhost:3000` (when `LOCAL_ADMIN_PASSWORD` is left empty), you will see the **Create Administrator Account** setup form.
+2. Enter a **Display Name**, **Username** (`3–32` characters: letters, numbers, `.`, `_`, `-`), and **Password** (minimum `6` characters).
+3. Submitting creates the primary `admin` account and signs you into the workspace.
+4. Open **Access & Users** in the left sidebar at any time to:
+   - Create additional local user accounts
+   - Assign roles:
+     - **Admin:** Full access to all workspace views and user management
+     - **Member:** Standard read/write access with customizable menu permissions
+     - **Viewer:** Read-only access (create, edit, and delete actions are disabled)
+   - Authorize or restrict specific sidebar menus per user
+   - Reset passwords or disable/re-enable accounts
+
+---
+
+## Optional: Local Setup for Google & Outlook Calendars
+
+All **Sign in with Google** and **Sign in with Outlook** buttons are located inside **Settings** in the sidebar.
+
+### Microsoft Outlook Email & Calendar (Local)
+1. Open the [Microsoft Entra admin center](https://entra.microsoft.com/) -> **App registrations** -> **New registration**.
+2. Add a **Web** redirect URI for local deployment:
+   ```text
+   http://localhost:3000/auth/outlook/callback
+   ```
+3. Under **API permissions**, add Microsoft Graph delegated permissions:
+   - `User.Read`
+   - `Calendars.ReadWrite`
+   - `openid`, `profile`, `email`, `offline_access`
+4. Create a client secret under **Certificates & secrets** and set `OUTLOOK_CLIENT_ID` and `OUTLOOK_CLIENT_SECRET` in your `.env` file.
+5. Restart the server and sign in from **Settings -> Calendar & Email Connections**.
+
+### Google Calendar (Local)
+- Google Calendar sign-in uses the Firebase client config in `firebase-applet-config.json`.
+- If running on a custom local hostname/port, ensure `localhost` is listed under **Firebase Console -> Authentication -> Settings -> Authorized domains** and that Google Calendar API (`https://www.googleapis.com/auth/calendar.events`) is enabled in the linked Google Cloud project.
+
+---
+
+## Available Scripts
+
+| Command | Description |
+| :--- | :--- |
+| `npm run dev` | Starts `server.ts` via `tsx` with Vite dev middleware on port `3000` |
+| `npm run build` | Builds frontend production assets to `dist/` |
+| `npm start` | Starts `server.ts` with `node` (set `NODE_ENV=production` to serve `dist/`) |
+| `npm run lint` | Runs TypeScript compiler check (`tsc --noEmit`) |
+| `npm run clean` | Removes `dist/` and compiled build artifacts |
+
+---
+
+## Data Storage & Security Notes
+
+- **Local User Accounts (`.data/users.json`):** Created automatically on the server when the first admin is initialized. Passwords are stored exclusively as per-user salted hashes—never plaintext.
+- **Session Tokens:** Local workspace and Outlook session tokens, as well as Google Calendar access tokens, are kept strictly in server/browser memory and are never persisted to `localStorage` or `sessionStorage`.
+- **Workspace Data:** Projects, tasks, customer visits, expenses, and daily work logs are stored locally in the browser (`localStorage`) and can be exported anytime via **Work Log & Reports** (`CSV`, `JSON`) or **Calendar Timeline** (`.ICS`).
