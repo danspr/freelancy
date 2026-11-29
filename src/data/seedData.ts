@@ -1,0 +1,342 @@
+import {
+  CustomerVisit,
+  Expense,
+  NotificationSettings,
+  Project,
+  Task,
+  WorkLog,
+} from '../types';
+import { addDaysISO, getTodayISO } from '../utils/format';
+
+export interface WorkspaceState {
+  projects: Project[];
+  tasks: Task[];
+  expenses: Expense[];
+  visits: CustomerVisit[];
+  workLogs: WorkLog[];
+  settings: NotificationSettings;
+  dismissedAlertIds: string[];
+}
+
+export const STORAGE_KEY = 'freelancy_workspace_v1';
+
+export function createInitialWorkspaceState(): WorkspaceState {
+  const today = getTodayISO();
+
+  const projects: Project[] = [
+    {
+      id: 'proj_ft_platform',
+      code: 'FT-101',
+      name: 'Q4 Core Billing Migration',
+      clientOrDept: 'Internal Platform Team',
+      track: 'fulltime',
+      status: 'active',
+      budgetLimit: 24000000,
+      description: 'Migrate recurring subscription invoicing and audit logging for full-time engineering sprint.',
+      startDate: addDaysISO(today, -14),
+      targetEndDate: addDaysISO(today, 18),
+      accentColor: '#2563eb',
+      createdAt: new Date().toISOString(),
+    },
+    {
+      id: 'proj_fl_fintech',
+      code: 'FL-201',
+      name: 'Kestrel Wealth Portal Redesign',
+      clientOrDept: 'Kestrel Advisory (Freelance)',
+      track: 'freelance',
+      status: 'active',
+      budgetLimit: 12000000,
+      description: 'Client-facing portfolio dashboard, responsive design system, and interactive chart components.',
+      startDate: addDaysISO(today, -10),
+      targetEndDate: addDaysISO(today, 12),
+      accentColor: '#0d9488',
+      createdAt: new Date().toISOString(),
+    },
+    {
+      id: 'proj_fl_brand',
+      code: 'FL-202',
+      name: 'Northwind Studio Booking Flow',
+      clientOrDept: 'Northwind Creative',
+      track: 'freelance',
+      status: 'active',
+      budgetLimit: 6500000,
+      description: 'Custom scheduling flow and automated invoice triggers for photography studio client.',
+      startDate: addDaysISO(today, -5),
+      targetEndDate: addDaysISO(today, 22),
+      accentColor: '#d97706',
+      createdAt: new Date().toISOString(),
+    },
+  ];
+
+  const tasks: Task[] = [
+    {
+      id: 'task_1',
+      projectId: 'proj_ft_platform',
+      title: 'Finalize webhook idempotency tests',
+      notes: 'Verify retry backoff and duplicate invoice prevention across staging environments.',
+      priority: 'urgent',
+      status: 'in_progress',
+      planDate: today,
+      deadlineDate: addDaysISO(today, 1),
+      createdAt: new Date().toISOString(),
+    },
+    {
+      id: 'task_2',
+      projectId: 'proj_ft_platform',
+      title: 'Production rollout checklist & runbook',
+      notes: 'Prepare rollback triggers and coordinate release window with ops.',
+      priority: 'high',
+      status: 'todo',
+      planDate: addDaysISO(today, 2),
+      deadlineDate: addDaysISO(today, 5),
+      createdAt: new Date().toISOString(),
+    },
+    {
+      id: 'task_3',
+      projectId: 'proj_fl_fintech',
+      title: 'Deliver interactive asset allocation view',
+      notes: 'Complete mobile breakpoints and export CSV button for client review.',
+      priority: 'high',
+      status: 'in_progress',
+      planDate: today,
+      deadlineDate: addDaysISO(today, 2),
+      createdAt: new Date().toISOString(),
+    },
+    {
+      id: 'task_4',
+      projectId: 'proj_fl_fintech',
+      title: 'Client UAT feedback pass & sign-off',
+      notes: 'Walk through staging deployment with Kestrel stakeholders.',
+      priority: 'medium',
+      status: 'todo',
+      planDate: addDaysISO(today, 4),
+      deadlineDate: addDaysISO(today, 7),
+      createdAt: new Date().toISOString(),
+    },
+    {
+      id: 'task_5',
+      projectId: 'proj_fl_brand',
+      title: 'Setup deposit checkout & calendar slots',
+      notes: 'Connect booking form validation and studio availability rules.',
+      priority: 'medium',
+      status: 'todo',
+      planDate: addDaysISO(today, 1),
+      deadlineDate: addDaysISO(today, 4),
+      createdAt: new Date().toISOString(),
+    },
+    {
+      id: 'task_6',
+      projectId: 'proj_ft_platform',
+      title: 'Archive legacy tax calculation scripts',
+      notes: 'Completed during sprint kickoff.',
+      priority: 'low',
+      status: 'done',
+      planDate: addDaysISO(today, -6),
+      deadlineDate: addDaysISO(today, -3),
+      createdAt: new Date().toISOString(),
+      completedAt: addDaysISO(today, -3),
+    },
+  ];
+
+  const expenses: Expense[] = [
+    {
+      id: 'exp_1',
+      projectId: 'proj_ft_platform',
+      title: 'Staging Load-Testing Cluster',
+      category: 'software',
+      amount: 4200000,
+      date: addDaysISO(today, -8),
+      notes: 'Cloud test runner hours for billing stress test.',
+      createdAt: new Date().toISOString(),
+    },
+    {
+      id: 'exp_2',
+      projectId: 'proj_ft_platform',
+      title: 'API Monitoring & Alerting Add-on',
+      category: 'operations',
+      amount: 2900000,
+      date: addDaysISO(today, -3),
+      notes: 'Monthly observability allocation for migration window.',
+      createdAt: new Date().toISOString(),
+    },
+    {
+      id: 'exp_3',
+      projectId: 'proj_fl_fintech',
+      title: 'UI Icon & Financial Charting License',
+      category: 'software',
+      amount: 3400000,
+      date: addDaysISO(today, -7),
+      notes: 'Commercial seat license for Kestrel portal.',
+      createdAt: new Date().toISOString(),
+    },
+    {
+      id: 'exp_4',
+      projectId: 'proj_fl_fintech',
+      title: 'Freelance QA & Accessibility Audit',
+      category: 'contractor',
+      amount: 6800000,
+      date: addDaysISO(today, -2),
+      notes: 'WCAG AA audit & cross-browser pass (brings project near budget limit).',
+      createdAt: new Date().toISOString(),
+    },
+    {
+      id: 'exp_5',
+      projectId: 'proj_fl_brand',
+      title: 'Studio Domain & SSL Provisioning',
+      category: 'operations',
+      amount: 1450000,
+      date: addDaysISO(today, -4),
+      notes: 'Annual registration and DNS setup.',
+      createdAt: new Date().toISOString(),
+    },
+    {
+      id: 'exp_visit_1',
+      projectId: 'proj_fl_fintech',
+      title: 'Customer Visit: Kestrel Advisory HQ (Car)',
+      category: 'travel',
+      amount: 225000,
+      date: addDaysISO(today, -3),
+      notes: 'Gas/Oil: Rp 150.000 · Toll: Rp 75.000 · Financial District Office',
+      linkedVisitId: 'visit_1',
+      createdAt: new Date().toISOString(),
+    },
+    {
+      id: 'exp_visit_2',
+      projectId: 'proj_fl_brand',
+      title: 'Customer Visit: Northwind Studio (Motorcycle)',
+      category: 'travel',
+      amount: 45000,
+      date: addDaysISO(today, 2),
+      notes: 'Gas/Oil: Rp 45.000 · Toll: Rp 0 · Westside Studio Loft',
+      linkedVisitId: 'visit_2',
+      createdAt: new Date().toISOString(),
+    },
+  ];
+
+  const visits: CustomerVisit[] = [
+    {
+      id: 'visit_1',
+      projectId: 'proj_fl_fintech',
+      customerName: 'Kestrel Advisory HQ',
+      location: 'Financial District Office',
+      visitDate: addDaysISO(today, -3),
+      visitTime: '10:30',
+      purpose: 'Portfolio design review & stakeholder feedback session',
+      status: 'completed',
+      vehicleType: 'car',
+      gasCost: 150000,
+      tollCost: 75000,
+      linkedExpenseId: 'exp_visit_1',
+      createdAt: new Date().toISOString(),
+    },
+    {
+      id: 'visit_2',
+      projectId: 'proj_fl_brand',
+      customerName: 'Northwind Studio',
+      location: 'Westside Studio Loft',
+      visitDate: addDaysISO(today, 2),
+      visitTime: '14:00',
+      purpose: 'On-site booking terminal & deposit flow walkthrough',
+      status: 'scheduled',
+      vehicleType: 'motorcycle',
+      gasCost: 45000,
+      tollCost: 0,
+      linkedExpenseId: 'exp_visit_2',
+      createdAt: new Date().toISOString(),
+    },
+  ];
+
+  const workLogs: WorkLog[] = [
+    {
+      id: 'log_1',
+      projectId: 'proj_ft_platform',
+      title: 'Debugged invoice retry race condition in staging',
+      status: 'done',
+      date: today,
+      durationMinutes: 135,
+      notes: 'Isolated lock contention on concurrent webhook deliveries.',
+      createdAt: new Date().toISOString(),
+    },
+    {
+      id: 'log_2',
+      projectId: 'proj_fl_fintech',
+      title: 'Refining portfolio breakdown table & CSV export',
+      status: 'doing',
+      date: today,
+      durationMinutes: 90,
+      notes: 'Aligning tabular numerals across mobile and desktop viewports.',
+      createdAt: new Date().toISOString(),
+    },
+    {
+      id: 'log_3',
+      title: 'Weekly inbox triage & freelance tax receipt organization',
+      status: 'done',
+      date: addDaysISO(today, -1),
+      durationMinutes: 45,
+      notes: 'Standalone admin routine.',
+      createdAt: new Date().toISOString(),
+    },
+  ];
+
+  return {
+    projects,
+    tasks,
+    expenses,
+    visits,
+    workLogs,
+    settings: {
+      deadlineLeadDays: 3,
+      budgetWarningPercent: 80,
+      autoSyncGoogleCalendar: true,
+      autoSyncOutlookCalendar: true,
+      browserNotificationsEnabled: false,
+    },
+    dismissedAlertIds: [],
+  };
+}
+
+export function loadWorkspaceState(): WorkspaceState {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) {
+      const initial = createInitialWorkspaceState();
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(initial));
+      return initial;
+    }
+    const parsed = JSON.parse(raw) as Partial<WorkspaceState>;
+    const fallback = createInitialWorkspaceState();
+    const loadedProjects = Array.isArray(parsed.projects)
+      ? parsed.projects.map((p, idx) => ({
+          ...p,
+          code:
+            p.code && p.code.trim()
+              ? p.code
+              : `${p.track === 'fulltime' ? 'FT' : 'FL'}-${101 + idx}`,
+        }))
+      : fallback.projects;
+    return {
+      projects: loadedProjects,
+      tasks: Array.isArray(parsed.tasks) ? parsed.tasks : fallback.tasks,
+      expenses: Array.isArray(parsed.expenses) ? parsed.expenses : fallback.expenses,
+      visits: Array.isArray(parsed.visits) ? parsed.visits : fallback.visits,
+      workLogs: Array.isArray(parsed.workLogs) ? parsed.workLogs : fallback.workLogs,
+      settings: {
+        ...fallback.settings,
+        ...(parsed.settings || {}),
+      },
+      dismissedAlertIds: Array.isArray(parsed.dismissedAlertIds)
+        ? parsed.dismissedAlertIds
+        : [],
+    };
+  } catch {
+    return createInitialWorkspaceState();
+  }
+}
+
+export function saveWorkspaceState(state: WorkspaceState): void {
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+  } catch (err) {
+    console.error('Failed to save workspace state:', err);
+  }
+}

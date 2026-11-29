@@ -1,0 +1,582 @@
+import React, { useState } from 'react';
+import { User } from 'firebase/auth';
+import {
+  Bell,
+  Calendar,
+  KeyRound,
+  LogOut,
+  RefreshCw,
+  Shield,
+} from 'lucide-react';
+import {
+  LocalUser,
+  NotificationSettings,
+  OutlookUser,
+  WorkspaceSection,
+} from '../types';
+import { changeOwnPassword } from '../services/localAuth';
+import { GoogleSignInButton } from './GoogleSignInButton';
+import { MicrosoftSignInButton } from './MicrosoftSignInButton';
+
+interface SettingsViewProps {
+  currentUser: LocalUser;
+  googleUser: User | null;
+  googleConnected: boolean;
+  isGoogleLoggingIn: boolean;
+  onGoogleSignIn: () => void;
+  onGoogleSignOut: () => void;
+  onRefreshGoogleEvents: () => void;
+  outlookUser: OutlookUser | null;
+  outlookConnected: boolean;
+  isOutlookLoggingIn: boolean;
+  outlookConfigured: boolean;
+  outlookRedirectUri: string;
+  onOutlookSignIn: () => void;
+  onOutlookSignOut: () => void;
+  onRefreshOutlookEvents: () => void;
+  isSyncingCalendar: boolean;
+  calendarStatusMessage: string | null;
+  settings: NotificationSettings;
+  onUpdateSettings: (next: Partial<NotificationSettings>) => void;
+  onLogout: () => void;
+  onOpenUsersAccess?: () => void;
+}
+
+const SECTION_NAMES: Record<WorkspaceSection, string> = {
+  dashboard: 'Dashboard',
+  projects: 'Projects & Tasks',
+  calendar: 'Calendar Timeline',
+  visits: 'Customer Visits',
+  budgets: 'Budgets & Expenses',
+  logs: 'Work Log & Reports',
+  settings: 'Settings',
+  users: 'Access & Users',
+};
+
+export const SettingsView: React.FC<SettingsViewProps> = ({
+  currentUser,
+  googleUser,
+  googleConnected,
+  isGoogleLoggingIn,
+  onGoogleSignIn,
+  onGoogleSignOut,
+  onRefreshGoogleEvents,
+  outlookUser,
+  outlookConnected,
+  isOutlookLoggingIn,
+  outlookConfigured,
+  outlookRedirectUri,
+  onOutlookSignIn,
+  onOutlookSignOut,
+  onRefreshOutlookEvents,
+  isSyncingCalendar,
+  calendarStatusMessage,
+  settings,
+  onUpdateSettings,
+  onLogout,
+  onOpenUsersAccess,
+}) => {
+  const [currentPassword, setCurrentPassword] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmNewPassword, setConfirmNewPassword] = useState('');
+  const [passwordStatus, setPasswordStatus] = useState<{
+    type: 'success' | 'error';
+    text: string;
+  } | null>(null);
+  const [savingPassword, setSavingPassword] = useState(false);
+
+  const isViewer = currentUser.role === 'viewer';
+
+  const handleToggleBrowserAlerts = async () => {
+    if (!settings.browserNotificationsEnabled && typeof Notification !== 'undefined') {
+      const perm = await Notification.requestPermission();
+      onUpdateSettings({ browserNotificationsEnabled: perm === 'granted' });
+    } else {
+      onUpdateSettings({
+        browserNotificationsEnabled: !settings.browserNotificationsEnabled,
+      });
+    }
+  };
+
+  const handlePasswordChange = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setPasswordStatus(null);
+    if (newPassword.length < 6) {
+      setPasswordStatus({
+        type: 'error',
+        text: 'New password must be at least 6 characters.',
+      });
+      return;
+    }
+    if (newPassword !== confirmNewPassword) {
+      setPasswordStatus({
+        type: 'error',
+        text: 'New password confirmation does not match.',
+      });
+      return;
+    }
+
+    setSavingPassword(true);
+    try {
+      await changeOwnPassword({ currentPassword, newPassword });
+      setCurrentPassword('');
+      setNewPassword('');
+      setConfirmNewPassword('');
+      setPasswordStatus({
+        type: 'success',
+        text: 'Your password has been updated.',
+      });
+    } catch (err: unknown) {
+      setPasswordStatus({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'Failed to update password.',
+      });
+    } finally {
+      setSavingPassword(false);
+    }
+  };
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div>
+          <h1 className="font-display text-2xl font-bold tracking-tight text-slate-900">
+            Settings & Integrations
+          </h1>
+          <p className="mt-1 text-sm text-slate-600">
+            Connect Google Calendar or Microsoft Outlook email & calendar, manage sync rules, and update your local account security.
+          </p>
+        </div>
+
+        <button
+          type="button"
+          onClick={onLogout}
+          className="inline-flex items-center gap-2 self-start sm:self-auto rounded-md border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
+        >
+          <LogOut className="h-3.5 w-3.5 text-slate-500" />
+          <span>Sign Out (@{currentUser.username})</span>
+        </button>
+      </div>
+
+      {calendarStatusMessage && (
+        <div className="rounded-lg border border-blue-200 bg-blue-50 px-4 py-3 text-xs font-medium text-blue-900">
+          <div>{calendarStatusMessage}</div>
+          {!outlookConfigured &&
+            calendarStatusMessage.toLowerCase().includes('outlook') && (
+              <div className="mt-1.5 font-mono text-[11px] text-blue-800 break-all">
+                Callback URL: {outlookRedirectUri}
+              </div>
+            )}
+        </div>
+      )}
+
+      {/* Calendar & Email Account Connections */}
+      <section className="rounded-lg border border-slate-200 bg-white">
+        <div className="border-b border-slate-200 px-6 py-4 flex items-center gap-2.5">
+          <Calendar className="h-4 w-4 text-slate-500" />
+          <div>
+            <h2 className="font-display text-base font-semibold text-slate-900">
+              Calendar & Email Connections
+            </h2>
+            <p className="text-xs text-slate-500">
+              Sign in with Google or Outlook here to sync deadlines and customer visits automatically.
+            </p>
+          </div>
+        </div>
+
+        <div className="divide-y divide-slate-200">
+          {/* Google Calendar */}
+          <div className="p-6 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+            <div className="space-y-1 min-w-0">
+              <div className="text-sm font-semibold text-slate-900">
+                Google Calendar
+              </div>
+              <div className="text-xs text-slate-600">
+                {googleConnected && googleUser ? (
+                  <>
+                    Connected as{' '}
+                    <span className="font-medium text-slate-900">
+                      {googleUser.email || googleUser.displayName || 'Google Account'}
+                    </span>
+                    <span className="mx-1.5 text-slate-300">·</span>
+                    <span className="text-emerald-700 font-medium">Sync ready</span>
+                  </>
+                ) : (
+                  'Not connected · Sign in to push task deadlines and customer visits to Google Calendar.'
+                )}
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+              {googleConnected ? (
+                <>
+                  <button
+                    type="button"
+                    onClick={onRefreshGoogleEvents}
+                    disabled={isSyncingCalendar}
+                    className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap"
+                  >
+                    <RefreshCw
+                      className={`h-3.5 w-3.5 ${isSyncingCalendar ? 'animate-spin' : ''}`}
+                    />
+                    <span>Refresh Google</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={onGoogleSignOut}
+                    className="inline-flex items-center gap-1.5 rounded-md border border-red-200 bg-white px-3 py-2 text-xs font-medium text-red-700 hover:bg-red-50 whitespace-nowrap"
+                  >
+                    <LogOut className="h-3.5 w-3.5" />
+                    <span>Disconnect</span>
+                  </button>
+                </>
+              ) : (
+                <GoogleSignInButton
+                  onClick={onGoogleSignIn}
+                  disabled={isGoogleLoggingIn || isViewer}
+                  label={isGoogleLoggingIn ? 'Connecting...' : 'Sign in with Google'}
+                />
+              )}
+            </div>
+          </div>
+
+          {/* Microsoft Outlook */}
+          <div className="p-6 space-y-3">
+            <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+              <div className="space-y-1 min-w-0">
+                <div className="text-sm font-semibold text-slate-900">
+                  Microsoft Outlook Email & Calendar
+                </div>
+                <div className="text-xs text-slate-600">
+                  {outlookConnected && outlookUser ? (
+                    <>
+                      Connected as{' '}
+                      <span className="font-medium text-slate-900">
+                        {outlookUser.email || outlookUser.displayName}
+                      </span>
+                      <span className="mx-1.5 text-slate-300">·</span>
+                      <span className="text-emerald-700 font-medium">Sync ready</span>
+                    </>
+                  ) : (
+                    'Not connected · Sign in with your Microsoft Outlook email to sync calendar events.'
+                  )}
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+                {outlookConnected ? (
+                  <>
+                    <button
+                      type="button"
+                      onClick={onRefreshOutlookEvents}
+                      disabled={isSyncingCalendar}
+                      className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap"
+                    >
+                      <RefreshCw
+                        className={`h-3.5 w-3.5 ${isSyncingCalendar ? 'animate-spin' : ''}`}
+                      />
+                      <span>Refresh Outlook</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={onOutlookSignOut}
+                      className="inline-flex items-center gap-1.5 rounded-md border border-red-200 bg-white px-3 py-2 text-xs font-medium text-red-700 hover:bg-red-50 whitespace-nowrap"
+                    >
+                      <LogOut className="h-3.5 w-3.5" />
+                      <span>Disconnect</span>
+                    </button>
+                  </>
+                ) : (
+                  <MicrosoftSignInButton
+                    onClick={onOutlookSignIn}
+                    disabled={isOutlookLoggingIn || isViewer}
+                    label={
+                      isOutlookLoggingIn ? 'Connecting...' : 'Sign in with Outlook'
+                    }
+                  />
+                )}
+              </div>
+            </div>
+
+            {!outlookConfigured && (
+              <div className="rounded-md border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs text-slate-600">
+                <span className="font-medium text-slate-800">
+                  Outlook OAuth Configuration:
+                </span>{' '}
+                Set <code className="font-mono text-slate-900">OUTLOOK_CLIENT_ID</code>{' '}
+                and <code className="font-mono text-slate-900">OUTLOOK_CLIENT_SECRET</code>{' '}
+                in Secrets and register callback{' '}
+                <span className="font-mono text-[11px] text-slate-800 break-all">
+                  {outlookRedirectUri}
+                </span>
+              </div>
+            )}
+          </div>
+        </div>
+      </section>
+
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+        {/* Sync & Notification Preferences */}
+        <section className="lg:col-span-6 rounded-lg border border-slate-200 bg-white">
+          <div className="border-b border-slate-200 px-6 py-4 flex items-center gap-2.5">
+            <Bell className="h-4 w-4 text-slate-500" />
+            <div>
+              <h2 className="font-display text-base font-semibold text-slate-900">
+                Sync & Notification Rules
+              </h2>
+              <p className="text-xs text-slate-500">
+                Defaults for automatic calendar sync and alert thresholds.
+              </p>
+            </div>
+          </div>
+
+          <div className="p-6 space-y-5">
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <label className="block text-xs text-slate-700">
+                <span className="font-medium">Deadline lead time (days)</span>
+                <input
+                  type="number"
+                  min={1}
+                  max={30}
+                  value={settings.deadlineLeadDays}
+                  disabled={isViewer}
+                  onChange={(e) =>
+                    onUpdateSettings({
+                      deadlineLeadDays: Math.max(1, Number(e.target.value) || 1),
+                    })
+                  }
+                  className="mt-1.5 w-full rounded-md border border-slate-200 bg-white px-3 py-2 font-mono text-sm tabular-nums text-slate-900 focus:border-blue-600 focus:outline-none disabled:bg-slate-50"
+                />
+              </label>
+
+              <label className="block text-xs text-slate-700">
+                <span className="font-medium">Budget warning (%)</span>
+                <input
+                  type="number"
+                  min={10}
+                  max={100}
+                  value={settings.budgetWarningPercent}
+                  disabled={isViewer}
+                  onChange={(e) =>
+                    onUpdateSettings({
+                      budgetWarningPercent: Math.min(
+                        100,
+                        Math.max(10, Number(e.target.value) || 80)
+                      ),
+                    })
+                  }
+                  className="mt-1.5 w-full rounded-md border border-slate-200 bg-white px-3 py-2 font-mono text-sm tabular-nums text-slate-900 focus:border-blue-600 focus:outline-none disabled:bg-slate-50"
+                />
+              </label>
+            </div>
+
+            <div className="divide-y divide-slate-200 border-t border-slate-200 pt-2">
+              <div className="py-3 flex items-center justify-between gap-4">
+                <div>
+                  <div className="text-xs font-medium text-slate-900">
+                    Auto-sync new items to Google Calendar
+                  </div>
+                  <div className="text-[11px] text-slate-500">
+                    Pre-checks Google sync when creating tasks or customer visits.
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  disabled={isViewer}
+                  onClick={() =>
+                    onUpdateSettings({
+                      autoSyncGoogleCalendar: !settings.autoSyncGoogleCalendar,
+                    })
+                  }
+                  className={`rounded-md border px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 disabled:opacity-50 ${
+                    settings.autoSyncGoogleCalendar
+                      ? 'border-blue-200 bg-blue-50 text-blue-700'
+                      : 'border-slate-200 bg-white text-slate-600'
+                  }`}
+                >
+                  {settings.autoSyncGoogleCalendar ? 'Enabled' : 'Manual'}
+                </button>
+              </div>
+
+              <div className="py-3 flex items-center justify-between gap-4">
+                <div>
+                  <div className="text-xs font-medium text-slate-900">
+                    Auto-sync new items to Outlook Calendar
+                  </div>
+                  <div className="text-[11px] text-slate-500">
+                    Pre-checks Outlook sync when creating tasks or customer visits.
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  disabled={isViewer}
+                  onClick={() =>
+                    onUpdateSettings({
+                      autoSyncOutlookCalendar: !settings.autoSyncOutlookCalendar,
+                    })
+                  }
+                  className={`rounded-md border px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 disabled:opacity-50 ${
+                    settings.autoSyncOutlookCalendar
+                      ? 'border-blue-200 bg-blue-50 text-blue-700'
+                      : 'border-slate-200 bg-white text-slate-600'
+                  }`}
+                >
+                  {settings.autoSyncOutlookCalendar ? 'Enabled' : 'Manual'}
+                </button>
+              </div>
+
+              <div className="pt-3 flex items-center justify-between gap-4">
+                <div>
+                  <div className="text-xs font-medium text-slate-900">
+                    Desktop browser notifications
+                  </div>
+                  <div className="text-[11px] text-slate-500">
+                    Send browser alerts when critical deadlines are overdue.
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleToggleBrowserAlerts}
+                  className={`rounded-md border px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                    settings.browserNotificationsEnabled
+                      ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                      : 'border-slate-200 bg-white text-slate-600'
+                  }`}
+                >
+                  {settings.browserNotificationsEnabled ? 'Enabled' : 'Enable'}
+                </button>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        {/* My Account & Local Password */}
+        <section className="lg:col-span-6 rounded-lg border border-slate-200 bg-white">
+          <div className="border-b border-slate-200 px-6 py-4 flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5">
+              <Shield className="h-4 w-4 text-slate-500" />
+              <div>
+                <h2 className="font-display text-base font-semibold text-slate-900">
+                  My Workspace Account
+                </h2>
+                <p className="text-xs text-slate-500">
+                  Signed in local credentials and authorized access scope.
+                </p>
+              </div>
+            </div>
+            {onOpenUsersAccess && (
+              <button
+                type="button"
+                onClick={onOpenUsersAccess}
+                className="text-xs font-medium text-blue-600 hover:text-blue-800 whitespace-nowrap"
+              >
+                Manage All Users
+              </button>
+            )}
+          </div>
+
+          <div className="p-6 space-y-5">
+            <div className="rounded-lg border border-slate-200 bg-slate-50 p-4 space-y-2 text-xs">
+              <div className="flex items-center justify-between">
+                <span className="text-slate-500">User</span>
+                <span className="font-semibold text-slate-900">
+                  {currentUser.displayName} (@{currentUser.username})
+                </span>
+              </div>
+              <div className="flex items-center justify-between">
+                <span className="text-slate-500">Role</span>
+                <span className="font-medium capitalize text-slate-900">
+                  {currentUser.role}
+                </span>
+              </div>
+              <div>
+                <div className="text-slate-500">Authorized Menus</div>
+                <div className="mt-1 text-slate-700">
+                  {currentUser.allowedSections
+                    .map((s) => SECTION_NAMES[s] ?? s)
+                    .join(' · ')}
+                </div>
+              </div>
+            </div>
+
+            {currentUser.isEnvManaged ? (
+              <div className="rounded-md border border-slate-200 bg-slate-50 p-4 text-xs text-slate-600">
+                This administrator account is authenticated via{' '}
+                <code className="font-mono text-slate-900">
+                  LOCAL_ADMIN_PASSWORD
+                </code>{' '}
+                in server Secrets. Update that Secret to rotate this password.
+              </div>
+            ) : (
+              <form onSubmit={handlePasswordChange} className="space-y-3">
+                <div className="flex items-center gap-2 text-xs font-semibold text-slate-800">
+                  <KeyRound className="h-3.5 w-3.5 text-slate-500" />
+                  <span>Change My Password</span>
+                </div>
+
+                {passwordStatus && (
+                  <div
+                    className={`rounded-md border px-3 py-2 text-xs font-medium ${
+                      passwordStatus.type === 'success'
+                        ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                        : 'border-red-200 bg-red-50 text-red-700'
+                    }`}
+                  >
+                    {passwordStatus.text}
+                  </div>
+                )}
+
+                <label className="block text-xs text-slate-700">
+                  <span className="font-medium">Current Password</span>
+                  <input
+                    type="password"
+                    value={currentPassword}
+                    onChange={(e) => setCurrentPassword(e.target.value)}
+                    autoComplete="current-password"
+                    required
+                    className="mt-1 w-full rounded-md border border-slate-200 bg-white px-3 py-1.5 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+                  />
+                </label>
+
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <label className="block text-xs text-slate-700">
+                    <span className="font-medium">New Password</span>
+                    <input
+                      type="password"
+                      value={newPassword}
+                      onChange={(e) => setNewPassword(e.target.value)}
+                      autoComplete="new-password"
+                      placeholder="Min 6 chars"
+                      required
+                      className="mt-1 w-full rounded-md border border-slate-200 bg-white px-3 py-1.5 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+                    />
+                  </label>
+                  <label className="block text-xs text-slate-700">
+                    <span className="font-medium">Confirm Password</span>
+                    <input
+                      type="password"
+                      value={confirmNewPassword}
+                      onChange={(e) => setConfirmNewPassword(e.target.value)}
+                      autoComplete="new-password"
+                      placeholder="Repeat password"
+                      required
+                      className="mt-1 w-full rounded-md border border-slate-200 bg-white px-3 py-1.5 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+                    />
+                  </label>
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={savingPassword}
+                  className="rounded-md bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50 transition-colors"
+                >
+                  {savingPassword ? 'Updating...' : 'Update Password'}
+                </button>
+              </form>
+            )}
+          </div>
+        </section>
+      </div>
+    </div>
+  );
+};

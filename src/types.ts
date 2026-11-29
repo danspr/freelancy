@@ -1,0 +1,203 @@
+export type WorkTrack = 'fulltime' | 'freelance';
+
+export type ProjectStatus = 'active' | 'on_hold' | 'completed' | 'archived';
+
+export type PriorityLevel = 'low' | 'medium' | 'high' | 'urgent';
+
+export type TaskStatus = 'todo' | 'in_progress' | 'done';
+
+export type ExpenseCategory =
+  | 'software'
+  | 'hardware'
+  | 'contractor'
+  | 'travel'
+  | 'marketing'
+  | 'operations'
+  | 'other';
+
+export type WorkLogStatus = 'doing' | 'done';
+
+export type VehicleType = 'car' | 'motorcycle';
+
+export type VisitStatus = 'scheduled' | 'completed' | 'cancelled';
+
+export interface Project {
+  id: string;
+  code: string;
+  name: string;
+  clientOrDept: string;
+  track: WorkTrack;
+  status: ProjectStatus;
+  budgetLimit: number;
+  description: string;
+  startDate: string; // YYYY-MM-DD
+  targetEndDate: string; // YYYY-MM-DD
+  accentColor: string;
+  createdAt: string;
+}
+
+export interface Task {
+  id: string;
+  projectId: string;
+  title: string;
+  notes: string;
+  priority: PriorityLevel;
+  status: TaskStatus;
+  planDate: string; // YYYY-MM-DD (Date planned to do)
+  deadlineDate: string; // YYYY-MM-DD (Deadline date)
+  googleEventId?: string;
+  googleSyncedAt?: string;
+  outlookEventId?: string;
+  outlookSyncedAt?: string;
+  createdAt: string;
+  completedAt?: string;
+}
+
+export interface Expense {
+  id: string;
+  projectId: string;
+  title: string;
+  category: ExpenseCategory;
+  amount: number;
+  date: string; // YYYY-MM-DD
+  notes: string;
+  linkedVisitId?: string;
+  createdAt: string;
+}
+
+export interface CustomerVisit {
+  id: string;
+  projectId: string;
+  customerName: string;
+  location: string;
+  visitDate: string; // YYYY-MM-DD
+  visitTime: string; // HH:mm
+  purpose: string;
+  status: VisitStatus;
+  vehicleType: VehicleType;
+  gasCost: number;
+  tollCost: number;
+  linkedExpenseId?: string;
+  googleEventId?: string;
+  googleSyncedAt?: string;
+  outlookEventId?: string;
+  outlookSyncedAt?: string;
+  createdAt: string;
+}
+
+export interface WorkLog {
+  id: string;
+  projectId?: string; // Optional so user can also add standalone custom tasks
+  title: string;
+  status: WorkLogStatus;
+  date: string; // YYYY-MM-DD
+  durationMinutes: number;
+  notes: string;
+  createdAt: string;
+}
+
+export interface NotificationSettings {
+  deadlineLeadDays: number; // Alert when deadline is within N days
+  budgetWarningPercent: number; // Alert when project spend reaches N% of budget
+  autoSyncGoogleCalendar: boolean;
+  autoSyncOutlookCalendar: boolean;
+  browserNotificationsEnabled: boolean;
+}
+
+export type AlertSeverity = 'critical' | 'warning' | 'info';
+export type AlertKind =
+  | 'deadline_overdue'
+  | 'deadline_upcoming'
+  | 'budget_exceeded'
+  | 'budget_warning'
+  | 'visit_upcoming';
+
+export interface AppAlert {
+  id: string;
+  kind: AlertKind;
+  severity: AlertSeverity;
+  title: string;
+  detail: string;
+  projectId?: string;
+  taskId?: string;
+  visitId?: string;
+  date?: string;
+}
+
+export interface GoogleCalendarEvent {
+  id: string;
+  summary: string;
+  description?: string;
+  htmlLink?: string;
+  start: {
+    date?: string;
+    dateTime?: string;
+  };
+  end: {
+    date?: string;
+    dateTime?: string;
+  };
+}
+
+export interface OutlookUser {
+  displayName: string;
+  email: string;
+}
+
+export interface OutlookCalendarEvent {
+  id: string;
+  subject: string;
+  webLink?: string;
+  isAllDay?: boolean;
+  start: {
+    dateTime: string;
+    timeZone?: string;
+  };
+  end: {
+    dateTime: string;
+    timeZone?: string;
+  };
+  location?: {
+    displayName?: string;
+  };
+}
+
+export interface CalendarMutationRequest {
+  type: 'update' | 'delete';
+  provider?: 'google' | 'outlook';
+  taskTitle: string;
+  eventId: string;
+  description: string;
+  onConfirm: () => Promise<void>;
+}
+
+export type WorkspaceSection =
+  | 'dashboard'
+  | 'projects'
+  | 'calendar'
+  | 'visits'
+  | 'budgets'
+  | 'logs'
+  | 'settings'
+  | 'users';
+
+export type LocalUserRole = 'admin' | 'member' | 'viewer';
+export type LocalUserStatus = 'active' | 'disabled';
+
+export interface LocalUser {
+  id: string;
+  username: string;
+  displayName: string;
+  role: LocalUserRole;
+  status: LocalUserStatus;
+  allowedSections: WorkspaceSection[];
+  createdAt: string;
+  lastLoginAt?: string;
+  isEnvManaged?: boolean;
+}
+
+export interface AuthStatusResponse {
+  initialized: boolean;
+  envAdminConfigured: boolean;
+  envAdminUsername?: string;
+}

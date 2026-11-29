@@ -1,0 +1,751 @@
+import React, { useMemo, useState } from 'react';
+import {
+  Archive,
+  ArchiveRestore,
+  Calendar,
+  Check,
+  Edit2,
+  FolderPlus,
+  Plus,
+  Search,
+  Trash2,
+} from 'lucide-react';
+import {
+  CustomerVisit,
+  Expense,
+  Project,
+  ProjectStatus,
+  Task,
+  TaskStatus,
+  WorkLog,
+  WorkTrack,
+} from '../types';
+import {
+  formatCurrency,
+  formatDuration,
+  formatFullDate,
+  formatRelativeDeadline,
+  formatShortDate,
+  priorityLabel,
+  projectStatusLabel,
+  taskStatusLabel,
+  trackLabel,
+} from '../utils/format';
+
+interface ProjectsViewProps {
+  projects: Project[];
+  tasks: Task[];
+  expenses: Expense[];
+  visits: CustomerVisit[];
+  workLogs: WorkLog[];
+  selectedProjectId: string | null;
+  onSelectProject: (id: string | null) => void;
+  onOpenNewProject: () => void;
+  onEditProject: (project: Project) => void;
+  onDeleteProject: (project: Project) => void;
+  onToggleArchiveProject: (project: Project) => void;
+  onOpenNewTask: (projectId?: string) => void;
+  onEditTask: (task: Task) => void;
+  onDeleteTask: (task: Task) => void;
+  onToggleTaskStatus: (task: Task, nextStatus: TaskStatus) => void;
+  onSyncTaskCalendar: (task: Task) => void;
+  onOpenNewExpense: (projectId?: string) => void;
+  onOpenNewVisit: (projectId?: string) => void;
+  onEditVisit: (visit: CustomerVisit) => void;
+}
+
+export const ProjectsView: React.FC<ProjectsViewProps> = ({
+  projects,
+  tasks,
+  expenses,
+  visits,
+  workLogs,
+  selectedProjectId,
+  onSelectProject,
+  onOpenNewProject,
+  onEditProject,
+  onDeleteProject,
+  onToggleArchiveProject,
+  onOpenNewTask,
+  onEditTask,
+  onDeleteTask,
+  onToggleTaskStatus,
+  onSyncTaskCalendar,
+  onOpenNewExpense,
+  onOpenNewVisit,
+  onEditVisit,
+}) => {
+  const [trackFilter, setTrackFilter] = useState<'all' | WorkTrack>('all');
+  const [statusFilter, setStatusFilter] = useState<'all' | ProjectStatus>('all');
+  const [showArchived, setShowArchived] = useState(false);
+  const [search, setSearch] = useState('');
+  const [detailTab, setDetailTab] = useState<'tasks' | 'budget' | 'visits' | 'logs'>('tasks');
+
+  const archivedCount = useMemo(
+    () => projects.filter((p) => p.status === 'archived').length,
+    [projects]
+  );
+
+  const filteredProjects = useMemo(() => {
+    return projects.filter((p) => {
+      if (trackFilter !== 'all' && p.track !== trackFilter) return false;
+      if (statusFilter !== 'all') {
+        if (p.status !== statusFilter) return false;
+      } else if (!showArchived && p.status === 'archived') {
+        return false;
+      }
+      if (search.trim()) {
+        const q = search.toLowerCase();
+        return (
+          p.code.toLowerCase().includes(q) ||
+          p.name.toLowerCase().includes(q) ||
+          p.clientOrDept.toLowerCase().includes(q) ||
+          p.description.toLowerCase().includes(q)
+        );
+      }
+      return true;
+    });
+  }, [projects, trackFilter, statusFilter, showArchived, search]);
+
+  const activeProject =
+    filteredProjects.find((p) => p.id === selectedProjectId) ||
+    filteredProjects[0] ||
+    null;
+
+  const projectTasks = useMemo(() => {
+    if (!activeProject) return [];
+    return tasks
+      .filter((t) => t.projectId === activeProject.id)
+      .sort((a, b) => {
+        if (a.status === 'done' && b.status !== 'done') return 1;
+        if (a.status !== 'done' && b.status === 'done') return -1;
+        return a.deadlineDate.localeCompare(b.deadlineDate);
+      });
+  }, [tasks, activeProject]);
+
+  const projectExpenses = useMemo(() => {
+    if (!activeProject) return [];
+    return expenses
+      .filter((e) => e.projectId === activeProject.id)
+      .sort((a, b) => b.date.localeCompare(a.date));
+  }, [expenses, activeProject]);
+
+  const projectLogs = useMemo(() => {
+    if (!activeProject) return [];
+    return workLogs
+      .filter((l) => l.projectId === activeProject.id)
+      .sort((a, b) => b.date.localeCompare(a.date));
+  }, [workLogs, activeProject]);
+
+  const projectVisits = useMemo(() => {
+    if (!activeProject) return [];
+    return visits
+      .filter((v) => v.projectId === activeProject.id)
+      .sort((a, b) => a.visitDate.localeCompare(b.visitDate));
+  }, [visits, activeProject]);
+
+  const spendMap = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const e of expenses) {
+      map.set(e.projectId, (map.get(e.projectId) ?? 0) + e.amount);
+    }
+    return map;
+  }, [expenses]);
+
+  const activeSpent = activeProject ? spendMap.get(activeProject.id) ?? 0 : 0;
+  const activeBudgetPct =
+    activeProject && activeProject.budgetLimit > 0
+      ? Math.round((activeSpent / activeProject.budgetLimit) * 100)
+      : 0;
+
+  return (
+    <div className="space-y-6">
+      {/* Header + filters */}
+      <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
+        <div>
+          <h1 className="font-display text-2xl font-bold tracking-tight text-slate-900">
+            Projects & Task Assignments
+          </h1>
+          <p className="mt-1 text-sm text-slate-600">
+            Organize full-time sprints and freelance engagements with dedicated task timelines and budgets.
+          </p>
+        </div>
+
+        <button
+          type="button"
+          onClick={onOpenNewProject}
+          className="inline-flex items-center gap-1.5 rounded-md bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-700 whitespace-nowrap shrink-0 self-start md:self-auto"
+        >
+          <FolderPlus className="h-4 w-4" />
+          <span>New Project</span>
+        </button>
+      </div>
+
+      {/* Filter toolbar */}
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between rounded-lg border border-slate-200 bg-white p-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="flex items-center gap-1 rounded-md bg-slate-100 p-1">
+            {(['all', 'fulltime', 'freelance'] as const).map((t) => (
+              <button
+                key={t}
+                type="button"
+                onClick={() => setTrackFilter(t)}
+                className={`rounded px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
+                  trackFilter === t
+                    ? 'bg-white text-slate-900 shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                {t === 'all' ? 'All Tracks' : trackLabel(t)}
+              </button>
+            ))}
+          </div>
+
+          <select
+            value={statusFilter}
+            onChange={(e) => setStatusFilter(e.target.value as 'all' | ProjectStatus)}
+            className="rounded-md border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 focus:border-blue-600 focus:outline-none"
+            aria-label="Filter by project status"
+          >
+            <option value="all">All Statuses</option>
+            <option value="active">Active</option>
+            <option value="on_hold">On Hold</option>
+            <option value="completed">Completed</option>
+            <option value="archived">Archived</option>
+          </select>
+
+          {statusFilter === 'all' && (
+            <button
+              type="button"
+              onClick={() => setShowArchived((v) => !v)}
+              className={`inline-flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
+                showArchived
+                  ? 'border-blue-200 bg-blue-50 text-blue-700'
+                  : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+              }`}
+            >
+              <Archive className="h-3.5 w-3.5" />
+              <span>
+                {showArchived
+                  ? `Hide Archived (${archivedCount})`
+                  : `Show Archived (${archivedCount})`}
+              </span>
+            </button>
+          )}
+        </div>
+
+        <div className="relative sm:w-64">
+          <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+          <input
+            type="text"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Search projects..."
+            className="w-full rounded-md border border-slate-200 bg-slate-50 pl-8 pr-3 py-1.5 text-xs text-slate-900 focus:border-blue-600 focus:bg-white focus:outline-none"
+          />
+        </div>
+      </div>
+
+      {/* Master-Detail Workspace */}
+      {filteredProjects.length === 0 ? (
+        <div className="rounded-lg border border-slate-200 bg-white p-10 text-center">
+          <p className="text-sm font-medium text-slate-900">No matching projects found</p>
+          <p className="mt-1 text-xs text-slate-500">
+            Adjust your filters or create a new full-time or freelance project.
+          </p>
+          <button
+            type="button"
+            onClick={onOpenNewProject}
+            className="mt-4 inline-flex items-center gap-1.5 rounded-md bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-700"
+          >
+            <Plus className="h-3.5 w-3.5" />
+            <span>Create Project</span>
+          </button>
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+          {/* Left project list */}
+          <div className="lg:col-span-4 space-y-2.5">
+            {filteredProjects.map((project) => {
+              const isSelected = activeProject?.id === project.id;
+              const spent = spendMap.get(project.id) ?? 0;
+              const pending = tasks.filter(
+                (t) => t.projectId === project.id && t.status !== 'done'
+              ).length;
+
+              return (
+                <button
+                  key={project.id}
+                  type="button"
+                  onClick={() => onSelectProject(project.id)}
+                  className={`w-full rounded-lg border p-4 text-left transition-colors ${
+                    isSelected
+                      ? 'border-blue-600 bg-blue-50/40'
+                      : 'border-slate-200 bg-white hover:bg-slate-50'
+                  }`}
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span
+                        className="h-2.5 w-2.5 rounded-sm shrink-0"
+                        style={{ backgroundColor: project.accentColor }}
+                        aria-hidden="true"
+                      />
+                      <span className="font-mono text-xs font-medium text-slate-500 shrink-0">
+                        {project.code}
+                      </span>
+                      <span className="font-display text-sm font-semibold text-slate-900 truncate">
+                        {project.name}
+                      </span>
+                    </div>
+                    <span className="text-[11px] font-medium text-slate-500 shrink-0">
+                      {projectStatusLabel(project.status)}
+                    </span>
+                  </div>
+
+                  <div className="mt-1.5 text-xs text-slate-500 truncate">
+                    {trackLabel(project.track)} · {project.clientOrDept}
+                  </div>
+
+                  <div className="mt-3 flex items-center justify-between border-t border-slate-100 pt-2.5 text-xs tabular-nums">
+                    <span className="text-slate-600">{pending} open tasks</span>
+                    <span className="font-mono font-medium text-slate-900">
+                      {formatCurrency(spent)} / {formatCurrency(project.budgetLimit)}
+                    </span>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Right selected project workspace */}
+          {activeProject && (
+            <div className="lg:col-span-8 rounded-lg border border-slate-200 bg-white">
+              {/* Project header */}
+              <div className="border-b border-slate-200 p-6">
+                <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+                  <div>
+                    <div className="flex items-center gap-2 text-xs text-slate-500">
+                      <span className="font-mono font-semibold text-slate-700">
+                        {activeProject.code}
+                      </span>
+                      <span aria-hidden="true">·</span>
+                      <span>{trackLabel(activeProject.track)}</span>
+                      <span aria-hidden="true">·</span>
+                      <span>{activeProject.clientOrDept}</span>
+                      <span aria-hidden="true">·</span>
+                      <span>{projectStatusLabel(activeProject.status)}</span>
+                    </div>
+                    <h2 className="mt-1 font-display text-xl font-bold text-slate-900">
+                      {activeProject.name}
+                    </h2>
+                    {activeProject.description && (
+                      <p className="mt-1.5 text-sm text-slate-600 leading-relaxed max-w-2xl">
+                        {activeProject.description}
+                      </p>
+                    )}
+                    <div className="mt-3 flex flex-wrap items-center gap-4 text-xs text-slate-500 font-mono tabular-nums">
+                      <span>Start: {formatFullDate(activeProject.startDate)}</span>
+                      <span>Target End: {formatFullDate(activeProject.targetEndDate)}</span>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => onToggleArchiveProject(activeProject)}
+                      className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                    >
+                      {activeProject.status === 'archived' ? (
+                        <>
+                          <ArchiveRestore className="h-3.5 w-3.5" />
+                          <span>Restore</span>
+                        </>
+                      ) : (
+                        <>
+                          <Archive className="h-3.5 w-3.5" />
+                          <span>Archive</span>
+                        </>
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onEditProject(activeProject)}
+                      className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                    >
+                      <Edit2 className="h-3.5 w-3.5" />
+                      <span>Edit</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onDeleteProject(activeProject)}
+                      className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-red-600 hover:bg-red-50"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      <span>Delete</span>
+                    </button>
+                  </div>
+                </div>
+
+                {/* Budget bar */}
+                <div className="mt-5 rounded-lg border border-slate-200 bg-slate-50 p-4">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-medium text-slate-700">Budget Utilization</span>
+                    <span className="font-mono tabular-nums">
+                      <strong className="text-slate-900">{formatCurrency(activeSpent)}</strong> spent
+                      of {formatCurrency(activeProject.budgetLimit)} ({activeBudgetPct}%)
+                    </span>
+                  </div>
+                  <div className="mt-2 h-2 w-full overflow-hidden rounded-full bg-slate-200">
+                    <div
+                      className={`h-full rounded-full ${
+                        activeBudgetPct >= 100
+                          ? 'bg-red-600'
+                          : activeBudgetPct >= 80
+                            ? 'bg-amber-600'
+                            : 'bg-blue-600'
+                      }`}
+                      style={{ width: `${Math.min(100, activeBudgetPct)}%` }}
+                    />
+                  </div>
+                </div>
+
+                {/* Sub-tabs */}
+                <div className="mt-5 flex items-center justify-between gap-4 border-t border-slate-200 pt-4">
+                  <div className="flex items-center gap-1 rounded-md bg-slate-100 p-1">
+                    <button
+                      type="button"
+                      onClick={() => setDetailTab('tasks')}
+                      className={`rounded px-3 py-1.5 text-xs font-medium ${
+                        detailTab === 'tasks'
+                          ? 'bg-white text-slate-900 shadow-xs'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      Tasks ({projectTasks.length})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setDetailTab('budget')}
+                      className={`rounded px-3 py-1.5 text-xs font-medium ${
+                        detailTab === 'budget'
+                          ? 'bg-white text-slate-900 shadow-xs'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      Expenses ({projectExpenses.length})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setDetailTab('visits')}
+                      className={`rounded px-3 py-1.5 text-xs font-medium ${
+                        detailTab === 'visits'
+                          ? 'bg-white text-slate-900 shadow-xs'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      Visits ({projectVisits.length})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setDetailTab('logs')}
+                      className={`rounded px-3 py-1.5 text-xs font-medium ${
+                        detailTab === 'logs'
+                          ? 'bg-white text-slate-900 shadow-xs'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      Work Logs ({projectLogs.length})
+                    </button>
+                  </div>
+
+                  {detailTab === 'tasks' && (
+                    <button
+                      type="button"
+                      onClick={() => onOpenNewTask(activeProject.id)}
+                      className="inline-flex items-center gap-1.5 rounded-md bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-700 whitespace-nowrap"
+                    >
+                      <Plus className="h-3.5 w-3.5" />
+                      <span>Add Task</span>
+                    </button>
+                  )}
+
+                  {detailTab === 'budget' && (
+                    <button
+                      type="button"
+                      onClick={() => onOpenNewExpense(activeProject.id)}
+                      className="inline-flex items-center gap-1.5 rounded-md bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-700 whitespace-nowrap"
+                    >
+                      <Plus className="h-3.5 w-3.5" />
+                      <span>Log Expense</span>
+                    </button>
+                  )}
+
+                  {detailTab === 'visits' && (
+                    <button
+                      type="button"
+                      onClick={() => onOpenNewVisit(activeProject.id)}
+                      className="inline-flex items-center gap-1.5 rounded-md bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-700 whitespace-nowrap"
+                    >
+                      <Plus className="h-3.5 w-3.5" />
+                      <span>Schedule Visit</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {/* Tab Content */}
+              <div className="p-6">
+                {detailTab === 'tasks' && (
+                  <>
+                    {projectTasks.length === 0 ? (
+                      <div className="py-8 text-center">
+                        <p className="text-sm font-medium text-slate-900">
+                          No tasks assigned to this project
+                        </p>
+                        <p className="mt-1 text-xs text-slate-500">
+                          Create a task with a planned work date, deadline, and priority level.
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() => onOpenNewTask(activeProject.id)}
+                          className="mt-4 inline-flex items-center gap-1.5 rounded-md bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-700"
+                        >
+                          <Plus className="h-3.5 w-3.5" />
+                          <span>Add First Task</span>
+                        </button>
+                      </div>
+                    ) : (
+                      <div className="divide-y divide-slate-200">
+                        {projectTasks.map((task) => {
+                          const rel = formatRelativeDeadline(task.deadlineDate);
+                          const isDone = task.status === 'done';
+                          return (
+                            <div
+                              key={task.id}
+                              className="py-3.5 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between"
+                            >
+                              <div className="flex items-start gap-3 min-w-0">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    onToggleTaskStatus(task, isDone ? 'todo' : 'done')
+                                  }
+                                  className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded border transition-colors ${
+                                    isDone
+                                      ? 'border-emerald-600 bg-emerald-600 text-white'
+                                      : 'border-slate-300 bg-white text-transparent hover:border-blue-600'
+                                  }`}
+                                  aria-label={isDone ? 'Reopen task' : 'Complete task'}
+                                >
+                                  <Check className="h-3.5 w-3.5" />
+                                </button>
+                                <div className="min-w-0">
+                                  <div
+                                    className={`text-sm font-medium ${
+                                      isDone ? 'text-slate-400 line-through' : 'text-slate-900'
+                                    }`}
+                                  >
+                                    {task.title}
+                                  </div>
+                                  <div className="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-slate-500">
+                                    <span>{taskStatusLabel(task.status)}</span>
+                                    <span aria-hidden="true">·</span>
+                                    <span
+                                      className={
+                                        task.priority === 'urgent'
+                                          ? 'font-semibold text-red-600'
+                                          : task.priority === 'high'
+                                            ? 'font-medium text-amber-700'
+                                            : ''
+                                      }
+                                    >
+                                      {priorityLabel(task.priority)}
+                                    </span>
+                                    <span aria-hidden="true">·</span>
+                                    <span className="font-mono tabular-nums">
+                                      Plan {formatShortDate(task.planDate)} → Due{' '}
+                                      {formatShortDate(task.deadlineDate)}
+                                    </span>
+                                  </div>
+                                </div>
+                              </div>
+
+                              <div className="flex items-center gap-2 pl-8 sm:pl-0 shrink-0">
+                                {!isDone && (
+                                  <span
+                                    className={`font-mono text-xs tabular-nums mr-1 ${
+                                      rel.tone === 'overdue'
+                                        ? 'font-semibold text-red-600'
+                                        : rel.tone === 'soon'
+                                          ? 'font-semibold text-amber-700'
+                                          : 'text-slate-500'
+                                    }`}
+                                  >
+                                    {rel.label}
+                                  </span>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={() => onSyncTaskCalendar(task)}
+                                  className={`inline-flex items-center gap-1 rounded border px-2 py-1 text-xs font-medium ${
+                                    task.googleEventId
+                                      ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                                      : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                                  }`}
+                                  title={
+                                    task.googleEventId
+                                      ? 'Update event on Google Calendar'
+                                      : 'Sync deadline to Google Calendar'
+                                  }
+                                >
+                                  <Calendar className="h-3 w-3" />
+                                  <span>{task.googleEventId ? 'Synced' : 'Sync'}</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => onEditTask(task)}
+                                  className="rounded p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+                                  aria-label="Edit task"
+                                >
+                                  <Edit2 className="h-3.5 w-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => onDeleteTask(task)}
+                                  className="rounded p-1.5 text-slate-400 hover:bg-red-50 hover:text-red-600"
+                                  aria-label="Delete task"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                </button>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </>
+                )}
+
+                {detailTab === 'budget' && (
+                  <>
+                    {projectExpenses.length === 0 ? (
+                      <div className="py-8 text-center">
+                        <p className="text-sm font-medium text-slate-900">
+                          No expenses logged for this project
+                        </p>
+                        <p className="mt-1 text-xs text-slate-500">
+                          Track software, contractor, or operational costs against the{' '}
+                          {formatCurrency(activeProject.budgetLimit)} allocation.
+                        </p>
+                      </div>
+                    ) : (
+                      <div className="overflow-x-auto">
+                        <table className="w-full text-left text-xs">
+                          <thead>
+                            <tr className="border-b border-slate-200 text-slate-500">
+                              <th className="pb-2.5 font-medium">Date</th>
+                              <th className="pb-2.5 font-medium">Item</th>
+                              <th className="pb-2.5 font-medium">Category</th>
+                              <th className="pb-2.5 text-right font-medium">Amount</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-slate-100">
+                            {projectExpenses.map((exp) => (
+                              <tr key={exp.id} className="h-10">
+                                <td className="font-mono text-slate-500 tabular-nums">
+                                  {formatShortDate(exp.date)}
+                                </td>
+                                <td className="font-medium text-slate-900">{exp.title}</td>
+                                <td className="capitalize text-slate-600">{exp.category}</td>
+                                <td className="text-right font-mono font-medium text-slate-900 tabular-nums">
+                                  {formatCurrency(exp.amount)}
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+                  </>
+                )}
+
+                {detailTab === 'visits' && (
+                  <>
+                    {projectVisits.length === 0 ? (
+                      <div className="py-8 text-center">
+                        <p className="text-sm font-medium text-slate-900">
+                          No customer visits scheduled
+                        </p>
+                        <p className="mt-1 text-xs text-slate-500">
+                          Schedule a site visit with car or motorcycle trip costs to automatically sync travel expenses.
+                        </p>
+                      </div>
+                    ) : (
+                      <div className="divide-y divide-slate-200">
+                        {projectVisits.map((v) => (
+                          <button
+                            key={v.id}
+                            type="button"
+                            onClick={() => onEditVisit(v)}
+                            className="w-full py-3.5 text-left flex items-center justify-between gap-4 hover:bg-slate-50 px-2 rounded"
+                          >
+                            <div>
+                              <div className="text-sm font-medium text-slate-900">
+                                {v.customerName}
+                              </div>
+                              <div className="mt-0.5 text-xs text-slate-500">
+                                {formatFullDate(v.visitDate)} {v.visitTime} ·{' '}
+                                {v.vehicleType === 'car' ? 'Car' : 'Motorcycle'} ·{' '}
+                                <span className="capitalize">{v.status}</span>
+                              </div>
+                            </div>
+                            <div className="text-right font-mono text-xs tabular-nums">
+                              <div className="font-semibold text-slate-900">
+                                {formatCurrency(v.gasCost + v.tollCost)}
+                              </div>
+                              <div className="text-[11px] text-slate-500">
+                                Gas {formatCurrency(v.gasCost)} · Toll {formatCurrency(v.tollCost)}
+                              </div>
+                            </div>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </>
+                )}
+
+                {detailTab === 'logs' && (
+                  <>
+                    {projectLogs.length === 0 ? (
+                      <p className="py-6 text-center text-xs text-slate-500">
+                        No daily work logs linked to this project yet.
+                      </p>
+                    ) : (
+                      <div className="divide-y divide-slate-200">
+                        {projectLogs.map((log) => (
+                          <div key={log.id} className="py-3 flex items-center justify-between gap-4">
+                            <div>
+                              <div className="text-sm font-medium text-slate-900">{log.title}</div>
+                              <div className="mt-0.5 text-xs text-slate-500">
+                                {formatFullDate(log.date)} ·{' '}
+                                {log.status === 'done' ? 'Completed' : 'In Progress'}
+                              </div>
+                            </div>
+                            <span className="font-mono text-xs font-medium text-slate-700 tabular-nums">
+                              {formatDuration(log.durationMinutes)}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </>
+                )}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+};

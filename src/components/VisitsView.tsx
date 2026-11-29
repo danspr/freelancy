@@ -1,0 +1,611 @@
+import React, { useMemo, useState } from 'react';
+import {
+  Bike,
+  Calendar,
+  Car,
+  Check,
+  Edit2,
+  MapPin,
+  Plus,
+  Search,
+  Trash2,
+} from 'lucide-react';
+import {
+  CustomerVisit,
+  Project,
+  VehicleType,
+  VisitStatus,
+} from '../types';
+import {
+  addDaysISO,
+  diffDaysFromToday,
+  formatCurrency,
+  formatFullDate,
+  formatShortDate,
+  getTodayISO,
+} from '../utils/format';
+
+interface VisitsViewProps {
+  projects: Project[];
+  visits: CustomerVisit[];
+  googleConnected: boolean;
+  outlookConnected: boolean;
+  onOpenNewVisit: () => void;
+  onEditVisit: (visit: CustomerVisit) => void;
+  onDeleteVisit: (visit: CustomerVisit) => void;
+  onUpdateVisitStatus: (visit: CustomerVisit, nextStatus: VisitStatus) => void;
+  onSyncVisitCalendar: (visit: CustomerVisit) => void;
+  onSyncVisitOutlook: (visit: CustomerVisit) => void;
+}
+
+type PeriodPreset =
+  | 'last_week'
+  | 'this_week'
+  | 'next_week'
+  | 'last_month'
+  | 'this_month'
+  | 'next_month'
+  | 'custom';
+
+function getWeekBounds(baseISO: string, weekOffset: number): { start: string; end: string } {
+  const [y, m, d] = baseISO.split('-').map(Number);
+  const dt = new Date(y, m - 1, d);
+  const dayOfWeek = dt.getDay(); // 0=Sun
+  const mondayOffset = dayOfWeek === 0 ? -6 : 1 - dayOfWeek;
+  const startOfThisWeek = addDaysISO(baseISO, mondayOffset + weekOffset * 7);
+  return {
+    start: startOfThisWeek,
+    end: addDaysISO(startOfThisWeek, 6),
+  };
+}
+
+function getMonthBounds(baseISO: string, monthOffset: number): { start: string; end: string } {
+  const [y, m] = baseISO.split('-').map(Number);
+  const first = new Date(y, m - 1 + monthOffset, 1);
+  const last = new Date(y, m + monthOffset, 0);
+  const fmt = (dt: Date) =>
+    `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(
+      dt.getDate()
+    ).padStart(2, '0')}`;
+  return { start: fmt(first), end: fmt(last) };
+}
+
+export const VisitsView: React.FC<VisitsViewProps> = ({
+  projects,
+  visits,
+  googleConnected,
+  outlookConnected,
+  onOpenNewVisit,
+  onEditVisit,
+  onDeleteVisit,
+  onUpdateVisitStatus,
+  onSyncVisitCalendar,
+  onSyncVisitOutlook,
+}) => {
+  const today = getTodayISO();
+  const initialWeek = getWeekBounds(today, 0);
+
+  const [periodPreset, setPeriodPreset] = useState<PeriodPreset>('this_week');
+  const [rangeStart, setRangeStart] = useState(initialWeek.start);
+  const [rangeEnd, setRangeEnd] = useState(initialWeek.end);
+
+  const [statusFilter, setStatusFilter] = useState<'all' | VisitStatus>('all');
+  const [vehicleFilter, setVehicleFilter] = useState<'all' | VehicleType>('all');
+  const [projectFilter, setProjectFilter] = useState<string>('all');
+  const [search, setSearch] = useState('');
+
+  const projectMap = useMemo(
+    () => new Map(projects.map((p) => [p.id, p])),
+    [projects]
+  );
+
+  const applyPreset = (preset: PeriodPreset) => {
+    setPeriodPreset(preset);
+    if (preset === 'last_week') {
+      const b = getWeekBounds(today, -1);
+      setRangeStart(b.start);
+      setRangeEnd(b.end);
+    } else if (preset === 'this_week') {
+      const b = getWeekBounds(today, 0);
+      setRangeStart(b.start);
+      setRangeEnd(b.end);
+    } else if (preset === 'next_week') {
+      const b = getWeekBounds(today, 1);
+      setRangeStart(b.start);
+      setRangeEnd(b.end);
+    } else if (preset === 'last_month') {
+      const b = getMonthBounds(today, -1);
+      setRangeStart(b.start);
+      setRangeEnd(b.end);
+    } else if (preset === 'this_month') {
+      const b = getMonthBounds(today, 0);
+      setRangeStart(b.start);
+      setRangeEnd(b.end);
+    } else if (preset === 'next_month') {
+      const b = getMonthBounds(today, 1);
+      setRangeStart(b.start);
+      setRangeEnd(b.end);
+    }
+  };
+
+  // Travel cost calculations for selected week/month/range (excluding cancelled)
+  const periodVisits = useMemo(() => {
+    return visits.filter(
+      (v) =>
+        v.status !== 'cancelled' &&
+        v.visitDate >= rangeStart &&
+        v.visitDate <= rangeEnd
+    );
+  }, [visits, rangeStart, rangeEnd]);
+
+  const costSummary = useMemo(() => {
+    let totalCost = 0;
+    let totalGas = 0;
+    let totalToll = 0;
+    let carCost = 0;
+    let carCount = 0;
+    let motoCost = 0;
+    let motoCount = 0;
+    let completedSpent = 0;
+    let scheduledProjected = 0;
+
+    for (const v of periodVisits) {
+      const tripTotal = v.gasCost + v.tollCost;
+      totalCost += tripTotal;
+      totalGas += v.gasCost;
+      totalToll += v.tollCost;
+      if (v.vehicleType === 'car') {
+        carCost += tripTotal;
+        carCount += 1;
+      } else {
+        motoCost += tripTotal;
+        motoCount += 1;
+      }
+      if (v.status === 'completed') {
+        completedSpent += tripTotal;
+      } else {
+        scheduledProjected += tripTotal;
+      }
+    }
+
+    return {
+      totalCost,
+      totalGas,
+      totalToll,
+      carCost,
+      carCount,
+      motoCost,
+      motoCount,
+      completedSpent,
+      scheduledProjected,
+    };
+  }, [periodVisits]);
+
+  // Filtered table/list of all visits
+  const filteredVisits = useMemo(() => {
+    return visits
+      .filter((v) => {
+        if (statusFilter !== 'all' && v.status !== statusFilter) return false;
+        if (vehicleFilter !== 'all' && v.vehicleType !== vehicleFilter) return false;
+        if (projectFilter !== 'all' && v.projectId !== projectFilter) return false;
+        if (search.trim()) {
+          const q = search.toLowerCase();
+          const proj = projectMap.get(v.projectId);
+          return (
+            v.customerName.toLowerCase().includes(q) ||
+            v.location.toLowerCase().includes(q) ||
+            v.purpose.toLowerCase().includes(q) ||
+            (proj && `${proj.code} ${proj.name}`.toLowerCase().includes(q))
+          );
+        }
+        return true;
+      })
+      .sort((a, b) => a.visitDate.localeCompare(b.visitDate));
+  }, [visits, statusFilter, vehicleFilter, projectFilter, search, projectMap]);
+
+  return (
+    <div className="space-y-6">
+      {/* Header */}
+      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+        <div>
+          <h1 className="font-display text-2xl font-bold tracking-tight text-slate-900">
+            Customer Visits & Travel Costs
+          </h1>
+          <p className="mt-1 text-sm text-slate-600">
+            Schedule customer visits, auto-sync car or motorcycle trip expenses to project budgets, and forecast weekly/monthly travel spend.
+          </p>
+        </div>
+
+        <button
+          type="button"
+          onClick={onOpenNewVisit}
+          className="inline-flex items-center gap-1.5 rounded-md bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-700 whitespace-nowrap shrink-0 self-start sm:self-auto"
+        >
+          <Plus className="h-4 w-4" />
+          <span>Schedule Visit</span>
+        </button>
+      </div>
+
+      {/* Weekly / Monthly Travel Cost Planner & Summary */}
+      <section className="rounded-lg border border-slate-200 bg-white p-5 space-y-4">
+        <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+          <div>
+            <h2 className="font-display text-base font-semibold text-slate-900">
+              Weekly & Monthly Travel Cost Forecast
+            </h2>
+            <p className="text-xs text-slate-500 font-mono tabular-nums">
+              Period: {formatFullDate(rangeStart)} — {formatFullDate(rangeEnd)} ({periodVisits.length}{' '}
+              {periodVisits.length === 1 ? 'visit' : 'visits'})
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5">
+            {(
+              [
+                ['last_week', 'Last Week'],
+                ['this_week', 'This Week'],
+                ['next_week', 'Next Week'],
+                ['last_month', 'Last Month'],
+                ['this_month', 'This Month'],
+                ['next_month', 'Next Month'],
+              ] as const
+            ).map(([key, label]) => (
+              <button
+                key={key}
+                type="button"
+                onClick={() => applyPreset(key)}
+                className={`rounded-md border px-2.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
+                  periodPreset === key
+                    ? 'border-blue-600 bg-blue-50 text-blue-700'
+                    : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+
+            <div className="flex items-center gap-1.5 pl-1">
+              <input
+                type="date"
+                value={rangeStart}
+                onChange={(e) => {
+                  setPeriodPreset('custom');
+                  setRangeStart(e.target.value);
+                }}
+                className="rounded-md border border-slate-200 bg-white px-2 py-1 font-mono text-xs text-slate-800 focus:border-blue-600 focus:outline-none"
+                aria-label="Travel period start date"
+              />
+              <span className="text-xs text-slate-400">–</span>
+              <input
+                type="date"
+                value={rangeEnd}
+                onChange={(e) => {
+                  setPeriodPreset('custom');
+                  setRangeEnd(e.target.value);
+                }}
+                className="rounded-md border border-slate-200 bg-white px-2 py-1 font-mono text-xs text-slate-800 focus:border-blue-600 focus:outline-none"
+                aria-label="Travel period end date"
+              />
+            </div>
+          </div>
+        </div>
+
+        {/* 4-column travel cost metrics */}
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4 pt-1">
+          <div className="rounded-lg border border-slate-200 bg-slate-50 p-4">
+            <div className="text-xs font-medium text-slate-500">Total Trip Cost</div>
+            <div className="mt-1.5 font-mono text-2xl font-semibold tabular-nums text-slate-900">
+              {formatCurrency(costSummary.totalCost)}
+            </div>
+            <div className="mt-1 text-[11px] text-slate-500 font-mono tabular-nums">
+              Gas {formatCurrency(costSummary.totalGas)} · Toll{' '}
+              {formatCurrency(costSummary.totalToll)}
+            </div>
+          </div>
+
+          <div className="rounded-lg border border-slate-200 bg-slate-50 p-4">
+            <div className="text-xs font-medium text-slate-500">Spent vs. Projected</div>
+            <div className="mt-1.5 font-mono text-xl font-semibold tabular-nums text-slate-900">
+              {formatCurrency(costSummary.scheduledProjected)}
+              <span className="text-xs font-normal text-slate-500"> upcoming</span>
+            </div>
+            <div className="mt-1 text-[11px] text-emerald-700 font-mono tabular-nums">
+              {formatCurrency(costSummary.completedSpent)} already completed
+            </div>
+          </div>
+
+          <div className="rounded-lg border border-slate-200 bg-slate-50 p-4">
+            <div className="flex items-center justify-between text-xs font-medium text-slate-500">
+              <span>Car Trips</span>
+              <Car className="h-3.5 w-3.5 text-slate-400" />
+            </div>
+            <div className="mt-1.5 font-mono text-2xl font-semibold tabular-nums text-slate-900">
+              {formatCurrency(costSummary.carCost)}
+            </div>
+            <div className="mt-1 text-[11px] text-slate-500 tabular-nums">
+              {costSummary.carCount} {costSummary.carCount === 1 ? 'trip' : 'trips'} in window
+            </div>
+          </div>
+
+          <div className="rounded-lg border border-slate-200 bg-slate-50 p-4">
+            <div className="flex items-center justify-between text-xs font-medium text-slate-500">
+              <span>Motorcycle Trips</span>
+              <Bike className="h-3.5 w-3.5 text-slate-400" />
+            </div>
+            <div className="mt-1.5 font-mono text-2xl font-semibold tabular-nums text-slate-900">
+              {formatCurrency(costSummary.motoCost)}
+            </div>
+            <div className="mt-1 text-[11px] text-slate-500 tabular-nums">
+              {costSummary.motoCount} {costSummary.motoCount === 1 ? 'trip' : 'trips'} in window
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* Visit Schedule Table & Filters */}
+      <section className="rounded-lg border border-slate-200 bg-white">
+        <div className="flex flex-col gap-3 border-b border-slate-200 px-5 py-4 lg:flex-row lg:items-center lg:justify-between">
+          <h2 className="font-display text-base font-semibold text-slate-900">
+            Visit Schedule ({filteredVisits.length})
+          </h2>
+
+          <div className="flex flex-wrap items-center gap-2.5">
+            <select
+              value={statusFilter}
+              onChange={(e) => setStatusFilter(e.target.value as 'all' | VisitStatus)}
+              className="rounded-md border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 focus:border-blue-600 focus:outline-none"
+              aria-label="Filter visits by status"
+            >
+              <option value="all">All Statuses</option>
+              <option value="scheduled">Scheduled</option>
+              <option value="completed">Completed</option>
+              <option value="cancelled">Cancelled</option>
+            </select>
+
+            <select
+              value={vehicleFilter}
+              onChange={(e) => setVehicleFilter(e.target.value as 'all' | VehicleType)}
+              className="rounded-md border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 focus:border-blue-600 focus:outline-none"
+              aria-label="Filter visits by vehicle"
+            >
+              <option value="all">All Vehicles</option>
+              <option value="car">Car</option>
+              <option value="motorcycle">Motorcycle</option>
+            </select>
+
+            <select
+              value={projectFilter}
+              onChange={(e) => setProjectFilter(e.target.value)}
+              className="rounded-md border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 focus:border-blue-600 focus:outline-none"
+              aria-label="Filter visits by project"
+            >
+              <option value="all">All Projects</option>
+              {projects.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.code} · {p.name}
+                </option>
+              ))}
+            </select>
+
+            <div className="relative">
+              <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+              <input
+                type="text"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Search customer..."
+                className="w-44 rounded-md border border-slate-200 bg-slate-50 pl-8 pr-3 py-1.5 text-xs text-slate-900 focus:border-blue-600 focus:bg-white focus:outline-none"
+              />
+            </div>
+          </div>
+        </div>
+
+        {filteredVisits.length === 0 ? (
+          <div className="p-10 text-center">
+            <p className="text-sm font-medium text-slate-900">No customer visits found</p>
+            <p className="mt-1 text-xs text-slate-500">
+              Schedule a customer visit to track your route date, vehicle type, and travel expenses.
+            </p>
+            <button
+              type="button"
+              onClick={onOpenNewVisit}
+              className="mt-4 inline-flex items-center gap-1.5 rounded-md bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-700"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              <span>Schedule Visit</span>
+            </button>
+          </div>
+        ) : (
+          <div className="divide-y divide-slate-200">
+            {filteredVisits.map((visit) => {
+              const proj = projectMap.get(visit.projectId);
+              const total = visit.gasCost + visit.tollCost;
+              const daysDiff = diffDaysFromToday(visit.visitDate, today);
+              const timingHint =
+                visit.status === 'scheduled'
+                  ? daysDiff === 0
+                    ? 'Today'
+                    : daysDiff === 1
+                      ? 'Tomorrow'
+                      : daysDiff < 0
+                        ? `${Math.abs(daysDiff)}d ago`
+                        : `In ${daysDiff}d`
+                  : null;
+
+              return (
+                <div
+                  key={visit.id}
+                  className="px-5 py-4 flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between hover:bg-slate-50 transition-colors"
+                >
+                  <div className="flex items-start gap-3 min-w-0">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onUpdateVisitStatus(
+                          visit,
+                          visit.status === 'completed' ? 'scheduled' : 'completed'
+                        )
+                      }
+                      className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded border transition-colors ${
+                        visit.status === 'completed'
+                          ? 'border-emerald-600 bg-emerald-600 text-white'
+                          : 'border-slate-300 bg-white text-transparent hover:border-blue-600'
+                      }`}
+                      title={
+                        visit.status === 'completed'
+                          ? 'Mark scheduled'
+                          : 'Mark visit completed'
+                      }
+                      aria-label={`Toggle visit status for ${visit.customerName}`}
+                    >
+                      <Check className="h-3.5 w-3.5" />
+                    </button>
+
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-display text-sm font-semibold text-slate-900">
+                          {visit.customerName}
+                        </span>
+                        {timingHint && (
+                          <span
+                            className={`text-xs font-semibold ${
+                              daysDiff <= 1 ? 'text-amber-700' : 'text-blue-700'
+                            }`}
+                          >
+                            · {timingHint}
+                          </span>
+                        )}
+                        {visit.status === 'cancelled' && (
+                          <span className="text-xs font-medium text-slate-400">
+                            · Cancelled
+                          </span>
+                        )}
+                        {visit.status === 'completed' && (
+                          <span className="text-xs font-medium text-emerald-700">
+                            · Completed
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-slate-500">
+                        <span className="font-mono tabular-nums text-slate-700">
+                          {formatShortDate(visit.visitDate)} {visit.visitTime}
+                        </span>
+                        <span aria-hidden="true">·</span>
+                        <span>
+                          {proj ? `${proj.code} · ${proj.name}` : 'Project'}
+                        </span>
+                        {visit.location && (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <span className="inline-flex items-center gap-1">
+                              <MapPin className="h-3 w-3 text-slate-400" />
+                              {visit.location}
+                            </span>
+                          </>
+                        )}
+                      </div>
+
+                      {visit.purpose && (
+                        <div className="mt-1 text-xs text-slate-600">{visit.purpose}</div>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between lg:justify-end gap-4 pl-8 lg:pl-0 shrink-0">
+                    <div className="text-left lg:text-right">
+                      <div className="flex items-center lg:justify-end gap-1.5 text-xs font-medium text-slate-700">
+                        {visit.vehicleType === 'car' ? (
+                          <Car className="h-3.5 w-3.5 text-slate-500" />
+                        ) : (
+                          <Bike className="h-3.5 w-3.5 text-slate-500" />
+                        )}
+                        <span>
+                          {visit.vehicleType === 'car' ? 'Car' : 'Motorcycle'}
+                        </span>
+                        <span className="text-slate-300" aria-hidden="true">
+                          ·
+                        </span>
+                        <span className="font-mono font-semibold text-slate-900 tabular-nums">
+                          {formatCurrency(total)}
+                        </span>
+                      </div>
+                      <div className="mt-0.5 font-mono text-[11px] text-slate-500 tabular-nums">
+                        Gas {formatCurrency(visit.gasCost)} + Toll{' '}
+                        {formatCurrency(visit.tollCost)}
+                        {visit.status !== 'cancelled' && ' · Budget synced'}
+                        {visit.googleEventId && ' · Google'}
+                        {visit.outlookEventId && ' · Outlook'}
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-1">
+                      {visit.status !== 'cancelled' && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => onSyncVisitCalendar(visit)}
+                            className={`inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] font-medium transition-colors ${
+                              visit.googleEventId
+                                ? 'bg-emerald-50 text-emerald-700 hover:bg-emerald-100'
+                                : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                            }`}
+                            title={
+                              googleConnected
+                                ? visit.googleEventId
+                                  ? 'Update Google Calendar visit event'
+                                  : 'Sync visit to Google Calendar'
+                                : 'Connect Google Calendar to sync this visit'
+                            }
+                          >
+                            <Calendar className="h-3 w-3" />
+                            <span>{visit.googleEventId ? 'GCal ✓' : 'Google'}</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => onSyncVisitOutlook(visit)}
+                            className={`inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] font-medium transition-colors ${
+                              visit.outlookEventId
+                                ? 'bg-sky-50 text-sky-700 hover:bg-sky-100'
+                                : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                            }`}
+                            title={
+                              outlookConnected
+                                ? visit.outlookEventId
+                                  ? 'Update Outlook Calendar visit event'
+                                  : 'Sync visit to Outlook Calendar'
+                                : 'Connect Outlook Email to sync this visit'
+                            }
+                          >
+                            <Calendar className="h-3 w-3" />
+                            <span>{visit.outlookEventId ? 'Outlook ✓' : 'Outlook'}</span>
+                          </button>
+                        </>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => onEditVisit(visit)}
+                        className="rounded p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+                        aria-label={`Edit visit to ${visit.customerName}`}
+                      >
+                        <Edit2 className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onDeleteVisit(visit)}
+                        className="rounded p-1.5 text-slate-400 hover:bg-red-50 hover:text-red-600"
+                        aria-label={`Delete visit to ${visit.customerName}`}
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </section>
+    </div>
+  );
+};

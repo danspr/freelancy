@@ -1,0 +1,6 @@
+{
+  "name": "Freelancy",
+  "description": "Unified productivity workspace for full-time and freelance projects, task timelines, Google Calendar deadline sync, project budgets, and daily work logs.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
