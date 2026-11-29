@@ -3,16 +3,21 @@ import {
   Archive,
   ArchiveRestore,
   Calendar,
+  CalendarRange,
   Check,
   Edit2,
+  Filter,
   FolderPlus,
   Plus,
   Search,
   Trash2,
+  X,
 } from 'lucide-react';
+import { ProjectsGanttModal } from './ProjectsGanttModal';
 import {
   CustomerVisit,
   Expense,
+  PriorityLevel,
   Project,
   ProjectStatus,
   Task,
@@ -48,6 +53,7 @@ interface ProjectsViewProps {
   onEditTask: (task: Task) => void;
   onDeleteTask: (task: Task) => void;
   onToggleTaskStatus: (task: Task, nextStatus: TaskStatus) => void;
+  externalCalendarSyncEnabled: boolean;
   onSyncTaskCalendar: (task: Task) => void;
   onOpenNewExpense: (projectId?: string) => void;
   onOpenNewVisit: (projectId?: string) => void;
@@ -70,6 +76,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
   onEditTask,
   onDeleteTask,
   onToggleTaskStatus,
+  externalCalendarSyncEnabled,
   onSyncTaskCalendar,
   onOpenNewExpense,
   onOpenNewVisit,
@@ -79,7 +86,10 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
   const [statusFilter, setStatusFilter] = useState<'all' | ProjectStatus>('all');
   const [showArchived, setShowArchived] = useState(false);
   const [search, setSearch] = useState('');
+  const [isGanttOpen, setIsGanttOpen] = useState(false);
   const [detailTab, setDetailTab] = useState<'tasks' | 'budget' | 'visits' | 'logs'>('tasks');
+  const [taskStatusFilter, setTaskStatusFilter] = useState<'all' | TaskStatus>('all');
+  const [taskPriorityFilter, setTaskPriorityFilter] = useState<'all' | PriorityLevel>('all');
 
   const archivedCount = useMemo(
     () => projects.filter((p) => p.status === 'archived').length,
@@ -123,6 +133,21 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
       });
   }, [tasks, activeProject]);
 
+  const hasActiveTaskFilters = taskStatusFilter !== 'all' || taskPriorityFilter !== 'all';
+
+  const filteredProjectTasks = useMemo(() => {
+    return projectTasks.filter((t) => {
+      if (taskStatusFilter !== 'all' && t.status !== taskStatusFilter) return false;
+      if (taskPriorityFilter !== 'all' && t.priority !== taskPriorityFilter) return false;
+      return true;
+    });
+  }, [projectTasks, taskStatusFilter, taskPriorityFilter]);
+
+  const resetTaskFilters = () => {
+    setTaskStatusFilter('all');
+    setTaskPriorityFilter('all');
+  };
+
   const projectExpenses = useMemo(() => {
     if (!activeProject) return [];
     return expenses
@@ -152,6 +177,40 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
     return map;
   }, [expenses]);
 
+  const summaryStats = useMemo(() => {
+    const filteredIds = new Set(filteredProjects.map((p) => p.id));
+    const scopedTasks = tasks.filter((t) => filteredIds.has(t.projectId));
+
+    const totalTasksCount = scopedTasks.length;
+    const completedTasksCount = scopedTasks.filter((t) => t.status === 'done').length;
+    const inProgressTasksCount = scopedTasks.filter((t) => t.status === 'in_progress').length;
+    const totalActiveTasks = totalTasksCount - completedTasksCount;
+
+    const overallProgressPct =
+      totalTasksCount > 0 ? Math.round((completedTasksCount / totalTasksCount) * 100) : 0;
+
+    const totalBudgetLimit = filteredProjects.reduce((sum, p) => sum + p.budgetLimit, 0);
+    const totalBudgetSpent = filteredProjects.reduce(
+      (sum, p) => sum + (spendMap.get(p.id) ?? 0),
+      0
+    );
+    const pendingBudget = totalBudgetLimit - totalBudgetSpent;
+    const activeProjectsCount = filteredProjects.filter((p) => p.status === 'active').length;
+
+    return {
+      projectCount: filteredProjects.length,
+      activeProjectsCount,
+      totalTasksCount,
+      completedTasksCount,
+      inProgressTasksCount,
+      totalActiveTasks,
+      overallProgressPct,
+      totalBudgetLimit,
+      totalBudgetSpent,
+      pendingBudget,
+    };
+  }, [filteredProjects, tasks, spendMap]);
+
   const activeSpent = activeProject ? spendMap.get(activeProject.id) ?? 0 : 0;
   const activeBudgetPct =
     activeProject && activeProject.budgetLimit > 0
@@ -171,15 +230,88 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={onOpenNewProject}
-          className="inline-flex items-center gap-1.5 rounded-md bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-700 whitespace-nowrap shrink-0 self-start md:self-auto"
-        >
-          <FolderPlus className="h-4 w-4" />
-          <span>New Project</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2 shrink-0 self-start md:self-auto">
+          <button
+            type="button"
+            onClick={() => setIsGanttOpen(true)}
+            className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap"
+          >
+            <CalendarRange className="h-4 w-4 text-blue-600" />
+            <span>Gantt Chart ({projects.length})</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={onOpenNewProject}
+            className="inline-flex items-center gap-1.5 rounded-md bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-700 whitespace-nowrap"
+          >
+            <FolderPlus className="h-4 w-4" />
+            <span>New Project</span>
+          </button>
+        </div>
       </div>
+
+      {/* Portfolio Summary Stats Card */}
+      <section
+        aria-label="Projects summary statistics"
+        className="rounded-lg border border-slate-200 bg-white overflow-hidden"
+      >
+        <div className="grid grid-cols-1 divide-y divide-slate-200 sm:grid-cols-2 lg:grid-cols-4 lg:divide-y-0 sm:divide-x">
+          <div className="p-4 sm:p-5">
+            <div className="text-xs font-medium text-slate-500">Scoped Projects</div>
+            <div className="mt-1.5 font-mono text-2xl font-bold tracking-tight text-slate-900 tabular-nums">
+              {summaryStats.projectCount}
+            </div>
+            <div className="mt-1 text-xs text-slate-500 tabular-nums">
+              {summaryStats.activeProjectsCount} active ·{' '}
+              {summaryStats.projectCount - summaryStats.activeProjectsCount} other
+            </div>
+          </div>
+
+          <div className="p-4 sm:p-5">
+            <div className="text-xs font-medium text-slate-500">Total Active Tasks</div>
+            <div className="mt-1.5 font-mono text-2xl font-bold tracking-tight text-slate-900 tabular-nums">
+              {summaryStats.totalActiveTasks}
+            </div>
+            <div className="mt-1 text-xs text-slate-500 tabular-nums">
+              {summaryStats.inProgressTasksCount} in progress · {summaryStats.totalTasksCount} total
+            </div>
+          </div>
+
+          <div className="p-4 sm:p-5">
+            <div className="text-xs font-medium text-slate-500">Pending Budget</div>
+            <div
+              className={`mt-1.5 font-mono text-2xl font-bold tracking-tight tabular-nums ${
+                summaryStats.pendingBudget < 0 ? 'text-red-600' : 'text-slate-900'
+              }`}
+            >
+              {formatCurrency(summaryStats.pendingBudget)}
+            </div>
+            <div className="mt-1 text-xs text-slate-500 font-mono tabular-nums truncate">
+              {formatCurrency(summaryStats.totalBudgetSpent)} spent of{' '}
+              {formatCurrency(summaryStats.totalBudgetLimit)}
+            </div>
+          </div>
+
+          <div className="p-4 sm:p-5">
+            <div className="flex items-center justify-between text-xs font-medium text-slate-500">
+              <span>Overall Progress</span>
+              <span className="font-mono text-slate-700 tabular-nums">
+                {summaryStats.completedTasksCount}/{summaryStats.totalTasksCount} done
+              </span>
+            </div>
+            <div className="mt-1.5 font-mono text-2xl font-bold tracking-tight text-slate-900 tabular-nums">
+              {summaryStats.overallProgressPct}%
+            </div>
+            <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
+              <div
+                className="h-full rounded-full bg-blue-600 transition-all"
+                style={{ width: `${summaryStats.overallProgressPct}%` }}
+              />
+            </div>
+          </div>
+        </div>
+      </section>
 
       {/* Filter toolbar */}
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between rounded-lg border border-slate-200 bg-white p-3">
@@ -497,7 +629,65 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
               {/* Tab Content */}
               <div className="p-6">
                 {detailTab === 'tasks' && (
-                  <>
+                  <div className="space-y-5">
+                    {projectTasks.length > 0 && (
+                      <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-md border border-slate-200 bg-slate-50/70 px-3 py-2">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="inline-flex items-center gap-1 text-xs font-medium text-slate-600">
+                            <Filter className="h-3.5 w-3.5 text-slate-400" />
+                            <span className="sr-only sm:not-sr-only">Filter:</span>
+                          </span>
+                          <div className="flex flex-wrap items-center gap-1 rounded-md bg-slate-200/70 p-0.5">
+                            {(['all', 'todo', 'in_progress', 'done'] as const).map((st) => (
+                              <button
+                                key={st}
+                                type="button"
+                                onClick={() => setTaskStatusFilter(st)}
+                                className={`rounded px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap ${
+                                  taskStatusFilter === st
+                                    ? 'bg-white text-slate-900 shadow-xs'
+                                    : 'text-slate-600 hover:text-slate-900'
+                                }`}
+                              >
+                                {st === 'all' ? 'All' : taskStatusLabel(st)}
+                              </button>
+                            ))}
+                          </div>
+
+                          <select
+                            value={taskPriorityFilter}
+                            onChange={(e) =>
+                              setTaskPriorityFilter(e.target.value as 'all' | PriorityLevel)
+                            }
+                            aria-label="Filter project tasks by priority"
+                            className="rounded-md border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 focus:border-blue-600 focus:outline-none"
+                          >
+                            <option value="all">All Priorities</option>
+                            <option value="urgent">Urgent</option>
+                            <option value="high">High</option>
+                            <option value="medium">Medium</option>
+                            <option value="low">Low</option>
+                          </select>
+                        </div>
+
+                        <div className="flex items-center gap-2.5">
+                          <span className="font-mono text-[11px] text-slate-500 tabular-nums whitespace-nowrap">
+                            {filteredProjectTasks.length} of {projectTasks.length} tasks
+                          </span>
+                          {hasActiveTaskFilters && (
+                            <button
+                              type="button"
+                              onClick={resetTaskFilters}
+                              className="inline-flex items-center gap-1 rounded border border-slate-200 bg-white px-2 py-1 text-[11px] font-medium text-slate-600 hover:bg-slate-100 hover:text-slate-900 whitespace-nowrap"
+                            >
+                              <X className="h-3 w-3" />
+                              <span>Reset</span>
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    )}
+
                     {projectTasks.length === 0 ? (
                       <div className="py-8 text-center">
                         <p className="text-sm font-medium text-slate-900">
@@ -515,9 +705,26 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                           <span>Add First Task</span>
                         </button>
                       </div>
+                    ) : filteredProjectTasks.length === 0 ? (
+                      <div className="py-8 text-center">
+                        <p className="text-sm font-medium text-slate-900">
+                          No tasks match the active filters
+                        </p>
+                        <p className="mt-1 text-xs text-slate-500">
+                          Adjust the status or priority filter to view tasks in {activeProject.name}.
+                        </p>
+                        <button
+                          type="button"
+                          onClick={resetTaskFilters}
+                          className="mt-4 inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                        >
+                          <X className="h-3.5 w-3.5" />
+                          <span>Reset Task Filters</span>
+                        </button>
+                      </div>
                     ) : (
                       <div className="divide-y divide-slate-200">
-                        {projectTasks.map((task) => {
+                        {filteredProjectTasks.map((task) => {
                           const rel = formatRelativeDeadline(task.deadlineDate);
                           const isDone = task.status === 'done';
                           return (
@@ -585,23 +792,29 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                                     {rel.label}
                                   </span>
                                 )}
-                                <button
-                                  type="button"
-                                  onClick={() => onSyncTaskCalendar(task)}
-                                  className={`inline-flex items-center gap-1 rounded border px-2 py-1 text-xs font-medium ${
-                                    task.googleEventId
-                                      ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
-                                      : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
-                                  }`}
-                                  title={
-                                    task.googleEventId
-                                      ? 'Update event on Google Calendar'
-                                      : 'Sync deadline to Google Calendar'
-                                  }
-                                >
-                                  <Calendar className="h-3 w-3" />
-                                  <span>{task.googleEventId ? 'Synced' : 'Sync'}</span>
-                                </button>
+                                {externalCalendarSyncEnabled && (
+                                  <button
+                                    type="button"
+                                    onClick={() => onSyncTaskCalendar(task)}
+                                    className={`inline-flex items-center gap-1 rounded border px-2 py-1 text-xs font-medium ${
+                                      task.googleEventId || task.outlookEventId
+                                        ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                                        : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                                    }`}
+                                    title={
+                                      task.googleEventId || task.outlookEventId
+                                        ? 'Update linked external calendar event'
+                                        : 'Sync deadline to connected calendar'
+                                    }
+                                  >
+                                    <Calendar className="h-3 w-3" />
+                                    <span>
+                                      {task.googleEventId || task.outlookEventId
+                                        ? 'Synced'
+                                        : 'Sync'}
+                                    </span>
+                                  </button>
+                                )}
                                 <button
                                   type="button"
                                   onClick={() => onEditTask(task)}
@@ -624,7 +837,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                         })}
                       </div>
                     )}
-                  </>
+                  </div>
                 )}
 
                 {detailTab === 'budget' && (
@@ -746,6 +959,15 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
           )}
         </div>
       )}
+
+      <ProjectsGanttModal
+        isOpen={isGanttOpen}
+        onClose={() => setIsGanttOpen(false)}
+        projects={projects}
+        tasks={tasks}
+        onEditTask={onEditTask}
+        onOpenNewTask={onOpenNewTask}
+      />
     </div>
   );
 };

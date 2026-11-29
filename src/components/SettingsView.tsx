@@ -158,7 +158,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         </button>
       </div>
 
-      {calendarStatusMessage && (
+      {settings.externalCalendarSyncEnabled && calendarStatusMessage && (
         <div className="rounded-lg border border-blue-200 bg-blue-50 px-4 py-3 text-xs font-medium text-blue-900">
           <div>{calendarStatusMessage}</div>
           {!outlookConfigured &&
@@ -172,19 +172,46 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
       {/* Calendar & Email Account Connections */}
       <section className="rounded-lg border border-slate-200 bg-white">
-        <div className="border-b border-slate-200 px-6 py-4 flex items-center gap-2.5">
-          <Calendar className="h-4 w-4 text-slate-500" />
-          <div>
-            <h2 className="font-display text-base font-semibold text-slate-900">
-              Calendar & Email Connections
-            </h2>
-            <p className="text-xs text-slate-500">
-              Sign in with Google or Outlook here to sync deadlines and customer visits automatically.
-            </p>
+        <div className="border-b border-slate-200 px-6 py-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex items-center gap-2.5">
+            <Calendar className="h-4 w-4 text-slate-500 shrink-0" />
+            <div>
+              <h2 className="font-display text-base font-semibold text-slate-900">
+                External Calendar Sync
+              </h2>
+              <p className="text-xs text-slate-500">
+                {settings.externalCalendarSyncEnabled
+                  ? 'Connect Google Calendar or Outlook email to sync deadlines and customer visits.'
+                  : 'External calendar sync is disabled. All Google and Outlook controls are hidden across the workspace.'}
+              </p>
+            </div>
           </div>
+
+          <button
+            type="button"
+            disabled={isViewer}
+            onClick={() =>
+              onUpdateSettings({
+                externalCalendarSyncEnabled: !settings.externalCalendarSyncEnabled,
+              })
+            }
+            className={`inline-flex items-center gap-2 self-start sm:self-auto rounded-md border px-3.5 py-2 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 disabled:opacity-50 ${
+              settings.externalCalendarSyncEnabled
+                ? 'border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
+                : 'border-slate-200 bg-slate-100 text-slate-700 hover:bg-slate-200'
+            }`}
+            aria-pressed={settings.externalCalendarSyncEnabled}
+          >
+            <span>
+              {settings.externalCalendarSyncEnabled
+                ? 'External Sync: Enabled'
+                : 'External Sync: Disabled'}
+            </span>
+          </button>
         </div>
 
-        <div className="divide-y divide-slate-200">
+        {settings.externalCalendarSyncEnabled ? (
+          <div className="divide-y divide-slate-200">
           {/* Google Calendar */}
           <div className="p-6 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
             <div className="space-y-1 min-w-0">
@@ -313,6 +340,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             )}
           </div>
         </div>
+        ) : (
+          <div className="px-6 py-5 text-xs text-slate-600">
+            External calendar integrations are turned off. Enable the toggle above whenever you want to connect or sync tasks and visits with external calendars.
+          </div>
+        )}
       </section>
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
@@ -371,59 +403,63 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </div>
 
             <div className="divide-y divide-slate-200 border-t border-slate-200 pt-2">
-              <div className="py-3 flex items-center justify-between gap-4">
-                <div>
-                  <div className="text-xs font-medium text-slate-900">
-                    Auto-sync new items to Google Calendar
+              {settings.externalCalendarSyncEnabled && (
+                <>
+                  <div className="py-3 flex items-center justify-between gap-4">
+                    <div>
+                      <div className="text-xs font-medium text-slate-900">
+                        Auto-sync new items to Google Calendar
+                      </div>
+                      <div className="text-[11px] text-slate-500">
+                        Pre-checks Google sync when creating tasks or customer visits.
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={isViewer}
+                      onClick={() =>
+                        onUpdateSettings({
+                          autoSyncGoogleCalendar: !settings.autoSyncGoogleCalendar,
+                        })
+                      }
+                      className={`rounded-md border px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 disabled:opacity-50 ${
+                        settings.autoSyncGoogleCalendar
+                          ? 'border-blue-200 bg-blue-50 text-blue-700'
+                          : 'border-slate-200 bg-white text-slate-600'
+                      }`}
+                    >
+                      {settings.autoSyncGoogleCalendar ? 'Enabled' : 'Manual'}
+                    </button>
                   </div>
-                  <div className="text-[11px] text-slate-500">
-                    Pre-checks Google sync when creating tasks or customer visits.
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  disabled={isViewer}
-                  onClick={() =>
-                    onUpdateSettings({
-                      autoSyncGoogleCalendar: !settings.autoSyncGoogleCalendar,
-                    })
-                  }
-                  className={`rounded-md border px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 disabled:opacity-50 ${
-                    settings.autoSyncGoogleCalendar
-                      ? 'border-blue-200 bg-blue-50 text-blue-700'
-                      : 'border-slate-200 bg-white text-slate-600'
-                  }`}
-                >
-                  {settings.autoSyncGoogleCalendar ? 'Enabled' : 'Manual'}
-                </button>
-              </div>
 
-              <div className="py-3 flex items-center justify-between gap-4">
-                <div>
-                  <div className="text-xs font-medium text-slate-900">
-                    Auto-sync new items to Outlook Calendar
+                  <div className="py-3 flex items-center justify-between gap-4">
+                    <div>
+                      <div className="text-xs font-medium text-slate-900">
+                        Auto-sync new items to Outlook Calendar
+                      </div>
+                      <div className="text-[11px] text-slate-500">
+                        Pre-checks Outlook sync when creating tasks or customer visits.
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={isViewer}
+                      onClick={() =>
+                        onUpdateSettings({
+                          autoSyncOutlookCalendar: !settings.autoSyncOutlookCalendar,
+                        })
+                      }
+                      className={`rounded-md border px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 disabled:opacity-50 ${
+                        settings.autoSyncOutlookCalendar
+                          ? 'border-blue-200 bg-blue-50 text-blue-700'
+                          : 'border-slate-200 bg-white text-slate-600'
+                      }`}
+                    >
+                      {settings.autoSyncOutlookCalendar ? 'Enabled' : 'Manual'}
+                    </button>
                   </div>
-                  <div className="text-[11px] text-slate-500">
-                    Pre-checks Outlook sync when creating tasks or customer visits.
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  disabled={isViewer}
-                  onClick={() =>
-                    onUpdateSettings({
-                      autoSyncOutlookCalendar: !settings.autoSyncOutlookCalendar,
-                    })
-                  }
-                  className={`rounded-md border px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 disabled:opacity-50 ${
-                    settings.autoSyncOutlookCalendar
-                      ? 'border-blue-200 bg-blue-50 text-blue-700'
-                      : 'border-slate-200 bg-white text-slate-600'
-                  }`}
-                >
-                  {settings.autoSyncOutlookCalendar ? 'Enabled' : 'Manual'}
-                </button>
-              </div>
+                </>
+              )}
 
               <div className="pt-3 flex items-center justify-between gap-4">
                 <div>

@@ -17,6 +17,10 @@ const OUTLOOK_SCOPES =
 
 const DATA_DIR = path.resolve(__dirname, '.data');
 const USERS_FILE = path.resolve(DATA_DIR, 'users.json');
+const SESSIONS_FILE = path.resolve(DATA_DIR, 'sessions.json');
+const SESSION_COOKIE_NAME = 'freelancy_session';
+const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
+const SESSION_TTL_SECONDS = Math.floor(SESSION_TTL_MS / 1000);
 
 type LocalUserRole = 'admin' | 'member' | 'viewer';
 type LocalUserStatus = 'active' | 'disabled';
@@ -113,6 +117,65 @@ interface AuthedRequest extends Request {
 const oauthStates = new Map<string, { expiresAt: number }>();
 const outlookSessions = new Map<string, OutlookSession>();
 const localAuthSessions = new Map<string, LocalAuthSession>();
+
+function isValidPersistedSession(val: unknown): val is LocalAuthSession {
+  if (!val || typeof val !== 'object') return false;
+  const s = val as Record<string, unknown>;
+  return (
+    typeof s.userId === 'string' &&
+    typeof s.username === 'string' &&
+    typeof s.isEnvAdmin === 'boolean' &&
+    typeof s.createdAt === 'number' &&
+    typeof s.expiresAt === 'number'
+  );
+}
+
+function loadPersistedLocalSessions(): void {
+  try {
+    if (!SESSIONS_FILE.startsWith(DATA_DIR + path.sep)) return;
+    if (!fs.existsSync(SESSIONS_FILE)) return;
+    const raw = fs.readFileSync(SESSIONS_FILE, 'utf8');
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return;
+    const now = Date.now();
+    for (const [token, sess] of Object.entries(parsed)) {
+      if (
+        typeof token === 'string' &&
+        token.length >= 32 &&
+        isValidPersistedSession(sess) &&
+        sess.expiresAt > now
+      ) {
+        localAuthSessions.set(token, sess);
+      }
+    }
+  } catch {
+    // Ignore corrupted session cache and start cleanly
+  }
+}
+
+function writeLocalSessions(): void {
+  try {
+    if (!SESSIONS_FILE.startsWith(DATA_DIR + path.sep)) {
+      throw new Error('Invalid session storage path.');
+    }
+    fs.mkdirSync(DATA_DIR, { recursive: true, mode: 0o700 });
+    const now = Date.now();
+    const record: Record<string, LocalAuthSession> = {};
+    for (const [token, sess] of localAuthSessions.entries()) {
+      if (sess.expiresAt > now) {
+        record[token] = sess;
+      }
+    }
+    fs.writeFileSync(SESSIONS_FILE, JSON.stringify(record), {
+      encoding: 'utf8',
+      mode: 0o600,
+    });
+  } catch (err) {
+    console.error('Failed to persist local sessions:', err);
+  }
+}
+
+loadPersistedLocalSessions();
 
 function normalizeUsername(raw: unknown): string {
   return typeof raw === 'string' ? raw.trim().toLowerCase() : '';
@@ -226,10 +289,15 @@ function toPublicUser(user: StoredLocalUser): PublicLocalUser {
 }
 
 function revokeUserSessions(userId: string): void {
+  let removed = false;
   for (const [token, sess] of localAuthSessions.entries()) {
     if (sess.userId === userId) {
       localAuthSessions.delete(token);
+      removed = true;
     }
+  }
+  if (removed) {
+    writeLocalSessions();
   }
 }
 
@@ -267,23 +335,144 @@ function pruneExpiredAuthState() {
       outlookSessions.delete(token);
     }
   }
+  let localRemoved = false;
   for (const [token, session] of localAuthSessions.entries()) {
     if (session.expiresAt < now) {
       localAuthSessions.delete(token);
+      localRemoved = true;
     }
+  }
+  if (localRemoved) {
+    writeLocalSessions();
   }
 }
 
-function extractLocalSessionToken(req: Request): string {
+function parseCookies(req: Request): Record<string, string> {
+  const header = req.headers.cookie;
+  if (!header) return {};
+  const cookies: Record<string, string> = {};
+  for (const part of header.split(';')) {
+    const idx = part.indexOf('=');
+    if (idx <= 0) continue;
+    const name = part.slice(0, idx).trim();
+    const val = part.slice(idx + 1).trim();
+    if (!name) continue;
+    try {
+      cookies[name] = decodeURIComponent(val);
+    } catch {
+      cookies[name] = val;
+    }
+  }
+  return cookies;
+}
+
+function isHttpsRequest(req: Request): boolean {
+  if (req.secure) return true;
+  const forwardedProto = req.headers['x-forwarded-proto'];
+  if (typeof forwardedProto === 'string') {
+    const first = forwardedProto.split(',')[0].trim().toLowerCase();
+    if (first === 'https') return true;
+  }
+  const origin = req.headers.origin;
+  if (typeof origin === 'string' && origin.startsWith('https://')) {
+    return true;
+  }
+  return false;
+}
+
+function setSessionCookie(req: Request, res: Response, token: string): void {
+  const https = isHttpsRequest(req);
+  const parts = [
+    `${SESSION_COOKIE_NAME}=${encodeURIComponent(token)}`,
+    'HttpOnly',
+    'Path=/',
+    `Max-Age=${SESSION_TTL_SECONDS}`,
+  ];
+  if (https) {
+    parts.push('Secure', 'SameSite=None', 'Partitioned');
+  } else {
+    parts.push('SameSite=Lax');
+  }
+  res.setHeader('Set-Cookie', parts.join('; '));
+}
+
+function clearSessionCookie(req: Request, res: Response): void {
+  const https = isHttpsRequest(req);
+  const parts = [
+    `${SESSION_COOKIE_NAME}=`,
+    'HttpOnly',
+    'Path=/',
+    'Max-Age=0',
+    'Expires=Thu, 01 Jan 1970 00:00:00 GMT',
+  ];
+  if (https) {
+    parts.push('Secure', 'SameSite=None', 'Partitioned');
+  } else {
+    parts.push('SameSite=Lax');
+  }
+  res.setHeader('Set-Cookie', parts.join('; '));
+}
+
+function extractLocalSessionToken(req: Request, allowBearer = true): string {
   const appHeader = req.headers['x-app-session'];
   if (typeof appHeader === 'string' && appHeader.trim()) {
     return appHeader.trim();
   }
-  const authHeader = req.headers.authorization;
-  if (authHeader && authHeader.startsWith('Bearer ')) {
-    return authHeader.slice('Bearer '.length).trim();
+  const cookies = parseCookies(req);
+  if (cookies[SESSION_COOKIE_NAME]) {
+    return cookies[SESSION_COOKIE_NAME].trim();
+  }
+  if (allowBearer) {
+    const authHeader = req.headers.authorization;
+    if (authHeader && authHeader.startsWith('Bearer ')) {
+      return authHeader.slice('Bearer '.length).trim();
+    }
   }
   return '';
+}
+
+function requireCsrfSafeMutation(
+  req: Request,
+  res: Response,
+  next: NextFunction
+) {
+  if (req.method === 'GET' || req.method === 'HEAD' || req.method === 'OPTIONS') {
+    next();
+    return;
+  }
+  const requestedWith = req.headers['x-requested-with'];
+  if (
+    typeof requestedWith === 'string' &&
+    requestedWith.trim().toLowerCase() === 'xmlhttprequest'
+  ) {
+    next();
+    return;
+  }
+  const rawHost = req.headers['x-forwarded-host'] || req.headers.host || '';
+  const hostHeader = rawHost.toString().split(',')[0].trim().toLowerCase();
+  const origin = req.headers.origin;
+  if (typeof origin === 'string' && hostHeader) {
+    try {
+      if (new URL(origin).host.toLowerCase() === hostHeader) {
+        next();
+        return;
+      }
+    } catch {
+      // fall through to 403
+    }
+  }
+  const referer = req.headers.referer;
+  if (typeof referer === 'string' && hostHeader) {
+    try {
+      if (new URL(referer).host.toLowerCase() === hostHeader) {
+        next();
+        return;
+      }
+    } catch {
+      // fall through to 403
+    }
+  }
+  res.status(403).json({ error: 'Cross-site state-changing request rejected.' });
 }
 
 function requireLocalAuth(
@@ -292,7 +481,8 @@ function requireLocalAuth(
   next: NextFunction
 ) {
   pruneExpiredAuthState();
-  const token = extractLocalSessionToken(req);
+  const isOutlookRoute = req.originalUrl.startsWith('/api/outlook/');
+  const token = extractLocalSessionToken(req, !isOutlookRoute);
   if (!token) {
     res.status(401).json({ error: 'Authentication required.' });
     return;
@@ -300,7 +490,10 @@ function requireLocalAuth(
 
   const session = localAuthSessions.get(token);
   if (!session || session.expiresAt < Date.now()) {
-    if (session) localAuthSessions.delete(token);
+    if (session) {
+      localAuthSessions.delete(token);
+      writeLocalSessions();
+    }
     res.status(401).json({ error: 'LOCAL_AUTH_EXPIRED' });
     return;
   }
@@ -309,8 +502,14 @@ function requireLocalAuth(
     const envAdmin = getEnvAdminConfig();
     if (!envAdmin || envAdmin.username !== session.username) {
       localAuthSessions.delete(token);
+      writeLocalSessions();
       res.status(401).json({ error: 'LOCAL_AUTH_EXPIRED' });
       return;
+    }
+    const now = Date.now();
+    if (session.expiresAt - now < SESSION_TTL_MS - 30 * 60 * 1000) {
+      session.expiresAt = now + SESSION_TTL_MS;
+      writeLocalSessions();
     }
     req.localUser = {
       id: 'env_admin',
@@ -331,11 +530,16 @@ function requireLocalAuth(
   const user = users.find((u) => u.id === session.userId);
   if (!user || user.status !== 'active') {
     localAuthSessions.delete(token);
+    writeLocalSessions();
     res.status(401).json({ error: 'Account disabled or unavailable.' });
     return;
   }
 
-  session.expiresAt = Date.now() + 12 * 60 * 60 * 1000;
+  const now = Date.now();
+  if (session.expiresAt - now < SESSION_TTL_MS - 30 * 60 * 1000) {
+    session.expiresAt = now + SESSION_TTL_MS;
+    writeLocalSessions();
+  }
   req.localUser = toPublicUser(user);
   req.localSessionToken = token;
   next();
@@ -457,6 +661,7 @@ async function startServer() {
   const app = express();
   app.set('trust proxy', 1);
   app.use(express.json({ limit: '1mb' }));
+  app.use('/api', requireCsrfSafeMutation);
 
   // Local authentication & access management API
   app.get('/api/auth/status', (_req, res) => {
@@ -520,8 +725,10 @@ async function startServer() {
       username: adminUser.username,
       isEnvAdmin: false,
       createdAt: now,
-      expiresAt: now + 12 * 60 * 60 * 1000,
+      expiresAt: now + SESSION_TTL_MS,
     });
+    writeLocalSessions();
+    setSessionCookie(req, res, sessionToken);
 
     res.status(201).json({
       sessionToken,
@@ -552,8 +759,10 @@ async function startServer() {
         username: envAdmin.username,
         isEnvAdmin: true,
         createdAt: now,
-        expiresAt: now + 12 * 60 * 60 * 1000,
+        expiresAt: now + SESSION_TTL_MS,
       });
+      writeLocalSessions();
+      setSessionCookie(req, res, sessionToken);
 
       res.json({
         sessionToken,
@@ -603,8 +812,10 @@ async function startServer() {
       username: found.username,
       isEnvAdmin: false,
       createdAt: now,
-      expiresAt: now + 12 * 60 * 60 * 1000,
+      expiresAt: now + SESSION_TTL_MS,
     });
+    writeLocalSessions();
+    setSessionCookie(req, res, sessionToken);
 
     res.json({
       sessionToken,
@@ -618,9 +829,10 @@ async function startServer() {
 
   app.post('/api/auth/logout', (req: Request, res: Response) => {
     const token = extractLocalSessionToken(req);
-    if (token) {
-      localAuthSessions.delete(token);
+    if (token && localAuthSessions.delete(token)) {
+      writeLocalSessions();
     }
+    clearSessionCookie(req, res);
     res.json({ ok: true });
   });
 

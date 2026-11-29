@@ -58,6 +58,7 @@ import {
 import {
   fetchLocalAuthStatus,
   logoutLocalUser,
+  restoreLocalSession,
   setLocalSession,
 } from './services/localAuth';
 import { computeWorkspaceAlerts } from './utils/alerts';
@@ -102,10 +103,11 @@ export default function App() {
   );
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
 
-  // Local Workspace Authentication & Authorization (session token kept strictly in memory)
+  // Local Workspace Authentication & Authorization (session persisted in HttpOnly cookie)
   const [authStatus, setAuthStatus] = useState<AuthStatusResponse | null>(null);
   const [authStatusError, setAuthStatusError] = useState<string | null>(null);
   const [localUser, setLocalUser] = useState<LocalUser | null>(null);
+  const [isCheckingSession, setIsCheckingSession] = useState(true);
   const [authNotice, setAuthNotice] = useState<string | null>(null);
 
   // Google Auth & Calendar state (access token is kept strictly in memory)
@@ -188,7 +190,31 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    void loadLocalAuthStatus();
+    let active = true;
+    const bootstrapSession = async () => {
+      try {
+        const [, restoredUser] = await Promise.all([
+          loadLocalAuthStatus(),
+          restoreLocalSession(),
+        ]);
+        if (!active) return;
+        if (restoredUser) {
+          setLocalUser(restoredUser);
+          if (
+            restoredUser.role !== 'admin' &&
+            !restoredUser.allowedSections.includes('dashboard')
+          ) {
+            setActiveSection(restoredUser.allowedSections[0] ?? 'dashboard');
+          }
+        }
+      } finally {
+        if (active) setIsCheckingSession(false);
+      }
+    };
+    void bootstrapSession();
+    return () => {
+      active = false;
+    };
   }, [loadLocalAuthStatus]);
 
   const handleLocalAuthenticated = useCallback(
@@ -361,6 +387,7 @@ export default function App() {
   }, [fetchOutlookMonthEvents]);
 
   const handleGoogleSignIn = async () => {
+    if (!workspace.settings.externalCalendarSyncEnabled) return;
     setIsLoggingIn(true);
     setCalendarStatusMessage(null);
     try {
@@ -385,6 +412,7 @@ export default function App() {
   };
 
   const handleOutlookSignIn = async () => {
+    if (!workspace.settings.externalCalendarSyncEnabled) return;
     setIsOutlookLoggingIn(true);
     setCalendarStatusMessage(null);
     try {
@@ -477,8 +505,9 @@ export default function App() {
     }
   }, [visibleAlerts, workspace.settings.browserNotificationsEnabled]);
 
-  const googleConnected = Boolean(googleToken);
-  const outlookConnected = Boolean(outlookSessionToken);
+  const externalSyncEnabled = workspace.settings.externalCalendarSyncEnabled;
+  const googleConnected = externalSyncEnabled && Boolean(googleToken);
+  const outlookConnected = externalSyncEnabled && Boolean(outlookSessionToken);
 
   const canAccessSection = useCallback(
     (section: WorkspaceSection) => {
@@ -554,6 +583,7 @@ export default function App() {
 
   // Task CRUD + Google & Outlook Calendar Sync
   const syncCreateTaskToGoogle = async (task: Task) => {
+    if (!workspace.settings.externalCalendarSyncEnabled) return;
     const token = getAccessToken();
     if (!token) return;
     const project = workspace.projects.find((p) => p.id === task.projectId);
@@ -587,6 +617,7 @@ export default function App() {
   };
 
   const syncCreateTaskToOutlook = async (task: Task) => {
+    if (!workspace.settings.externalCalendarSyncEnabled) return;
     const sessionToken = getOutlookSessionToken();
     if (!sessionToken) return;
     const project = workspace.projects.find((p) => p.id === task.projectId);
@@ -636,6 +667,8 @@ export default function App() {
         ...prev,
         tasks: prev.tasks.map((t) => (t.id === updatedTask.id ? updatedTask : t)),
       }));
+
+      if (!workspace.settings.externalCalendarSyncEnabled) return;
 
       // Google Calendar sync
       const googleAccess = getAccessToken();
@@ -736,18 +769,30 @@ export default function App() {
         ...prev,
         tasks: [newTask, ...prev.tasks],
       }));
-      if (options.syncToGoogle && getAccessToken()) {
+      if (
+        workspace.settings.externalCalendarSyncEnabled &&
+        options.syncToGoogle &&
+        getAccessToken()
+      ) {
         void syncCreateTaskToGoogle(newTask);
       }
-      if (options.syncToOutlook && getOutlookSessionToken()) {
+      if (
+        workspace.settings.externalCalendarSyncEnabled &&
+        options.syncToOutlook &&
+        getOutlookSessionToken()
+      ) {
         void syncCreateTaskToOutlook(newTask);
       }
     }
   };
 
   const handleDeleteTask = (task: Task) => {
-    const googleAccess = getAccessToken();
-    const outlookToken = getOutlookSessionToken();
+    const googleAccess = workspace.settings.externalCalendarSyncEnabled
+      ? getAccessToken()
+      : null;
+    const outlookToken = workspace.settings.externalCalendarSyncEnabled
+      ? getOutlookSessionToken()
+      : null;
     const hasGoogle = Boolean(task.googleEventId && googleAccess);
     const hasOutlook = Boolean(task.outlookEventId && outlookToken);
 
@@ -842,7 +887,7 @@ export default function App() {
   };
 
   const handleSyncSingleTask = (task: Task) => {
-    if (isReadOnly) return;
+    if (isReadOnly || !workspace.settings.externalCalendarSyncEnabled) return;
     const token = getAccessToken();
     if (!token) {
       setCalendarStatusMessage(
@@ -886,7 +931,7 @@ export default function App() {
   };
 
   const handleSyncSingleTaskOutlook = (task: Task) => {
-    if (isReadOnly) return;
+    if (isReadOnly || !workspace.settings.externalCalendarSyncEnabled) return;
     const sessionToken = getOutlookSessionToken();
     if (!sessionToken) {
       setCalendarStatusMessage(
@@ -942,7 +987,7 @@ export default function App() {
   };
 
   const handleSyncAllDeadlines = async () => {
-    if (isReadOnly) return;
+    if (isReadOnly || !workspace.settings.externalCalendarSyncEnabled) return;
     const googleAccess = getAccessToken();
     const outlookToken = getOutlookSessionToken();
 
@@ -1085,6 +1130,7 @@ export default function App() {
 
   // Customer Visits & Auto-Synced Travel Expenses + Google & Outlook Calendar
   const syncCreateVisitToGoogle = async (visit: CustomerVisit) => {
+    if (!workspace.settings.externalCalendarSyncEnabled) return;
     const token = getAccessToken();
     if (!token || visit.status === 'cancelled') return;
     const project = workspace.projects.find((p) => p.id === visit.projectId);
@@ -1118,6 +1164,7 @@ export default function App() {
   };
 
   const syncCreateVisitToOutlook = async (visit: CustomerVisit) => {
+    if (!workspace.settings.externalCalendarSyncEnabled) return;
     const sessionToken = getOutlookSessionToken();
     if (!sessionToken || visit.status === 'cancelled') return;
     const project = workspace.projects.find((p) => p.id === visit.projectId);
@@ -1229,6 +1276,8 @@ export default function App() {
         expenses: nextExpenses,
       };
     });
+
+    if (!workspace.settings.externalCalendarSyncEnabled) return;
 
     const googleAccess = getAccessToken();
     if (googleAccess) {
@@ -1425,7 +1474,7 @@ export default function App() {
   };
 
   const handleSyncSingleVisit = (visit: CustomerVisit) => {
-    if (isReadOnly) return;
+    if (isReadOnly || !workspace.settings.externalCalendarSyncEnabled) return;
     const token = getAccessToken();
     if (!token) {
       setCalendarStatusMessage(
@@ -1471,7 +1520,7 @@ export default function App() {
   };
 
   const handleSyncSingleVisitOutlook = (visit: CustomerVisit) => {
-    if (isReadOnly) return;
+    if (isReadOnly || !workspace.settings.externalCalendarSyncEnabled) return;
     const sessionToken = getOutlookSessionToken();
     if (!sessionToken) {
       setCalendarStatusMessage(
@@ -1521,8 +1570,12 @@ export default function App() {
   };
 
   const handleDeleteVisit = (visit: CustomerVisit) => {
-    const googleAccess = getAccessToken();
-    const outlookToken = getOutlookSessionToken();
+    const googleAccess = workspace.settings.externalCalendarSyncEnabled
+      ? getAccessToken()
+      : null;
+    const outlookToken = workspace.settings.externalCalendarSyncEnabled
+      ? getOutlookSessionToken()
+      : null;
     const hasGoogle = Boolean(visit.googleEventId && googleAccess);
     const hasOutlook = Boolean(visit.outlookEventId && outlookToken);
 
@@ -1674,6 +1727,18 @@ export default function App() {
   };
 
   const handleUpdateSettings = (next: Partial<NotificationSettings>) => {
+    if (next.externalCalendarSyncEnabled === false) {
+      void signOutGoogleCalendar();
+      void signOutOutlook();
+      setUser(null);
+      setGoogleToken(null);
+      setGoogleEvents([]);
+      setOutlookUser(null);
+      setOutlookSessionToken(null);
+      setOutlookEvents([]);
+      setCalendarStatusMessage(null);
+      setCalendarConfirmQueue([]);
+    }
     setWorkspace((prev) => ({
       ...prev,
       settings: { ...prev.settings, ...next },
@@ -1744,6 +1809,18 @@ export default function App() {
   };
 
   if (!localUser) {
+    if (isCheckingSession) {
+      return (
+        <div className="min-h-screen flex items-center justify-center bg-slate-50 px-4">
+          <div className="text-center space-y-2">
+            <div className="font-display text-lg font-bold tracking-tight text-slate-900">
+              Freelancy
+            </div>
+            <p className="text-xs text-slate-500">Restoring your workspace session...</p>
+          </div>
+        </div>
+      );
+    }
     return (
       <AuthGateView
         authStatus={authStatus}
@@ -1766,6 +1843,7 @@ export default function App() {
         onLogout={() => void handleLocalLogout()}
         alertCount={visibleAlerts.length}
         onOpenAlerts={() => setAlertsDrawerOpen(true)}
+        externalCalendarSyncEnabled={externalSyncEnabled}
         googleConnected={googleConnected}
         outlookConnected={outlookConnected}
         outlookEmail={outlookUser?.email}
@@ -1807,6 +1885,7 @@ export default function App() {
               visits={workspace.visits}
               workLogs={workspace.workLogs}
               alerts={visibleAlerts}
+              externalCalendarSyncEnabled={externalSyncEnabled}
               googleConnected={googleConnected}
               outlookConnected={outlookConnected}
               canOpenSettings={canOpenSettings}
@@ -1861,6 +1940,7 @@ export default function App() {
               onToggleTaskStatus={(t, next) => {
                 if (!isReadOnly) handleToggleTaskStatus(t, next);
               }}
+              externalCalendarSyncEnabled={externalSyncEnabled}
               onSyncTaskCalendar={handleSyncDashboardTask}
               onOpenNewExpense={(pid) => openNewExpense(pid)}
               onOpenNewVisit={(pid) => openNewVisit(pid)}
@@ -1873,6 +1953,7 @@ export default function App() {
               projects={workspace.projects}
               tasks={workspace.tasks}
               visits={workspace.visits}
+              externalCalendarSyncEnabled={externalSyncEnabled}
               googleConnected={googleConnected}
               googleEvents={googleEvents}
               outlookConnected={outlookConnected}
@@ -1908,6 +1989,7 @@ export default function App() {
             <VisitsView
               projects={workspace.projects}
               visits={workspace.visits}
+              externalCalendarSyncEnabled={externalSyncEnabled}
               googleConnected={googleConnected}
               outlookConnected={outlookConnected}
               onOpenNewVisit={() => openNewVisit()}
@@ -1938,10 +2020,7 @@ export default function App() {
           {activeSection === 'logs' && canAccessSection('logs') && (
             <WorkLogReportsView
               projects={workspace.projects}
-              tasks={workspace.tasks}
-              visits={workspace.visits}
               workLogs={workspace.workLogs}
-              expenses={workspace.expenses}
               onAddWorkLog={(entry) => {
                 if (!isReadOnly) handleAddWorkLog(entry);
               }}
@@ -2012,6 +2091,7 @@ export default function App() {
         editingTask={editingTask}
         defaultProjectId={taskDefaultProjectId}
         defaultPlanDate={taskDefaultPlanDate}
+        externalCalendarSyncEnabled={externalSyncEnabled}
         googleConnected={googleConnected}
         autoSyncDefault={workspace.settings.autoSyncGoogleCalendar}
         outlookConnected={outlookConnected}
@@ -2041,6 +2121,7 @@ export default function App() {
         editingVisit={editingVisit}
         defaultProjectId={visitDefaultProjectId}
         defaultDate={visitDefaultDate}
+        externalCalendarSyncEnabled={externalSyncEnabled}
         googleConnected={googleConnected}
         autoSyncDefault={workspace.settings.autoSyncGoogleCalendar}
         outlookConnected={outlookConnected}

@@ -9,6 +9,7 @@ interface VisitModalProps {
   editingVisit: CustomerVisit | null;
   defaultProjectId?: string;
   defaultDate?: string;
+  externalCalendarSyncEnabled: boolean;
   googleConnected: boolean;
   autoSyncDefault: boolean;
   outlookConnected: boolean;
@@ -30,6 +31,7 @@ export const VisitModal: React.FC<VisitModalProps> = ({
   editingVisit,
   defaultProjectId,
   defaultDate,
+  externalCalendarSyncEnabled,
   googleConnected,
   autoSyncDefault,
   outlookConnected,
@@ -146,8 +148,8 @@ export const VisitModal: React.FC<VisitModalProps> = ({
       },
       {
         existingVisit: editingVisit || undefined,
-        syncToGoogle: googleConnected && syncToGoogle,
-        syncToOutlook: outlookConnected && syncToOutlook,
+        syncToGoogle: externalCalendarSyncEnabled && googleConnected && syncToGoogle,
+        syncToOutlook: externalCalendarSyncEnabled && outlookConnected && syncToOutlook,
       }
     );
     onClose();
@@ -344,55 +346,57 @@ export const VisitModal: React.FC<VisitModalProps> = ({
             </p>
           </div>
 
-          <div className="space-y-2">
-            <div className="rounded-lg border border-slate-200 bg-slate-50 p-3.5">
-              <label className="flex items-start gap-2.5 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={googleConnected && syncToGoogle}
-                  onChange={(e) => setSyncToGoogle(e.target.checked)}
-                  disabled={!googleConnected}
-                  className="mt-0.5 rounded border-slate-300 text-blue-600 focus:ring-blue-600 disabled:opacity-50"
-                />
-                <div>
-                  <div className="text-xs font-semibold text-slate-900">
-                    {editingVisit?.googleEventId
-                      ? 'Update linked Google Calendar visit event'
-                      : 'Sync visit schedule to Google Calendar'}
+          {externalCalendarSyncEnabled && (
+            <div className="space-y-2">
+              <div className="rounded-lg border border-slate-200 bg-slate-50 p-3.5">
+                <label className="flex items-start gap-2.5 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={googleConnected && syncToGoogle}
+                    onChange={(e) => setSyncToGoogle(e.target.checked)}
+                    disabled={!googleConnected}
+                    className="mt-0.5 rounded border-slate-300 text-blue-600 focus:ring-blue-600 disabled:opacity-50"
+                  />
+                  <div>
+                    <div className="text-xs font-semibold text-slate-900">
+                      {editingVisit?.googleEventId
+                        ? 'Update linked Google Calendar visit event'
+                        : 'Sync visit schedule to Google Calendar'}
+                    </div>
+                    <div className="text-[11px] text-slate-500">
+                      {googleConnected
+                        ? 'Adds this customer visit to your primary Google Calendar.'
+                        : 'Connect Google Calendar to also sync to Google.'}
+                    </div>
                   </div>
-                  <div className="text-[11px] text-slate-500">
-                    {googleConnected
-                      ? 'Adds this customer visit to your primary Google Calendar.'
-                      : 'Connect Google Calendar to also sync to Google.'}
-                  </div>
-                </div>
-              </label>
-            </div>
+                </label>
+              </div>
 
-            <div className="rounded-lg border border-slate-200 bg-slate-50 p-3.5">
-              <label className="flex items-start gap-2.5 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={outlookConnected && syncToOutlook}
-                  onChange={(e) => setSyncToOutlook(e.target.checked)}
-                  disabled={!outlookConnected}
-                  className="mt-0.5 rounded border-slate-300 text-blue-600 focus:ring-blue-600 disabled:opacity-50"
-                />
-                <div>
-                  <div className="text-xs font-semibold text-slate-900">
-                    {editingVisit?.outlookEventId
-                      ? 'Update linked Outlook Calendar visit event'
-                      : 'Sync visit schedule to Outlook Calendar'}
+              <div className="rounded-lg border border-slate-200 bg-slate-50 p-3.5">
+                <label className="flex items-start gap-2.5 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={outlookConnected && syncToOutlook}
+                    onChange={(e) => setSyncToOutlook(e.target.checked)}
+                    disabled={!outlookConnected}
+                    className="mt-0.5 rounded border-slate-300 text-blue-600 focus:ring-blue-600 disabled:opacity-50"
+                  />
+                  <div>
+                    <div className="text-xs font-semibold text-slate-900">
+                      {editingVisit?.outlookEventId
+                        ? 'Update linked Outlook Calendar visit event'
+                        : 'Sync visit schedule to Outlook Calendar'}
+                    </div>
+                    <div className="text-[11px] text-slate-500">
+                      {outlookConnected
+                        ? 'Adds this customer visit to your connected Outlook Calendar.'
+                        : 'Sign in with Outlook to also sync to Outlook Calendar.'}
+                    </div>
                   </div>
-                  <div className="text-[11px] text-slate-500">
-                    {outlookConnected
-                      ? 'Adds this customer visit to your connected Outlook Calendar.'
-                      : 'Sign in with Outlook to also sync to Outlook Calendar.'}
-                  </div>
-                </div>
-              </label>
+                </label>
+              </div>
             </div>
-          </div>
+          )}
 
           <div className="flex items-center justify-end gap-3 pt-2">
             <button

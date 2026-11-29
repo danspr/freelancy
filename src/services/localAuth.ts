@@ -26,15 +26,12 @@ export function setLocalSession(token: string | null, user: LocalUser | null): v
 async function localAuthFetch<T>(
   path: string,
   options: RequestInit = {},
-  requireToken = true
+  requireSession = true
 ): Promise<T> {
   const token = cachedLocalToken;
-  if (requireToken && !token) {
-    throw new Error('LOCAL_AUTH_EXPIRED');
-  }
-
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
+    'X-Requested-With': 'XMLHttpRequest',
     ...((options.headers as Record<string, string>) || {}),
   };
 
@@ -44,10 +41,11 @@ async function localAuthFetch<T>(
 
   const res = await fetch(path, {
     ...options,
+    credentials: 'include',
     headers,
   });
 
-  if (res.status === 401 && requireToken) {
+  if (res.status === 401 && requireSession) {
     cachedLocalToken = null;
     cachedLocalUser = null;
     throw new Error('LOCAL_AUTH_EXPIRED');
@@ -62,6 +60,29 @@ async function localAuthFetch<T>(
 
 export async function fetchLocalAuthStatus(): Promise<AuthStatusResponse> {
   return localAuthFetch<AuthStatusResponse>('/api/auth/status', {}, false);
+}
+
+export async function restoreLocalSession(): Promise<LocalUser | null> {
+  try {
+    const res = await fetch('/api/auth/me', {
+      credentials: 'include',
+      headers: {
+        'X-Requested-With': 'XMLHttpRequest',
+      },
+    });
+    if (!res.ok) {
+      cachedLocalUser = null;
+      return null;
+    }
+    const data = (await res.json().catch(() => ({}))) as { user?: LocalUser };
+    if (data.user) {
+      cachedLocalUser = data.user;
+      return data.user;
+    }
+    return null;
+  } catch {
+    return null;
+  }
 }
 
 export async function setupFirstAdmin(payload: {
@@ -100,12 +121,14 @@ export async function loginLocalUser(payload: {
 export async function logoutLocalUser(): Promise<void> {
   const token = cachedLocalToken;
   setLocalSession(null, null);
-  if (token) {
-    await fetch('/api/auth/logout', {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${token}` },
-    }).catch(() => undefined);
-  }
+  await fetch('/api/auth/logout', {
+    method: 'POST',
+    credentials: 'include',
+    headers: {
+      'X-Requested-With': 'XMLHttpRequest',
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    },
+  }).catch(() => undefined);
 }
 
 export async function changeOwnPassword(payload: {

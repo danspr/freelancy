@@ -106,47 +106,51 @@ export const NotificationsDrawer: React.FC<NotificationsDrawerProps> = ({
               </label>
             </div>
 
-            <div className="flex items-center justify-between pt-1">
-              <span className="text-xs text-slate-700">
-                Auto-sync new items to Google Calendar
-              </span>
-              <button
-                type="button"
-                onClick={() =>
-                  onUpdateSettings({
-                    autoSyncGoogleCalendar: !settings.autoSyncGoogleCalendar,
-                  })
-                }
-                className={`rounded-md border px-2.5 py-1 text-xs font-medium transition-colors ${
-                  settings.autoSyncGoogleCalendar
-                    ? 'border-blue-200 bg-blue-50 text-blue-700'
-                    : 'border-slate-200 bg-white text-slate-600'
-                }`}
-              >
-                {settings.autoSyncGoogleCalendar ? 'Enabled' : 'Manual'}
-              </button>
-            </div>
+            {settings.externalCalendarSyncEnabled && (
+              <>
+                <div className="flex items-center justify-between pt-1">
+                  <span className="text-xs text-slate-700">
+                    Auto-sync new items to Google Calendar
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onUpdateSettings({
+                        autoSyncGoogleCalendar: !settings.autoSyncGoogleCalendar,
+                      })
+                    }
+                    className={`rounded-md border px-2.5 py-1 text-xs font-medium transition-colors ${
+                      settings.autoSyncGoogleCalendar
+                        ? 'border-blue-200 bg-blue-50 text-blue-700'
+                        : 'border-slate-200 bg-white text-slate-600'
+                    }`}
+                  >
+                    {settings.autoSyncGoogleCalendar ? 'Enabled' : 'Manual'}
+                  </button>
+                </div>
 
-            <div className="flex items-center justify-between">
-              <span className="text-xs text-slate-700">
-                Auto-sync new items to Outlook Calendar
-              </span>
-              <button
-                type="button"
-                onClick={() =>
-                  onUpdateSettings({
-                    autoSyncOutlookCalendar: !settings.autoSyncOutlookCalendar,
-                  })
-                }
-                className={`rounded-md border px-2.5 py-1 text-xs font-medium transition-colors ${
-                  settings.autoSyncOutlookCalendar
-                    ? 'border-blue-200 bg-blue-50 text-blue-700'
-                    : 'border-slate-200 bg-white text-slate-600'
-                }`}
-              >
-                {settings.autoSyncOutlookCalendar ? 'Enabled' : 'Manual'}
-              </button>
-            </div>
+                <div className="flex items-center justify-between">
+                  <span className="text-xs text-slate-700">
+                    Auto-sync new items to Outlook Calendar
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onUpdateSettings({
+                        autoSyncOutlookCalendar: !settings.autoSyncOutlookCalendar,
+                      })
+                    }
+                    className={`rounded-md border px-2.5 py-1 text-xs font-medium transition-colors ${
+                      settings.autoSyncOutlookCalendar
+                        ? 'border-blue-200 bg-blue-50 text-blue-700'
+                        : 'border-slate-200 bg-white text-slate-600'
+                    }`}
+                  >
+                    {settings.autoSyncOutlookCalendar ? 'Enabled' : 'Manual'}
+                  </button>
+                </div>
+              </>
+            )}
 
             <div className="flex items-center justify-between">
               <span className="text-xs text-slate-700">

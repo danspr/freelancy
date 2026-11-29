@@ -1,10 +1,9 @@
-import { CustomerVisit, Expense, Project, Task, WorkLog, WorkTrack } from '../types';
+import { CustomerVisit, Project, Task, WorkLog, WorkTrack } from '../types';
 import {
   addDaysISO,
   formatCurrency,
   formatDuration,
   priorityLabel,
-  taskStatusLabel,
   trackLabel,
 } from './format';
 
@@ -43,88 +42,62 @@ function filterProjectsByReport(projects: Project[], filter: ReportFilterOptions
   });
 }
 
-export function exportPeriodReportCSV(
+function filterWorkLogsForReport(
   projects: Project[],
-  tasks: Task[],
   workLogs: WorkLog[],
-  expenses: Expense[],
   filter: ReportFilterOptions
-) {
-  const projectMap = new Map(projects.map((p) => [p.id, p]));
+): WorkLog[] {
   const matchingProjects = filterProjectsByReport(projects, filter);
   const allowedProjectIds = new Set(matchingProjects.map((p) => p.id));
 
-  const filteredTasks = tasks.filter((t) => {
-    if (!allowedProjectIds.has(t.projectId)) return false;
-    const inPlan = t.planDate >= filter.startDate && t.planDate <= filter.endDate;
-    const inDeadline = t.deadlineDate >= filter.startDate && t.deadlineDate <= filter.endDate;
-    return inPlan || inDeadline;
-  });
+  return workLogs
+    .filter((l) => {
+      if (l.projectId) {
+        if (!allowedProjectIds.has(l.projectId)) return false;
+      } else if (filter.trackFilter !== 'all' || filter.projectId !== 'all') {
+        return false;
+      }
+      return l.date >= filter.startDate && l.date <= filter.endDate;
+    })
+    .sort((a, b) => b.date.localeCompare(a.date));
+}
 
-  const filteredLogs = workLogs.filter((l) => {
-    if (l.projectId) {
-      if (!allowedProjectIds.has(l.projectId)) return false;
-    } else if (filter.trackFilter !== 'all' || filter.projectId !== 'all') {
-      return false;
-    }
-    return l.date >= filter.startDate && l.date <= filter.endDate;
-  });
-
-  const filteredExpenses = expenses.filter((e) => {
-    if (!allowedProjectIds.has(e.projectId)) return false;
-    return e.date >= filter.startDate && e.date <= filter.endDate;
-  });
+export function exportPeriodReportCSV(
+  projects: Project[],
+  workLogs: WorkLog[],
+  filter: ReportFilterOptions
+) {
+  const projectMap = new Map(projects.map((p) => [p.id, p]));
+  const filteredLogs = filterWorkLogsForReport(projects, workLogs, filter);
 
   const rows: string[] = [];
   rows.push(
     [
-      'Record Type',
+      'Entry Date',
+      'Title',
       'Project Code',
       'Project',
       'Work Track',
-      'Title',
-      'Status / Priority',
-      'Plan Date / Entry Date',
-      'Deadline Date',
-      'Duration / Amount',
+      'Status',
+      'Duration (Minutes)',
+      'Duration',
       'Notes',
     ]
       .map(escapeCsvCell)
       .join(',')
   );
 
-  for (const t of filteredTasks) {
-    const p = projectMap.get(t.projectId);
-    rows.push(
-      [
-        'Project Task',
-        p?.code ?? '—',
-        p?.name ?? 'Unknown Project',
-        p ? trackLabel(p.track) : '—',
-        t.title,
-        `${taskStatusLabel(t.status)} (${priorityLabel(t.priority)})`,
-        t.planDate,
-        t.deadlineDate,
-        '',
-        t.notes,
-      ]
-        .map(escapeCsvCell)
-        .join(',')
-    );
-  }
-
   for (const l of filteredLogs) {
     const p = l.projectId ? projectMap.get(l.projectId) : undefined;
     rows.push(
       [
-        'Daily Work Log',
+        l.date,
+        l.title,
         p?.code ?? 'CUSTOM',
         p?.name ?? 'Standalone Custom Task',
         p ? trackLabel(p.track) : 'Custom',
-        l.title,
-        l.status === 'done' ? 'Completed' : 'In Progress',
-        l.date,
-        '',
+        l.status === 'done' ? 'Done' : 'Doing',
+        l.durationMinutes,
         formatDuration(l.durationMinutes),
         l.notes,
       ]
@@ -133,74 +106,50 @@ export function exportPeriodReportCSV(
     );
   }
 
-  for (const e of filteredExpenses) {
-    const p = projectMap.get(e.projectId);
-    rows.push(
-      [
-        'Project Expense',
-        p?.code ?? '—',
-        p?.name ?? 'Unknown Project',
-        p ? trackLabel(p.track) : '—',
-        e.title,
-        e.category,
-        e.date,
-        '',
-        formatCurrency(e.amount),
-        e.notes,
-      ]
-        .map(escapeCsvCell)
-        .join(',')
-    );
-  }
-
-  const filename = `freelancy-report-${filter.startDate}-to-${filter.endDate}.csv`;
+  const filename = `freelancy-worklog-report-${filter.startDate}-to-${filter.endDate}.csv`;
   triggerFileDownload(rows.join('\n'), filename, 'text/csv;charset=utf-8;');
 }
 
 export function exportPeriodReportJSON(
   projects: Project[],
-  tasks: Task[],
   workLogs: WorkLog[],
-  expenses: Expense[],
   filter: ReportFilterOptions
 ) {
-  const matchingProjects = filterProjectsByReport(projects, filter);
-  const allowedProjectIds = new Set(matchingProjects.map((p) => p.id));
-
-  const filteredTasks = tasks.filter((t) => {
-    if (!allowedProjectIds.has(t.projectId)) return false;
-    return (
-      (t.planDate >= filter.startDate && t.planDate <= filter.endDate) ||
-      (t.deadlineDate >= filter.startDate && t.deadlineDate <= filter.endDate)
-    );
-  });
-
-  const filteredLogs = workLogs.filter((l) => {
-    if (l.projectId) {
-      if (!allowedProjectIds.has(l.projectId)) return false;
-    } else if (filter.trackFilter !== 'all' || filter.projectId !== 'all') {
-      return false;
-    }
-    return l.date >= filter.startDate && l.date <= filter.endDate;
-  });
-
-  const filteredExpenses = expenses.filter((e) => {
-    if (!allowedProjectIds.has(e.projectId)) return false;
-    return e.date >= filter.startDate && e.date <= filter.endDate;
-  });
+  const projectMap = new Map(projects.map((p) => [p.id, p]));
+  const filteredLogs = filterWorkLogsForReport(projects, workLogs, filter);
+  const totalMinutes = filteredLogs.reduce((sum, l) => sum + l.durationMinutes, 0);
+  const completedEntries = filteredLogs.filter((l) => l.status === 'done').length;
 
   const payload = {
     generatedAt: new Date().toISOString(),
     period: { startDate: filter.startDate, endDate: filter.endDate },
     trackFilter: filter.trackFilter,
     projectFilter: filter.projectId,
-    projects: matchingProjects,
-    tasks: filteredTasks,
-    workLogs: filteredLogs,
-    expenses: filteredExpenses,
+    summary: {
+      totalEntries: filteredLogs.length,
+      completedEntries,
+      inProgressEntries: filteredLogs.length - completedEntries,
+      totalMinutes,
+      totalDuration: formatDuration(totalMinutes),
+    },
+    workLogs: filteredLogs.map((l) => {
+      const p = l.projectId ? projectMap.get(l.projectId) : undefined;
+      return {
+        id: l.id,
+        date: l.date,
+        title: l.title,
+        status: l.status,
+        durationMinutes: l.durationMinutes,
+        duration: formatDuration(l.durationMinutes),
+        projectCode: p?.code ?? null,
+        projectName: p?.name ?? null,
+        workTrack: p ? trackLabel(p.track) : 'Custom',
+        notes: l.notes,
+      };
+    }),
   };
 
-  const filename = `freelancy-report-${filter.startDate}-to-${filter.endDate}.json`;
+  const filename = `freelancy-worklog-report-${filter.startDate}-to-${filter.endDate}.json`;
   triggerFileDownload(JSON.stringify(payload, null, 2), filename, 'application/json');
 }
 

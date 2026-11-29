@@ -28,6 +28,7 @@ import {
 interface VisitsViewProps {
   projects: Project[];
   visits: CustomerVisit[];
+  externalCalendarSyncEnabled: boolean;
   googleConnected: boolean;
   outlookConnected: boolean;
   onOpenNewVisit: () => void;
@@ -73,6 +74,7 @@ function getMonthBounds(baseISO: string, monthOffset: number): { start: string; 
 export const VisitsView: React.FC<VisitsViewProps> = ({
   projects,
   visits,
+  externalCalendarSyncEnabled,
   googleConnected,
   outlookConnected,
   onOpenNewVisit,
@@ -534,13 +536,13 @@ export const VisitsView: React.FC<VisitsViewProps> = ({
                         Gas {formatCurrency(visit.gasCost)} + Toll{' '}
                         {formatCurrency(visit.tollCost)}
                         {visit.status !== 'cancelled' && ' · Budget synced'}
-                        {visit.googleEventId && ' · Google'}
-                        {visit.outlookEventId && ' · Outlook'}
+                        {externalCalendarSyncEnabled && visit.googleEventId && ' · Google'}
+                        {externalCalendarSyncEnabled && visit.outlookEventId && ' · Outlook'}
                       </div>
                     </div>
 
                     <div className="flex items-center gap-1">
-                      {visit.status !== 'cancelled' && (
+                      {externalCalendarSyncEnabled && visit.status !== 'cancelled' && (
                         <>
                           <button
                             type="button"

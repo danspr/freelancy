@@ -43,7 +43,11 @@ export async function fetchOutlookAuthUrl(): Promise<{
 }> {
   const appToken = getLocalSessionToken();
   const res = await fetch('/api/outlook/auth/url', {
-    headers: appToken ? { 'X-App-Session': appToken } : {},
+    credentials: 'include',
+    headers: {
+      'X-Requested-With': 'XMLHttpRequest',
+      ...(appToken ? { 'X-App-Session': appToken } : {}),
+    },
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
@@ -63,7 +67,11 @@ export async function signOutOutlook(): Promise<void> {
   if (token) {
     await fetch('/api/outlook/logout', {
       method: 'POST',
-      headers: { Authorization: `Bearer ${token}` },
+      credentials: 'include',
+      headers: {
+        'X-Requested-With': 'XMLHttpRequest',
+        Authorization: `Bearer ${token}`,
+      },
     }).catch(() => undefined);
   }
 }
@@ -76,8 +84,10 @@ async function outlookApiFetch<T>(
   const appToken = getLocalSessionToken();
   const res = await fetch(path, {
     ...options,
+    credentials: 'include',
     headers: {
       Authorization: `Bearer ${sessionToken}`,
+      'X-Requested-With': 'XMLHttpRequest',
       ...(appToken ? { 'X-App-Session': appToken } : {}),
       'Content-Type': 'application/json',
       ...(options.headers || {}),

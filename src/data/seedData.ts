@@ -287,6 +287,7 @@ export function createInitialWorkspaceState(): WorkspaceState {
     settings: {
       deadlineLeadDays: 3,
       budgetWarningPercent: 80,
+      externalCalendarSyncEnabled: true,
       autoSyncGoogleCalendar: true,
       autoSyncOutlookCalendar: true,
       browserNotificationsEnabled: false,

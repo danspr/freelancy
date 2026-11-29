@@ -21,6 +21,7 @@ interface SidebarProps {
   onLogout: () => void;
   alertCount: number;
   onOpenAlerts: () => void;
+  externalCalendarSyncEnabled: boolean;
   googleConnected: boolean;
   outlookConnected: boolean;
   outlookEmail?: string;
@@ -50,6 +51,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onLogout,
   alertCount,
   onOpenAlerts,
+  externalCalendarSyncEnabled,
   googleConnected,
   outlookConnected,
   outlookEmail,
@@ -153,22 +155,24 @@ export const Sidebar: React.FC<SidebarProps> = ({
             </span>
           </button>
 
-          <div className="px-1 space-y-2 text-xs text-slate-500">
-            <div>
-              <div className="font-medium text-slate-700">Google Calendar</div>
-              <div className="mt-0.5 truncate">
-                {googleConnected ? 'Connected · Sync ready' : 'Not connected'}
+          {externalCalendarSyncEnabled && (
+            <div className="px-1 space-y-2 text-xs text-slate-500">
+              <div>
+                <div className="font-medium text-slate-700">Google Calendar</div>
+                <div className="mt-0.5 truncate">
+                  {googleConnected ? 'Connected · Sync ready' : 'Not connected'}
+                </div>
+              </div>
+              <div>
+                <div className="font-medium text-slate-700">Outlook Calendar</div>
+                <div className="mt-0.5 truncate">
+                  {outlookConnected
+                    ? outlookEmail || 'Connected · Sync ready'
+                    : 'Not connected'}
+                </div>
               </div>
             </div>
-            <div>
-              <div className="font-medium text-slate-700">Outlook Calendar</div>
-              <div className="mt-0.5 truncate">
-                {outlookConnected
-                  ? outlookEmail || 'Connected · Sync ready'
-                  : 'Not connected'}
-              </div>
-            </div>
-          </div>
+          )}
 
           <div className="border-t border-slate-200 pt-3 flex items-center justify-between gap-2 px-1">
             <div className="min-w-0">

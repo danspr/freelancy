@@ -99,6 +99,7 @@ export interface WorkLog {
 export interface NotificationSettings {
   deadlineLeadDays: number; // Alert when deadline is within N days
   budgetWarningPercent: number; // Alert when project spend reaches N% of budget
+  externalCalendarSyncEnabled: boolean;
   autoSyncGoogleCalendar: boolean;
   autoSyncOutlookCalendar: boolean;
   browserNotificationsEnabled: boolean;

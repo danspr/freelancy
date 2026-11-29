@@ -31,6 +31,7 @@ interface CalendarViewProps {
   projects: Project[];
   tasks: Task[];
   visits: CustomerVisit[];
+  externalCalendarSyncEnabled: boolean;
   googleConnected: boolean;
   googleEvents: GoogleCalendarEvent[];
   outlookConnected: boolean;
@@ -63,6 +64,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
   projects,
   tasks,
   visits,
+  externalCalendarSyncEnabled,
   googleConnected,
   googleEvents,
   outlookConnected,
@@ -228,22 +230,25 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
       }
     }
 
-    for (const ev of googleEvents) {
-      const rawDate = ev.start.date || ev.start.dateTime?.slice(0, 10);
-      if (rawDate) {
-        ensure(rawDate).google.push(ev);
+    if (externalCalendarSyncEnabled) {
+      for (const ev of googleEvents) {
+        const rawDate = ev.start.date || ev.start.dateTime?.slice(0, 10);
+        if (rawDate) {
+          ensure(rawDate).google.push(ev);
+        }
       }
-    }
 
-    for (const ev of outlookEvents) {
-      const rawDate = ev.start.dateTime?.slice(0, 10);
-      if (rawDate) {
-        ensure(rawDate).outlook.push(ev);
+      for (const ev of outlookEvents) {
+        const rawDate = ev.start.dateTime?.slice(0, 10);
+        if (rawDate) {
+          ensure(rawDate).outlook.push(ev);
+        }
       }
     }
 
     return map;
   }, [
+    externalCalendarSyncEnabled,
     filteredTasks,
     filteredVisits,
     googleEvents,
@@ -270,12 +275,14 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
             Calendar & Deadline Timeline
           </h1>
           <p className="mt-1 text-sm text-slate-600">
-            Track planned work dates, task deadlines, customer visits, and live Google or Outlook Calendar events.
+            {externalCalendarSyncEnabled
+              ? 'Track planned work dates, task deadlines, customer visits, and live Google or Outlook Calendar events.'
+              : 'Track planned work dates, task deadlines, and scheduled customer visits.'}
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
-          {googleConnected && (
+          {externalCalendarSyncEnabled && googleConnected && (
             <button
               type="button"
               onClick={() => onRefreshGoogleEvents(monthStartISO, monthEndISO)}
@@ -289,7 +296,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
             </button>
           )}
 
-          {outlookConnected && (
+          {externalCalendarSyncEnabled && outlookConnected && (
             <button
               type="button"
               onClick={() => onRefreshOutlookEvents(monthStartISO, monthEndISO)}
@@ -304,22 +311,24 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
             </button>
           )}
 
-          {(!googleConnected || !outlookConnected) && canOpenSettings && (
-            <button
-              type="button"
-              onClick={onOpenSettings}
-              className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap"
-            >
-              <CalendarIcon className="h-3.5 w-3.5 text-slate-500" />
-              <span>
-                {!googleConnected && !outlookConnected
-                  ? 'Connect Calendar in Settings'
-                  : 'Calendar Settings'}
-              </span>
-            </button>
-          )}
+          {externalCalendarSyncEnabled &&
+            (!googleConnected || !outlookConnected) &&
+            canOpenSettings && (
+              <button
+                type="button"
+                onClick={onOpenSettings}
+                className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap"
+              >
+                <CalendarIcon className="h-3.5 w-3.5 text-slate-500" />
+                <span>
+                  {!googleConnected && !outlookConnected
+                    ? 'Connect Calendar in Settings'
+                    : 'Calendar Settings'}
+                </span>
+              </button>
+            )}
 
-          {(googleConnected || outlookConnected) && (
+          {externalCalendarSyncEnabled && (googleConnected || outlookConnected) && (
             <button
               type="button"
               onClick={onSyncAllDeadlines}
@@ -347,7 +356,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
         </div>
       </div>
 
-      {calendarStatusMessage && (
+      {externalCalendarSyncEnabled && calendarStatusMessage && (
         <div className="rounded-lg border border-blue-200 bg-blue-50 px-4 py-2.5 text-xs font-medium text-blue-900">
           <div>{calendarStatusMessage}</div>
           {!outlookConfigured &&
@@ -611,34 +620,36 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                           {v.vehicleType === 'car' ? 'Car' : 'Motorcycle'}
                           {v.location ? ` · ${v.location}` : ''}
                         </div>
-                        <div className="pt-1 flex flex-wrap items-center justify-between gap-2">
-                          <span className="text-[11px] text-slate-500">
-                            {v.googleEventId || v.outlookEventId
-                              ? [
-                                  v.googleEventId ? 'Google' : null,
-                                  v.outlookEventId ? 'Outlook' : null,
-                                ]
-                                  .filter(Boolean)
-                                  .join(' · ') + ' synced'
-                              : 'Not synced'}
-                          </span>
-                          <div className="flex items-center gap-2">
-                            <button
-                              type="button"
-                              onClick={() => onSyncSingleVisit(v)}
-                              className="text-[11px] font-semibold text-blue-600 hover:text-blue-800"
-                            >
-                              {v.googleEventId ? 'Update Google' : 'Sync Google'}
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => onSyncSingleVisitOutlook(v)}
-                              className="text-[11px] font-semibold text-sky-700 hover:text-sky-900"
-                            >
-                              {v.outlookEventId ? 'Update Outlook' : 'Sync Outlook'}
-                            </button>
+                        {externalCalendarSyncEnabled && (
+                          <div className="pt-1 flex flex-wrap items-center justify-between gap-2">
+                            <span className="text-[11px] text-slate-500">
+                              {v.googleEventId || v.outlookEventId
+                                ? [
+                                    v.googleEventId ? 'Google' : null,
+                                    v.outlookEventId ? 'Outlook' : null,
+                                  ]
+                                    .filter(Boolean)
+                                    .join(' · ') + ' synced'
+                                : 'Not synced'}
+                            </span>
+                            <div className="flex items-center gap-2">
+                              <button
+                                type="button"
+                                onClick={() => onSyncSingleVisit(v)}
+                                className="text-[11px] font-semibold text-blue-600 hover:text-blue-800"
+                              >
+                                {v.googleEventId ? 'Update Google' : 'Sync Google'}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => onSyncSingleVisitOutlook(v)}
+                                className="text-[11px] font-semibold text-sky-700 hover:text-sky-900"
+                              >
+                                {v.outlookEventId ? 'Update Outlook' : 'Sync Outlook'}
+                              </button>
+                            </div>
                           </div>
-                        </div>
+                        )}
                       </div>
                     );
                   })}
@@ -677,34 +688,36 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                           {proj?.name} · {priorityLabel(t.priority)} · Planned{' '}
                           {formatShortDate(t.planDate)}
                         </div>
-                        <div className="pt-1 flex flex-wrap items-center justify-between gap-2">
-                          <span className="text-[11px] text-slate-500">
-                            {t.googleEventId || t.outlookEventId
-                              ? [
-                                  t.googleEventId ? 'Google' : null,
-                                  t.outlookEventId ? 'Outlook' : null,
-                                ]
-                                  .filter(Boolean)
-                                  .join(' · ') + ' synced'
-                              : 'Not synced'}
-                          </span>
-                          <div className="flex items-center gap-2">
-                            <button
-                              type="button"
-                              onClick={() => onSyncSingleTask(t)}
-                              className="text-[11px] font-semibold text-blue-600 hover:text-blue-800"
-                            >
-                              {t.googleEventId ? 'Update Google' : 'Sync Google'}
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => onSyncSingleTaskOutlook(t)}
-                              className="text-[11px] font-semibold text-sky-700 hover:text-sky-900"
-                            >
-                              {t.outlookEventId ? 'Update Outlook' : 'Sync Outlook'}
-                            </button>
+                        {externalCalendarSyncEnabled && (
+                          <div className="pt-1 flex flex-wrap items-center justify-between gap-2">
+                            <span className="text-[11px] text-slate-500">
+                              {t.googleEventId || t.outlookEventId
+                                ? [
+                                    t.googleEventId ? 'Google' : null,
+                                    t.outlookEventId ? 'Outlook' : null,
+                                  ]
+                                    .filter(Boolean)
+                                    .join(' · ') + ' synced'
+                                : 'Not synced'}
+                            </span>
+                            <div className="flex items-center gap-2">
+                              <button
+                                type="button"
+                                onClick={() => onSyncSingleTask(t)}
+                                className="text-[11px] font-semibold text-blue-600 hover:text-blue-800"
+                              >
+                                {t.googleEventId ? 'Update Google' : 'Sync Google'}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => onSyncSingleTaskOutlook(t)}
+                                className="text-[11px] font-semibold text-sky-700 hover:text-sky-900"
+                              >
+                                {t.outlookEventId ? 'Update Outlook' : 'Sync Outlook'}
+                              </button>
+                            </div>
                           </div>
-                        </div>
+                        )}
                       </div>
                     );
                   })}
@@ -741,109 +754,113 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
               )}
             </div>
 
-            {/* Google Calendar events */}
-            <div>
-              <h4 className="text-xs font-semibold uppercase tracking-wider text-emerald-700">
-                Google Calendar Events ({selectedDayData.google.length})
-              </h4>
-              {!googleConnected ? (
-                <p className="mt-1.5 text-xs text-slate-500">
-                  Connect Google Calendar above to view your live Google events.
-                </p>
-              ) : selectedDayData.google.length === 0 ? (
-                <p className="mt-1.5 text-xs text-slate-500">No Google Calendar events on this date.</p>
-              ) : (
-                <div className="mt-2 space-y-2">
-                  {selectedDayData.google.map((ev) => (
-                    <div
-                      key={ev.id}
-                      className="rounded-md border border-emerald-200 bg-emerald-50/50 p-3 flex items-start justify-between gap-2"
-                    >
-                      <div className="min-w-0">
-                        <div className="text-xs font-semibold text-slate-900 truncate">
-                          {ev.summary || '(Untitled event)'}
-                        </div>
-                        <div className="mt-0.5 font-mono text-[11px] text-slate-600">
-                          {ev.start.date
-                            ? 'All day'
-                            : ev.start.dateTime
-                              ? new Date(ev.start.dateTime).toLocaleTimeString([], {
-                                  hour: '2-digit',
-                                  minute: '2-digit',
-                                })
-                              : ''}
-                        </div>
-                      </div>
-                      {ev.htmlLink && (
-                        <a
-                          href={ev.htmlLink}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="text-emerald-700 hover:text-emerald-900 shrink-0"
-                          title="Open in Google Calendar"
+            {externalCalendarSyncEnabled && (
+              <>
+                {/* Google Calendar events */}
+                <div>
+                  <h4 className="text-xs font-semibold uppercase tracking-wider text-emerald-700">
+                    Google Calendar Events ({selectedDayData.google.length})
+                  </h4>
+                  {!googleConnected ? (
+                    <p className="mt-1.5 text-xs text-slate-500">
+                      Connect Google Calendar in Settings to view your live Google events.
+                    </p>
+                  ) : selectedDayData.google.length === 0 ? (
+                    <p className="mt-1.5 text-xs text-slate-500">No Google Calendar events on this date.</p>
+                  ) : (
+                    <div className="mt-2 space-y-2">
+                      {selectedDayData.google.map((ev) => (
+                        <div
+                          key={ev.id}
+                          className="rounded-md border border-emerald-200 bg-emerald-50/50 p-3 flex items-start justify-between gap-2"
                         >
-                          <ExternalLink className="h-3.5 w-3.5" />
-                        </a>
-                      )}
+                          <div className="min-w-0">
+                            <div className="text-xs font-semibold text-slate-900 truncate">
+                              {ev.summary || '(Untitled event)'}
+                            </div>
+                            <div className="mt-0.5 font-mono text-[11px] text-slate-600">
+                              {ev.start.date
+                                ? 'All day'
+                                : ev.start.dateTime
+                                  ? new Date(ev.start.dateTime).toLocaleTimeString([], {
+                                      hour: '2-digit',
+                                      minute: '2-digit',
+                                    })
+                                  : ''}
+                            </div>
+                          </div>
+                          {ev.htmlLink && (
+                            <a
+                              href={ev.htmlLink}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="text-emerald-700 hover:text-emerald-900 shrink-0"
+                              title="Open in Google Calendar"
+                            >
+                              <ExternalLink className="h-3.5 w-3.5" />
+                            </a>
+                          )}
+                        </div>
+                      ))}
                     </div>
-                  ))}
+                  )}
                 </div>
-              )}
-            </div>
 
-            {/* Outlook Calendar events */}
-            <div>
-              <h4 className="text-xs font-semibold uppercase tracking-wider text-sky-700">
-                Outlook Calendar Events ({selectedDayData.outlook.length})
-              </h4>
-              {!outlookConnected ? (
-                <p className="mt-1.5 text-xs text-slate-500">
-                  Sign in with Outlook above to view your live Outlook Calendar events.
-                </p>
-              ) : selectedDayData.outlook.length === 0 ? (
-                <p className="mt-1.5 text-xs text-slate-500">No Outlook Calendar events on this date.</p>
-              ) : (
-                <div className="mt-2 space-y-2">
-                  {selectedDayData.outlook.map((ev) => (
-                    <div
-                      key={ev.id}
-                      className="rounded-md border border-sky-200 bg-sky-50/50 p-3 flex items-start justify-between gap-2"
-                    >
-                      <div className="min-w-0">
-                        <div className="text-xs font-semibold text-slate-900 truncate">
-                          {ev.subject || '(Untitled event)'}
-                        </div>
-                        <div className="mt-0.5 font-mono text-[11px] text-slate-600">
-                          {ev.isAllDay
-                            ? 'All day'
-                            : ev.start.dateTime
-                              ? new Date(
-                                  ev.start.dateTime.endsWith('Z')
-                                    ? ev.start.dateTime
-                                    : `${ev.start.dateTime}Z`
-                                ).toLocaleTimeString([], {
-                                  hour: '2-digit',
-                                  minute: '2-digit',
-                                })
-                              : ''}
-                        </div>
-                      </div>
-                      {ev.webLink && (
-                        <a
-                          href={ev.webLink}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="text-sky-700 hover:text-sky-900 shrink-0"
-                          title="Open in Outlook Calendar"
+                {/* Outlook Calendar events */}
+                <div>
+                  <h4 className="text-xs font-semibold uppercase tracking-wider text-sky-700">
+                    Outlook Calendar Events ({selectedDayData.outlook.length})
+                  </h4>
+                  {!outlookConnected ? (
+                    <p className="mt-1.5 text-xs text-slate-500">
+                      Sign in with Outlook in Settings to view your live Outlook Calendar events.
+                    </p>
+                  ) : selectedDayData.outlook.length === 0 ? (
+                    <p className="mt-1.5 text-xs text-slate-500">No Outlook Calendar events on this date.</p>
+                  ) : (
+                    <div className="mt-2 space-y-2">
+                      {selectedDayData.outlook.map((ev) => (
+                        <div
+                          key={ev.id}
+                          className="rounded-md border border-sky-200 bg-sky-50/50 p-3 flex items-start justify-between gap-2"
                         >
-                          <ExternalLink className="h-3.5 w-3.5" />
-                        </a>
-                      )}
+                          <div className="min-w-0">
+                            <div className="text-xs font-semibold text-slate-900 truncate">
+                              {ev.subject || '(Untitled event)'}
+                            </div>
+                            <div className="mt-0.5 font-mono text-[11px] text-slate-600">
+                              {ev.isAllDay
+                                ? 'All day'
+                                : ev.start.dateTime
+                                  ? new Date(
+                                      ev.start.dateTime.endsWith('Z')
+                                        ? ev.start.dateTime
+                                        : `${ev.start.dateTime}Z`
+                                    ).toLocaleTimeString([], {
+                                      hour: '2-digit',
+                                      minute: '2-digit',
+                                    })
+                                  : ''}
+                            </div>
+                          </div>
+                          {ev.webLink && (
+                            <a
+                              href={ev.webLink}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="text-sky-700 hover:text-sky-900 shrink-0"
+                              title="Open in Outlook Calendar"
+                            >
+                              <ExternalLink className="h-3.5 w-3.5" />
+                            </a>
+                          )}
+                        </div>
+                      ))}
                     </div>
-                  ))}
+                  )}
                 </div>
-              )}
-            </div>
+              </>
+            )}
           </div>
         </aside>
       </div>

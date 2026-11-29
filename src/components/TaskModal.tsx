@@ -9,6 +9,7 @@ interface TaskModalProps {
   editingTask: Task | null;
   defaultProjectId?: string;
   defaultPlanDate?: string;
+  externalCalendarSyncEnabled: boolean;
   googleConnected: boolean;
   autoSyncDefault: boolean;
   outlookConnected: boolean;
@@ -26,6 +27,7 @@ export const TaskModal: React.FC<TaskModalProps> = ({
   editingTask,
   defaultProjectId,
   defaultPlanDate,
+  externalCalendarSyncEnabled,
   googleConnected,
   autoSyncDefault,
   outlookConnected,
@@ -117,8 +119,8 @@ export const TaskModal: React.FC<TaskModalProps> = ({
       },
       {
         existingTask: editingTask || undefined,
-        syncToGoogle: googleConnected && syncToGoogle,
-        syncToOutlook: outlookConnected && syncToOutlook,
+        syncToGoogle: externalCalendarSyncEnabled && googleConnected && syncToGoogle,
+        syncToOutlook: externalCalendarSyncEnabled && outlookConnected && syncToOutlook,
       }
     );
     onClose();
@@ -249,59 +251,61 @@ export const TaskModal: React.FC<TaskModalProps> = ({
             />
           </label>
 
-          <div className="space-y-2">
-            <div className="rounded-lg border border-slate-200 bg-slate-50 px-4 py-3 flex items-center justify-between gap-3">
-              <div className="flex items-center gap-2.5 text-xs">
-                <Calendar className="h-4 w-4 text-slate-500 shrink-0" />
-                <div>
-                  <div className="font-medium text-slate-800">
-                    Sync deadline to Google Calendar
-                  </div>
-                  <div className="text-slate-500">
-                    {googleConnected
-                      ? editingTask?.googleEventId
-                        ? 'Linked — editing will prompt before updating Google Calendar'
-                        : 'Creates an all-day deadline event with a 24h reminder'
-                      : 'Sign in with Google to enable Google Calendar sync'}
+          {externalCalendarSyncEnabled && (
+            <div className="space-y-2">
+              <div className="rounded-lg border border-slate-200 bg-slate-50 px-4 py-3 flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5 text-xs">
+                  <Calendar className="h-4 w-4 text-slate-500 shrink-0" />
+                  <div>
+                    <div className="font-medium text-slate-800">
+                      Sync deadline to Google Calendar
+                    </div>
+                    <div className="text-slate-500">
+                      {googleConnected
+                        ? editingTask?.googleEventId
+                          ? 'Linked — editing will prompt before updating Google Calendar'
+                          : 'Creates an all-day deadline event with a 24h reminder'
+                        : 'Sign in with Google to enable Google Calendar sync'}
+                    </div>
                   </div>
                 </div>
+                <input
+                  type="checkbox"
+                  checked={googleConnected && syncToGoogle}
+                  disabled={!googleConnected}
+                  onChange={(e) => setSyncToGoogle(e.target.checked)}
+                  className="h-4 w-4 rounded border-slate-300 text-blue-600 focus:ring-blue-600 disabled:opacity-40"
+                  aria-label="Sync deadline to Google Calendar"
+                />
               </div>
-              <input
-                type="checkbox"
-                checked={googleConnected && syncToGoogle}
-                disabled={!googleConnected}
-                onChange={(e) => setSyncToGoogle(e.target.checked)}
-                className="h-4 w-4 rounded border-slate-300 text-blue-600 focus:ring-blue-600 disabled:opacity-40"
-                aria-label="Sync deadline to Google Calendar"
-              />
-            </div>
 
-            <div className="rounded-lg border border-slate-200 bg-slate-50 px-4 py-3 flex items-center justify-between gap-3">
-              <div className="flex items-center gap-2.5 text-xs">
-                <Calendar className="h-4 w-4 text-slate-500 shrink-0" />
-                <div>
-                  <div className="font-medium text-slate-800">
-                    Sync deadline to Outlook Calendar
-                  </div>
-                  <div className="text-slate-500">
-                    {outlookConnected
-                      ? editingTask?.outlookEventId
-                        ? 'Linked — editing will prompt before updating Outlook Calendar'
-                        : 'Creates an all-day Outlook event with a 24h reminder'
-                      : 'Sign in with Outlook to enable Outlook Calendar sync'}
+              <div className="rounded-lg border border-slate-200 bg-slate-50 px-4 py-3 flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5 text-xs">
+                  <Calendar className="h-4 w-4 text-slate-500 shrink-0" />
+                  <div>
+                    <div className="font-medium text-slate-800">
+                      Sync deadline to Outlook Calendar
+                    </div>
+                    <div className="text-slate-500">
+                      {outlookConnected
+                        ? editingTask?.outlookEventId
+                          ? 'Linked — editing will prompt before updating Outlook Calendar'
+                          : 'Creates an all-day Outlook event with a 24h reminder'
+                        : 'Sign in with Outlook to enable Outlook Calendar sync'}
+                    </div>
                   </div>
                 </div>
+                <input
+                  type="checkbox"
+                  checked={outlookConnected && syncToOutlook}
+                  disabled={!outlookConnected}
+                  onChange={(e) => setSyncToOutlook(e.target.checked)}
+                  className="h-4 w-4 rounded border-slate-300 text-blue-600 focus:ring-blue-600 disabled:opacity-40"
+                  aria-label="Sync deadline to Outlook Calendar"
+                />
               </div>
-              <input
-                type="checkbox"
-                checked={outlookConnected && syncToOutlook}
-                disabled={!outlookConnected}
-                onChange={(e) => setSyncToOutlook(e.target.checked)}
-                className="h-4 w-4 rounded border-slate-300 text-blue-600 focus:ring-blue-600 disabled:opacity-40"
-                aria-label="Sync deadline to Outlook Calendar"
-              />
             </div>
-          </div>
+          )}
 
           <div className="flex items-center justify-end gap-3 pt-2">
             <button

@@ -36,6 +36,7 @@ interface DashboardViewProps {
   visits: CustomerVisit[];
   workLogs: WorkLog[];
   alerts: AppAlert[];
+  externalCalendarSyncEnabled: boolean;
   googleConnected: boolean;
   outlookConnected: boolean;
   canOpenSettings: boolean;
@@ -64,6 +65,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   visits,
   workLogs,
   alerts,
+  externalCalendarSyncEnabled,
   googleConnected,
   outlookConnected,
   canOpenSettings,
@@ -145,16 +147,19 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </p>
         </div>
 
-        {!googleConnected && !outlookConnected && canOpenSettings && (
-          <button
-            type="button"
-            onClick={() => onNavigate('settings')}
-            className="inline-flex items-center gap-2 self-start sm:self-auto rounded-md border border-slate-200 bg-white px-3.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap"
-          >
-            <Calendar className="h-3.5 w-3.5 text-slate-500" />
-            <span>Connect Calendars in Settings</span>
-          </button>
-        )}
+        {externalCalendarSyncEnabled &&
+          !googleConnected &&
+          !outlookConnected &&
+          canOpenSettings && (
+            <button
+              type="button"
+              onClick={() => onNavigate('settings')}
+              className="inline-flex items-center gap-2 self-start sm:self-auto rounded-md border border-slate-200 bg-white px-3.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap"
+            >
+              <Calendar className="h-3.5 w-3.5 text-slate-500" />
+              <span>Connect Calendars in Settings</span>
+            </button>
+          )}
       </div>
 
       {/* 4-column KPI strip */}
@@ -486,19 +491,20 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                           {deadlineInfo.label}
                         </span>
 
-                        {task.googleEventId || task.outlookEventId ? (
-                          <span className="text-xs font-medium text-emerald-700">Synced</span>
-                        ) : (
-                          <button
-                            type="button"
-                            onClick={() => onSyncTaskCalendar(task)}
-                            className="inline-flex items-center gap-1 rounded border border-slate-200 bg-white px-2 py-1 text-xs font-medium text-slate-600 hover:bg-slate-100 hover:text-slate-900"
-                            title="Sync deadline to connected calendar"
-                          >
-                            <Calendar className="h-3 w-3" />
-                            <span>Sync</span>
-                          </button>
-                        )}
+                        {externalCalendarSyncEnabled &&
+                          (task.googleEventId || task.outlookEventId ? (
+                            <span className="text-xs font-medium text-emerald-700">Synced</span>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => onSyncTaskCalendar(task)}
+                              className="inline-flex items-center gap-1 rounded border border-slate-200 bg-white px-2 py-1 text-xs font-medium text-slate-600 hover:bg-slate-100 hover:text-slate-900"
+                              title="Sync deadline to connected calendar"
+                            >
+                              <Calendar className="h-3 w-3" />
+                              <span>Sync</span>
+                            </button>
+                          ))}
                       </div>
                     </div>
                   );
