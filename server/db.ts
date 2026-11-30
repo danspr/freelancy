@@ -13,6 +13,7 @@ export type LocalUserStatus = 'active' | 'disabled';
 export type WorkspaceSection =
   | 'dashboard'
   | 'projects'
+  | 'tasks'
   | 'calendar'
   | 'visits'
   | 'budgets'

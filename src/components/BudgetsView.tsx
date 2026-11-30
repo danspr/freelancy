@@ -77,7 +77,7 @@ export const BudgetsView: React.FC<BudgetsViewProps> = ({
         <button
           type="button"
           onClick={() => onOpenNewExpense()}
-          className="inline-flex items-center gap-1.5 rounded-md bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-700 whitespace-nowrap shrink-0 self-start sm:self-auto"
+          className="inline-flex min-h-[42px] sm:min-h-0 w-full sm:w-auto items-center justify-center gap-1.5 rounded-md bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-700 whitespace-nowrap shrink-0 self-start sm:self-auto"
         >
           <Plus className="h-4 w-4" />
           <span>Log Expense</span>
@@ -85,20 +85,20 @@ export const BudgetsView: React.FC<BudgetsViewProps> = ({
       </div>
 
       {/* 4-column summary strip */}
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <div className="rounded-lg border border-slate-200 bg-white p-5">
+      <div className="grid grid-cols-1 gap-3 sm:gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="rounded-lg border border-slate-200 bg-white p-4 sm:p-5">
           <div className="text-xs font-medium text-slate-500">Total Allocated</div>
           <div className="mt-2 font-mono text-2xl font-semibold tabular-nums text-slate-900">
             {formatCurrency(totalAllocated)}
           </div>
         </div>
-        <div className="rounded-lg border border-slate-200 bg-white p-5">
+        <div className="rounded-lg border border-slate-200 bg-white p-4 sm:p-5">
           <div className="text-xs font-medium text-slate-500">Total Spent</div>
           <div className="mt-2 font-mono text-2xl font-semibold tabular-nums text-slate-900">
             {formatCurrency(totalSpent)}
           </div>
         </div>
-        <div className="rounded-lg border border-slate-200 bg-white p-5">
+        <div className="rounded-lg border border-slate-200 bg-white p-4 sm:p-5">
           <div className="text-xs font-medium text-slate-500">Remaining Allocation</div>
           <div
             className={`mt-2 font-mono text-2xl font-semibold tabular-nums ${
@@ -108,7 +108,7 @@ export const BudgetsView: React.FC<BudgetsViewProps> = ({
             {formatCurrency(remaining)}
           </div>
         </div>
-        <div className="rounded-lg border border-slate-200 bg-white p-5">
+        <div className="rounded-lg border border-slate-200 bg-white p-4 sm:p-5">
           <div className="text-xs font-medium text-slate-500">
             Projects ≥ {budgetWarningPercent}% Budget
           </div>
@@ -124,7 +124,7 @@ export const BudgetsView: React.FC<BudgetsViewProps> = ({
 
       {/* Per-project allocation table */}
       <section className="rounded-lg border border-slate-200 bg-white">
-        <div className="border-b border-slate-200 px-5 py-4">
+        <div className="border-b border-slate-200 px-4 py-4 sm:px-5">
           <h2 className="font-display text-base font-semibold text-slate-900">
             Allocation by Project
           </h2>
@@ -149,7 +149,7 @@ export const BudgetsView: React.FC<BudgetsViewProps> = ({
             return (
               <div
                 key={project.id}
-                className="px-5 py-4 flex flex-col gap-3 md:flex-row md:items-center md:justify-between"
+                className="px-4 py-4 sm:px-5 flex flex-col gap-3 md:flex-row md:items-center md:justify-between"
               >
                 <div className="min-w-0 md:w-1/3">
                   <div className="flex items-center gap-2">
@@ -202,7 +202,7 @@ export const BudgetsView: React.FC<BudgetsViewProps> = ({
                 </div>
 
                 <div className="flex items-center justify-between md:justify-end gap-4 md:w-56 shrink-0">
-                  <div className="text-right font-mono text-xs tabular-nums">
+                  <div className="text-left md:text-right font-mono text-xs tabular-nums">
                     <div className="text-slate-900 font-medium">
                       Cap: {formatCurrency(project.budgetLimit)}
                     </div>
@@ -215,7 +215,7 @@ export const BudgetsView: React.FC<BudgetsViewProps> = ({
                   <button
                     type="button"
                     onClick={() => onOpenNewExpense(project.id)}
-                    className="rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap"
+                    className="min-h-[38px] sm:min-h-0 rounded-md border border-slate-200 bg-white px-3 sm:px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap"
                   >
                     + Expense
                   </button>
@@ -228,16 +228,16 @@ export const BudgetsView: React.FC<BudgetsViewProps> = ({
 
       {/* Expense Ledger */}
       <section className="rounded-lg border border-slate-200 bg-white">
-        <div className="flex flex-col gap-3 border-b border-slate-200 px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex flex-col gap-3 border-b border-slate-200 px-4 py-4 sm:px-5 sm:flex-row sm:items-center sm:justify-between">
           <h2 className="font-display text-base font-semibold text-slate-900">
             Expense Ledger ({filteredExpenses.length})
           </h2>
 
-          <div className="flex flex-wrap items-center gap-2.5">
+          <div className="grid grid-cols-2 gap-2 w-full sm:w-auto sm:flex sm:flex-wrap sm:items-center sm:gap-2.5">
             <select
               value={projectFilter}
               onChange={(e) => setProjectFilter(e.target.value)}
-              className="rounded-md border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 focus:border-blue-600 focus:outline-none"
+              className="min-h-[38px] sm:min-h-0 rounded-md border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 focus:border-blue-600 focus:outline-none"
               aria-label="Filter expenses by project"
             >
               <option value="all">All Projects</option>
@@ -253,7 +253,7 @@ export const BudgetsView: React.FC<BudgetsViewProps> = ({
               onChange={(e) =>
                 setCategoryFilter(e.target.value as 'all' | ExpenseCategory)
               }
-              className="rounded-md border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 focus:border-blue-600 focus:outline-none"
+              className="min-h-[38px] sm:min-h-0 rounded-md border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 focus:border-blue-600 focus:outline-none"
               aria-label="Filter expenses by category"
             >
               <option value="all">All Categories</option>
@@ -266,14 +266,14 @@ export const BudgetsView: React.FC<BudgetsViewProps> = ({
               <option value="other">Other</option>
             </select>
 
-            <div className="relative">
+            <div className="relative col-span-2 sm:w-44">
               <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
               <input
                 type="text"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 placeholder="Search items..."
-                className="w-44 rounded-md border border-slate-200 bg-slate-50 pl-8 pr-3 py-1.5 text-xs text-slate-900 focus:border-blue-600 focus:bg-white focus:outline-none"
+                className="w-full min-h-[38px] sm:min-h-0 rounded-md border border-slate-200 bg-slate-50 pl-8 pr-3 py-1.5 text-xs text-slate-900 focus:border-blue-600 focus:bg-white focus:outline-none"
               />
             </div>
           </div>
@@ -287,57 +287,109 @@ export const BudgetsView: React.FC<BudgetsViewProps> = ({
             </p>
           </div>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
-              <thead>
-                <tr className="border-b border-slate-200 bg-slate-50 text-slate-500">
-                  <th className="px-5 py-3 font-medium">Date</th>
-                  <th className="px-5 py-3 font-medium">Item & Notes</th>
-                  <th className="px-5 py-3 font-medium">Project</th>
-                  <th className="px-5 py-3 font-medium">Category</th>
-                  <th className="px-5 py-3 text-right font-medium">Amount</th>
-                  <th className="px-5 py-3 text-right font-medium">Action</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-200">
-                {filteredExpenses.map((exp) => {
-                  const proj = projectMap.get(exp.projectId);
-                  return (
-                    <tr key={exp.id} className="hover:bg-slate-50">
-                      <td className="px-5 py-3 font-mono text-slate-500 tabular-nums whitespace-nowrap">
-                        {formatShortDate(exp.date)}
-                      </td>
-                      <td className="px-5 py-3">
-                        <div className="font-medium text-slate-900">{exp.title}</div>
-                        {exp.notes && (
-                          <div className="text-[11px] text-slate-500">{exp.notes}</div>
-                        )}
-                      </td>
-                      <td className="px-5 py-3 text-slate-700 whitespace-nowrap">
-                        {proj?.name ?? 'Unknown'}
-                      </td>
-                      <td className="px-5 py-3 capitalize text-slate-600 whitespace-nowrap">
-                        {exp.category}
-                      </td>
-                      <td className="px-5 py-3 text-right font-mono font-semibold text-slate-900 tabular-nums whitespace-nowrap">
+          <>
+            {/* Mobile stacked expense cards */}
+            <div className="md:hidden divide-y divide-slate-200">
+              {filteredExpenses.map((exp) => {
+                const proj = projectMap.get(exp.projectId);
+                return (
+                  <div
+                    key={exp.id}
+                    className="px-4 py-3.5 flex items-start justify-between gap-3"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="text-sm font-medium text-slate-900 break-words">
+                        {exp.title}
+                      </div>
+                      {exp.notes && (
+                        <div className="mt-0.5 text-xs text-slate-500 break-words">
+                          {exp.notes}
+                        </div>
+                      )}
+                      <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-500">
+                        <span className="font-mono tabular-nums">
+                          {formatShortDate(exp.date)}
+                        </span>
+                        <span aria-hidden="true">·</span>
+                        <span className="truncate max-w-[160px]">
+                          {proj?.name ?? 'Unknown'}
+                        </span>
+                        <span aria-hidden="true">·</span>
+                        <span className="capitalize">{exp.category}</span>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-col items-end gap-1.5 shrink-0">
+                      <div className="font-mono text-xs font-semibold text-slate-900 tabular-nums">
                         {formatCurrency(exp.amount)}
-                      </td>
-                      <td className="px-5 py-3 text-right">
-                        <button
-                          type="button"
-                          onClick={() => onDeleteExpense(exp.id)}
-                          className="rounded p-1 text-slate-400 hover:bg-red-50 hover:text-red-600"
-                          aria-label={`Delete ${exp.title}`}
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </button>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => onDeleteExpense(exp.id)}
+                        className="inline-flex h-9 w-9 items-center justify-center rounded-md text-slate-400 hover:bg-red-50 hover:text-red-600"
+                        aria-label={`Delete ${exp.title}`}
+                      >
+                        <Trash2 className="h-4 w-4" />
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* Desktop table */}
+            <div className="hidden md:block overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead>
+                  <tr className="border-b border-slate-200 bg-slate-50 text-slate-500">
+                    <th className="px-5 py-3 font-medium">Date</th>
+                    <th className="px-5 py-3 font-medium">Item & Notes</th>
+                    <th className="px-5 py-3 font-medium">Project</th>
+                    <th className="px-5 py-3 font-medium">Category</th>
+                    <th className="px-5 py-3 text-right font-medium">Amount</th>
+                    <th className="px-5 py-3 text-right font-medium">Action</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-200">
+                  {filteredExpenses.map((exp) => {
+                    const proj = projectMap.get(exp.projectId);
+                    return (
+                      <tr key={exp.id} className="hover:bg-slate-50">
+                        <td className="px-5 py-3 font-mono text-slate-500 tabular-nums whitespace-nowrap">
+                          {formatShortDate(exp.date)}
+                        </td>
+                        <td className="px-5 py-3">
+                          <div className="font-medium text-slate-900">{exp.title}</div>
+                          {exp.notes && (
+                            <div className="text-[11px] text-slate-500">{exp.notes}</div>
+                          )}
+                        </td>
+                        <td className="px-5 py-3 text-slate-700 whitespace-nowrap">
+                          {proj?.name ?? 'Unknown'}
+                        </td>
+                        <td className="px-5 py-3 capitalize text-slate-600 whitespace-nowrap">
+                          {exp.category}
+                        </td>
+                        <td className="px-5 py-3 text-right font-mono font-semibold text-slate-900 tabular-nums whitespace-nowrap">
+                          {formatCurrency(exp.amount)}
+                        </td>
+                        <td className="px-5 py-3 text-right">
+                          <button
+                            type="button"
+                            onClick={() => onDeleteExpense(exp.id)}
+                            className="rounded p-1 text-slate-400 hover:bg-red-50 hover:text-red-600"
+                            aria-label={`Delete ${exp.title}`}
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </>
         )}
       </section>
     </div>

@@ -255,7 +255,7 @@ export const GlobalProjectsGanttModal: React.FC<GlobalProjectsGanttModalProps> =
         </div>
 
         {/* Scrollable Global Unified Timeline Body */}
-        <div className="min-h-0 flex-1 overflow-auto overscroll-contain p-3 sm:p-5">
+        <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain p-3 sm:p-5">
           {activeProjects.length === 0 ? (
             <div className="rounded-lg border border-slate-200 bg-white p-10 text-center">
               <p className="text-sm font-semibold text-slate-900">

@@ -24,6 +24,7 @@ import {
   updateLocalUser,
 } from '../services/localAuth';
 import { formatShortDate } from '../utils/format';
+import { useBodyScrollLock } from '../utils/useBodyScrollLock';
 
 interface UsersAccessViewProps {
   currentUser: LocalUser;
@@ -38,6 +39,7 @@ const SECTION_OPTIONS: Array<{
 }> = [
   { id: 'dashboard', label: 'Dashboard', description: 'Overview KPIs and active summary' },
   { id: 'projects', label: 'Projects & Tasks', description: 'Manage projects, tasks, and archive' },
+  { id: 'tasks', label: 'All Tasks', description: 'Maintain and track tasks across all projects' },
   { id: 'calendar', label: 'Calendar Timeline', description: 'Deadlines, plans, and synced calendars' },
   { id: 'visits', label: 'Customer Visits', description: 'Visit schedule and gas/toll trip logs' },
   { id: 'budgets', label: 'Budgets & Expenses', description: 'Project allocations and expenses' },
@@ -49,9 +51,9 @@ const SECTION_OPTIONS: Array<{
 function defaultSectionsForRole(role: LocalUserRole): WorkspaceSection[] {
   if (role === 'admin') return SECTION_OPTIONS.map((s) => s.id);
   if (role === 'viewer') {
-    return ['dashboard', 'projects', 'calendar', 'visits', 'budgets', 'logs'];
+    return ['dashboard', 'projects', 'tasks', 'calendar', 'visits', 'budgets', 'logs'];
   }
-  return ['dashboard', 'projects', 'calendar', 'visits', 'budgets', 'logs', 'settings'];
+  return ['dashboard', 'projects', 'tasks', 'calendar', 'visits', 'budgets', 'logs', 'settings'];
 }
 
 export const UsersAccessView: React.FC<UsersAccessViewProps> = ({
@@ -81,6 +83,8 @@ export const UsersAccessView: React.FC<UsersAccessViewProps> = ({
   const [saving, setSaving] = useState(false);
 
   const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
+
+  useBodyScrollLock(modalOpen);
 
   const loadUsers = useCallback(async () => {
     setLoading(true);
@@ -268,12 +272,12 @@ export const UsersAccessView: React.FC<UsersAccessViewProps> = ({
           </p>
         </div>
 
-        <div className="flex items-center gap-2.5 shrink-0">
+        <div className="flex w-full sm:w-auto items-center gap-2.5 shrink-0">
           <button
             type="button"
             onClick={() => void loadUsers()}
             disabled={loading}
-            className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap"
+            className="inline-flex min-h-[42px] sm:min-h-0 flex-1 sm:flex-initial items-center justify-center gap-1.5 rounded-md border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap"
           >
             <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
             <span>Refresh</span>
@@ -281,7 +285,7 @@ export const UsersAccessView: React.FC<UsersAccessViewProps> = ({
           <button
             type="button"
             onClick={openCreateModal}
-            className="inline-flex items-center gap-1.5 rounded-md bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-700 whitespace-nowrap"
+            className="inline-flex min-h-[42px] sm:min-h-0 flex-1 sm:flex-initial items-center justify-center gap-1.5 rounded-md bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-700 whitespace-nowrap"
           >
             <Plus className="h-4 w-4" />
             <span>Add User</span>
@@ -346,11 +350,11 @@ export const UsersAccessView: React.FC<UsersAccessViewProps> = ({
 
       {/* Users Table */}
       <div className="rounded-lg border border-slate-200 bg-white overflow-hidden">
-        <div className="border-b border-slate-200 px-6 py-4 flex items-center justify-between">
+        <div className="border-b border-slate-200 px-4 py-4 sm:px-6 flex items-center justify-between gap-2">
           <h2 className="font-display text-base font-semibold text-slate-900">
             Local User Directory & Permissions
           </h2>
-          <span className="text-xs text-slate-500 font-mono tabular-nums">
+          <span className="text-xs text-slate-500 font-mono tabular-nums whitespace-nowrap">
             {users.length} account{users.length === 1 ? '' : 's'}
           </span>
         </div>
@@ -378,167 +382,288 @@ export const UsersAccessView: React.FC<UsersAccessViewProps> = ({
             </button>
           </div>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse">
-              <thead>
-                <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
-                  <th className="py-3 px-6">User</th>
-                  <th className="py-3 px-4">Role</th>
-                  <th className="py-3 px-4">Status</th>
-                  <th className="py-3 px-4">Authorized Menus</th>
-                  <th className="py-3 px-4">Last Sign-In</th>
-                  <th className="py-3 px-6 text-right">Actions</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-200 text-xs">
-                {users.map((u) => {
-                  const isSelf = u.id === currentUser.id;
-                  const sectionLabels = u.allowedSections
-                    .map(
-                      (s) =>
-                        SECTION_OPTIONS.find((opt) => opt.id === s)?.label ?? s
-                    )
-                    .join(' · ');
+          <>
+            {/* Mobile User Cards */}
+            <div className="md:hidden divide-y divide-slate-200">
+              {users.map((u) => {
+                const isSelf = u.id === currentUser.id;
+                const sectionLabels = u.allowedSections
+                  .map(
+                    (s) =>
+                      SECTION_OPTIONS.find((opt) => opt.id === s)?.label ?? s
+                  )
+                  .join(' · ');
 
-                  return (
-                    <tr key={u.id} className="hover:bg-slate-50/70">
-                      <td className="py-3.5 px-6">
-                        <div className="font-semibold text-slate-900">
+                return (
+                  <div key={u.id} className="p-4 space-y-3">
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <div className="text-sm font-semibold text-slate-900 break-words">
                           {u.displayName}
                           {isSelf && (
-                            <span className="ml-2 font-normal text-blue-600">
-                              (You)
-                            </span>
+                            <span className="ml-1.5 font-normal text-blue-600">(You)</span>
                           )}
                         </div>
-                        <div className="font-mono text-[11px] text-slate-500">
+                        <div className="font-mono text-xs text-slate-500">
                           @{u.username}
                         </div>
-                      </td>
+                      </div>
+                      <span
+                        className={`text-xs font-semibold shrink-0 ${
+                          u.status === 'active' ? 'text-emerald-700' : 'text-red-600'
+                        }`}
+                      >
+                        {u.status === 'active' ? 'Active' : 'Disabled'}
+                      </span>
+                    </div>
 
-                      <td className="py-3.5 px-4 capitalize font-medium text-slate-700">
-                        {u.role === 'viewer' ? 'Viewer (Read-only)' : u.role}
-                      </td>
-
-                      <td className="py-3.5 px-4">
-                        <span
-                          className={`font-medium ${
-                            u.status === 'active'
-                              ? 'text-emerald-700'
-                              : 'text-red-600'
-                          }`}
-                        >
-                          {u.status === 'active' ? 'Active' : 'Disabled'}
+                    <div className="space-y-1 text-xs text-slate-600">
+                      <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                        <span className="capitalize font-medium text-slate-800">
+                          {u.role === 'viewer' ? 'Viewer (Read-only)' : u.role}
                         </span>
-                      </td>
+                        <span aria-hidden="true">·</span>
+                        <span className="font-mono tabular-nums text-slate-500">
+                          Last sign-in:{' '}
+                          {u.lastLoginAt
+                            ? formatShortDate(u.lastLoginAt.slice(0, 10))
+                            : 'Never'}
+                        </span>
+                      </div>
+                      <div className="text-[11px] text-slate-500 break-words">
+                        {u.role === 'admin'
+                          ? 'All menus (Full access)'
+                          : `${u.allowedSections.length}/${SECTION_OPTIONS.length} menus: ${sectionLabels}`}
+                      </div>
+                    </div>
 
-                      <td className="py-3.5 px-4 max-w-xs">
-                        <div className="text-slate-700 truncate" title={sectionLabels}>
-                          {u.role === 'admin'
-                            ? 'All menus (Full access)'
-                            : sectionLabels}
-                        </div>
-                        <div className="text-[11px] font-mono tabular-nums text-slate-400">
-                          {u.allowedSections.length} / {SECTION_OPTIONS.length} menus
-                        </div>
-                      </td>
+                    <div className="flex flex-wrap items-center gap-2 pt-1">
+                      <button
+                        type="button"
+                        onClick={() => openEditModal(u)}
+                        className="inline-flex min-h-[38px] items-center gap-1.5 rounded-md border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap"
+                      >
+                        <Edit2 className="h-3.5 w-3.5" />
+                        <span>Edit Access</span>
+                      </button>
 
-                      <td className="py-3.5 px-4 font-mono tabular-nums text-slate-500 whitespace-nowrap">
-                        {u.lastLoginAt
-                          ? formatShortDate(u.lastLoginAt.slice(0, 10))
-                          : 'Never'}
-                      </td>
+                      {!isSelf && (
+                        <button
+                          type="button"
+                          onClick={() => void handleToggleStatus(u)}
+                          className="inline-flex min-h-[38px] items-center gap-1.5 rounded-md border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap"
+                        >
+                          {u.status === 'active' ? (
+                            <>
+                              <UserX className="h-3.5 w-3.5 text-amber-600" />
+                              <span>Disable</span>
+                            </>
+                          ) : (
+                            <>
+                              <UserCheck className="h-3.5 w-3.5 text-emerald-600" />
+                              <span>Enable</span>
+                            </>
+                          )}
+                        </button>
+                      )}
 
-                      <td className="py-3.5 px-6 text-right">
-                        <div className="inline-flex items-center justify-end gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => openEditModal(u)}
-                            className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap"
-                          >
-                            <Edit2 className="h-3.5 w-3.5" />
-                            <span>Edit Access</span>
-                          </button>
-
-                          {!isSelf && (
+                      {!isSelf &&
+                        (pendingDeleteId === u.id ? (
+                          <div className="inline-flex items-center gap-1.5">
                             <button
                               type="button"
-                              onClick={() => void handleToggleStatus(u)}
-                              className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap"
-                              title={
-                                u.status === 'active'
-                                  ? 'Disable account'
-                                  : 'Enable account'
-                              }
+                              onClick={() => void handleDeleteUser(u)}
+                              className="min-h-[38px] rounded-md bg-red-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-red-700 whitespace-nowrap"
                             >
-                              {u.status === 'active' ? (
-                                <>
-                                  <UserX className="h-3.5 w-3.5 text-amber-600" />
-                                  <span>Disable</span>
-                                </>
-                              ) : (
-                                <>
-                                  <UserCheck className="h-3.5 w-3.5 text-emerald-600" />
-                                  <span>Enable</span>
-                                </>
-                              )}
+                              Confirm Delete
                             </button>
-                          )}
+                            <button
+                              type="button"
+                              onClick={() => setPendingDeleteId(null)}
+                              className="min-h-[38px] rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-600 hover:bg-slate-50"
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setPendingDeleteId(u.id)}
+                            className="inline-flex h-[38px] w-[38px] items-center justify-center rounded-md border border-slate-200 bg-white text-slate-500 hover:border-red-200 hover:bg-red-50 hover:text-red-600"
+                            aria-label={`Delete user ${u.username}`}
+                          >
+                            <Trash2 className="h-4 w-4" />
+                          </button>
+                        ))}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
 
-                          {!isSelf &&
-                            (pendingDeleteId === u.id ? (
-                              <div className="inline-flex items-center gap-1">
-                                <button
-                                  type="button"
-                                  onClick={() => void handleDeleteUser(u)}
-                                  className="rounded-md bg-red-600 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-red-700 whitespace-nowrap"
-                                >
-                                  Confirm Delete
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => setPendingDeleteId(null)}
-                                  className="rounded-md border border-slate-200 bg-white px-2 py-1.5 text-xs text-slate-600 hover:bg-slate-50"
-                                >
-                                  Cancel
-                                </button>
-                              </div>
-                            ) : (
+            {/* Desktop table */}
+            <div className="hidden md:block overflow-x-auto">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                    <th className="py-3 px-6">User</th>
+                    <th className="py-3 px-4">Role</th>
+                    <th className="py-3 px-4">Status</th>
+                    <th className="py-3 px-4">Authorized Menus</th>
+                    <th className="py-3 px-4">Last Sign-In</th>
+                    <th className="py-3 px-6 text-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-200 text-xs">
+                  {users.map((u) => {
+                    const isSelf = u.id === currentUser.id;
+                    const sectionLabels = u.allowedSections
+                      .map(
+                        (s) =>
+                          SECTION_OPTIONS.find((opt) => opt.id === s)?.label ?? s
+                      )
+                      .join(' · ');
+
+                    return (
+                      <tr key={u.id} className="hover:bg-slate-50/70">
+                        <td className="py-3.5 px-6">
+                          <div className="font-semibold text-slate-900">
+                            {u.displayName}
+                            {isSelf && (
+                              <span className="ml-2 font-normal text-blue-600">
+                                (You)
+                              </span>
+                            )}
+                          </div>
+                          <div className="font-mono text-[11px] text-slate-500">
+                            @{u.username}
+                          </div>
+                        </td>
+
+                        <td className="py-3.5 px-4 capitalize font-medium text-slate-700">
+                          {u.role === 'viewer' ? 'Viewer (Read-only)' : u.role}
+                        </td>
+
+                        <td className="py-3.5 px-4">
+                          <span
+                            className={`font-medium ${
+                              u.status === 'active'
+                                ? 'text-emerald-700'
+                                : 'text-red-600'
+                            }`}
+                          >
+                            {u.status === 'active' ? 'Active' : 'Disabled'}
+                          </span>
+                        </td>
+
+                        <td className="py-3.5 px-4 max-w-xs">
+                          <div className="text-slate-700 truncate" title={sectionLabels}>
+                            {u.role === 'admin'
+                              ? 'All menus (Full access)'
+                              : sectionLabels}
+                          </div>
+                          <div className="text-[11px] font-mono tabular-nums text-slate-400">
+                            {u.allowedSections.length} / {SECTION_OPTIONS.length} menus
+                          </div>
+                        </td>
+
+                        <td className="py-3.5 px-4 font-mono tabular-nums text-slate-500 whitespace-nowrap">
+                          {u.lastLoginAt
+                            ? formatShortDate(u.lastLoginAt.slice(0, 10))
+                            : 'Never'}
+                        </td>
+
+                        <td className="py-3.5 px-6 text-right">
+                          <div className="inline-flex items-center justify-end gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => openEditModal(u)}
+                              className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap"
+                            >
+                              <Edit2 className="h-3.5 w-3.5" />
+                              <span>Edit Access</span>
+                            </button>
+
+                            {!isSelf && (
                               <button
                                 type="button"
-                                onClick={() => setPendingDeleteId(u.id)}
-                                className="rounded-md border border-slate-200 bg-white p-1.5 text-slate-500 hover:border-red-200 hover:bg-red-50 hover:text-red-600"
-                                title="Delete user"
-                                aria-label={`Delete user ${u.username}`}
+                                onClick={() => void handleToggleStatus(u)}
+                                className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap"
+                                title={
+                                  u.status === 'active'
+                                    ? 'Disable account'
+                                    : 'Enable account'
+                                }
                               >
-                                <Trash2 className="h-3.5 w-3.5" />
+                                {u.status === 'active' ? (
+                                  <>
+                                    <UserX className="h-3.5 w-3.5 text-amber-600" />
+                                    <span>Disable</span>
+                                  </>
+                                ) : (
+                                  <>
+                                    <UserCheck className="h-3.5 w-3.5 text-emerald-600" />
+                                    <span>Enable</span>
+                                  </>
+                                )}
                               </button>
-                            ))}
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
+                            )}
+
+                            {!isSelf &&
+                              (pendingDeleteId === u.id ? (
+                                <div className="inline-flex items-center gap-1">
+                                  <button
+                                    type="button"
+                                    onClick={() => void handleDeleteUser(u)}
+                                    className="rounded-md bg-red-600 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-red-700 whitespace-nowrap"
+                                  >
+                                    Confirm Delete
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setPendingDeleteId(null)}
+                                    className="rounded-md border border-slate-200 bg-white px-2 py-1.5 text-xs text-slate-600 hover:bg-slate-50"
+                                  >
+                                    Cancel
+                                  </button>
+                                </div>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => setPendingDeleteId(u.id)}
+                                  className="rounded-md border border-slate-200 bg-white p-1.5 text-slate-500 hover:border-red-200 hover:bg-red-50 hover:text-red-600"
+                                  title="Delete user"
+                                  aria-label={`Delete user ${u.username}`}
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                </button>
+                              ))}
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </>
         )}
       </div>
 
       {/* Create / Edit User & Permissions Modal */}
       {modalOpen && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4"
+          className="fixed inset-0 z-50 flex items-stretch sm:items-center justify-center bg-slate-900/40 p-0 sm:p-4 overflow-hidden"
           role="dialog"
           aria-modal="true"
           aria-labelledby="user-modal-title"
         >
-          <div className="w-full max-w-lg max-h-[90vh] overflow-y-auto rounded-xl border border-slate-200 bg-white p-6">
-            <div className="flex items-center justify-between border-b border-slate-200 pb-4">
-              <div>
+          <div className="flex h-full w-full max-w-none flex-col overflow-hidden bg-white sm:h-auto sm:max-h-[90dvh] sm:max-w-lg sm:rounded-xl sm:border sm:border-slate-200">
+            <div className="flex shrink-0 items-center justify-between border-b border-slate-200 px-4 py-3.5 sm:px-6 sm:py-4">
+              <div className="min-w-0">
                 <h2
                   id="user-modal-title"
-                  className="font-display text-base font-semibold text-slate-900"
+                  className="font-display text-base font-semibold text-slate-900 truncate"
                 >
                   {editingUser
                     ? `Edit Access — @${editingUser.username}`
@@ -551,14 +676,15 @@ export const UsersAccessView: React.FC<UsersAccessViewProps> = ({
               <button
                 type="button"
                 onClick={() => setModalOpen(false)}
-                className="rounded-md p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+                className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-md text-slate-500 hover:bg-slate-100 hover:text-slate-700"
                 aria-label="Close dialog"
               >
-                <X className="h-4 w-4" />
+                <X className="h-5 w-5 sm:h-4 sm:w-4" />
               </button>
             </div>
 
-            <form onSubmit={handleSaveUser} className="mt-5 space-y-4">
+            <form onSubmit={handleSaveUser} className="flex min-h-0 flex-1 flex-col">
+              <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-4 sm:p-6 space-y-4">
               {formError && (
                 <div className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-red-700">
                   {formError}
@@ -696,18 +822,20 @@ export const UsersAccessView: React.FC<UsersAccessViewProps> = ({
                 </div>
               </div>
 
-              <div className="flex items-center justify-end gap-3 border-t border-slate-200 pt-4">
+              </div>
+
+              <div className="flex shrink-0 flex-col-reverse gap-2.5 border-t border-slate-200 bg-white px-4 py-3.5 sm:flex-row sm:items-center sm:justify-end sm:gap-3 sm:px-6 sm:py-4">
                 <button
                   type="button"
                   onClick={() => setModalOpen(false)}
-                  className="rounded-md border border-slate-200 bg-white px-4 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                  className="inline-flex min-h-[44px] sm:min-h-0 w-full sm:w-auto items-center justify-center rounded-md border border-slate-200 bg-white px-4 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
                   disabled={saving}
-                  className="rounded-md bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-700 disabled:opacity-50"
+                  className="inline-flex min-h-[44px] sm:min-h-0 w-full sm:w-auto items-center justify-center rounded-md bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-700 disabled:opacity-50"
                 >
                   {saving
                     ? 'Saving...'

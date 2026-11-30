@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Archive,
   ArchiveRestore,
+  ArrowUp,
   Calendar,
   CalendarRange,
   ChartGantt,
@@ -94,7 +95,22 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
   const [isGlobalGanttOpen, setIsGlobalGanttOpen] = useState(false);
   const [projectActionsOpen, setProjectActionsOpen] = useState(false);
   const projectActionsRef = useRef<HTMLDivElement>(null);
+  const projectListRef = useRef<HTMLDivElement>(null);
+  const projectDetailRef = useRef<HTMLDivElement>(null);
   const [detailTab, setDetailTab] = useState<'tasks' | 'budget' | 'visits' | 'logs'>('tasks');
+
+  const scrollTargetWithinMain = (target: HTMLElement | null) => {
+    if (!target) return;
+    const mainEl = target.closest('main');
+    if (mainEl) {
+      const mainRect = mainEl.getBoundingClientRect();
+      const targetRect = target.getBoundingClientRect();
+      const nextTop = Math.max(0, mainEl.scrollTop + (targetRect.top - mainRect.top) - 12);
+      mainEl.scrollTo({ top: nextTop, behavior: 'smooth' });
+      return;
+    }
+    target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
   const [taskStatusFilter, setTaskStatusFilter] = useState<'all' | TaskStatus>('all');
   const [taskPriorityFilter, setTaskPriorityFilter] = useState<'all' | PriorityLevel>('all');
 
@@ -269,11 +285,11 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 shrink-0 self-start md:self-auto">
+        <div className="flex w-full sm:w-auto flex-wrap items-center gap-2 shrink-0 self-start md:self-auto">
           <button
             type="button"
             onClick={() => setIsGlobalGanttOpen(true)}
-            className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap"
+            className="inline-flex min-h-[42px] sm:min-h-0 flex-1 sm:flex-initial items-center justify-center gap-1.5 rounded-md border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap"
           >
             <ChartGantt className="h-4 w-4 text-emerald-600" />
             <span>Global Gantt ({activeProjectsTotal})</span>
@@ -282,7 +298,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
           <button
             type="button"
             onClick={onOpenNewProject}
-            className="inline-flex items-center gap-1.5 rounded-md bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-700 whitespace-nowrap"
+            className="inline-flex min-h-[42px] sm:min-h-0 flex-1 sm:flex-initial items-center justify-center gap-1.5 rounded-md bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-700 whitespace-nowrap"
           >
             <FolderPlus className="h-4 w-4" />
             <span>New Project</span>
@@ -296,7 +312,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
         className="rounded-lg border border-slate-200 bg-white overflow-hidden"
       >
         <div className="grid grid-cols-1 divide-y divide-slate-200 sm:grid-cols-2 lg:grid-cols-4 lg:divide-y-0 sm:divide-x">
-          <div className="p-4 sm:p-5">
+          <div className="p-4 sm:p-5 min-w-0">
             <div className="text-xs font-medium text-slate-500">Scoped Projects</div>
             <div className="mt-1.5 font-mono text-2xl font-bold tracking-tight text-slate-900 tabular-nums">
               {summaryStats.projectCount}
@@ -307,7 +323,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
             </div>
           </div>
 
-          <div className="p-4 sm:p-5">
+          <div className="p-4 sm:p-5 min-w-0">
             <div className="text-xs font-medium text-slate-500">Total Active Tasks</div>
             <div className="mt-1.5 font-mono text-2xl font-bold tracking-tight text-slate-900 tabular-nums">
               {summaryStats.totalActiveTasks}
@@ -317,7 +333,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
             </div>
           </div>
 
-          <div className="p-4 sm:p-5">
+          <div className="p-4 sm:p-5 min-w-0">
             <div className="text-xs font-medium text-slate-500">Pending Budget</div>
             <div
               className={`mt-1.5 font-mono text-2xl font-bold tracking-tight tabular-nums ${
@@ -332,7 +348,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
             </div>
           </div>
 
-          <div className="p-4 sm:p-5">
+          <div className="p-4 sm:p-5 min-w-0">
             <div className="flex items-center justify-between text-xs font-medium text-slate-500">
               <span>Overall Progress</span>
               <span className="font-mono text-slate-700 tabular-nums">
@@ -354,14 +370,14 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
 
       {/* Filter toolbar */}
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between rounded-lg border border-slate-200 bg-white p-3">
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="flex items-center gap-1 rounded-md bg-slate-100 p-1">
+        <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+          <div className="grid grid-cols-3 w-full sm:w-auto sm:flex items-center gap-1 rounded-md bg-slate-100 p-1">
             {(['all', 'fulltime', 'freelance'] as const).map((t) => (
               <button
                 key={t}
                 type="button"
                 onClick={() => setTrackFilter(t)}
-                className={`rounded px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
+                className={`rounded px-2.5 sm:px-3 py-2 sm:py-1.5 text-xs font-medium transition-colors whitespace-nowrap text-center ${
                   trackFilter === t
                     ? 'bg-white text-slate-900 shadow-xs'
                     : 'text-slate-600 hover:text-slate-900'
@@ -375,7 +391,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
           <select
             value={statusFilter}
             onChange={(e) => setStatusFilter(e.target.value as 'all' | ProjectStatus)}
-            className="rounded-md border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 focus:border-blue-600 focus:outline-none"
+            className="flex-1 sm:flex-initial min-h-[38px] sm:min-h-0 rounded-md border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 focus:border-blue-600 focus:outline-none"
             aria-label="Filter by project status"
           >
             <option value="all">All Statuses</option>
@@ -389,7 +405,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
             <button
               type="button"
               onClick={() => setShowArchived((v) => !v)}
-              className={`inline-flex items-center gap-1.5 rounded-md border px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
+              className={`inline-flex min-h-[38px] sm:min-h-0 items-center justify-center gap-1.5 rounded-md border px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
                 showArchived
                   ? 'border-blue-200 bg-blue-50 text-blue-700'
                   : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
@@ -405,14 +421,14 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
           )}
         </div>
 
-        <div className="relative sm:w-64">
+        <div className="relative w-full sm:w-64">
           <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
           <input
             type="text"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Search projects..."
-            className="w-full rounded-md border border-slate-200 bg-slate-50 pl-8 pr-3 py-1.5 text-xs text-slate-900 focus:border-blue-600 focus:bg-white focus:outline-none"
+            className="w-full min-h-[40px] sm:min-h-0 rounded-md border border-slate-200 bg-slate-50 pl-8 pr-3 py-1.5 text-xs text-slate-900 focus:border-blue-600 focus:bg-white focus:outline-none"
           />
         </div>
       </div>
@@ -436,7 +452,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
       ) : (
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
           {/* Left project list */}
-          <div className="lg:col-span-4 space-y-2.5">
+          <div ref={projectListRef} className="min-w-0 lg:col-span-4 space-y-2.5">
             {filteredProjects.map((project) => {
               const isSelected = activeProject?.id === project.id;
               const spent = spendMap.get(project.id) ?? 0;
@@ -448,7 +464,14 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                 <button
                   key={project.id}
                   type="button"
-                  onClick={() => onSelectProject(project.id)}
+                  onClick={() => {
+                    onSelectProject(project.id);
+                    if (typeof window !== 'undefined' && window.innerWidth < 1024) {
+                      window.requestAnimationFrame(() => {
+                        scrollTargetWithinMain(projectDetailRef.current);
+                      });
+                    }
+                  }}
                   className={`w-full rounded-lg border p-4 text-left transition-colors ${
                     isSelected
                       ? 'border-blue-600 bg-blue-50/40'
@@ -478,7 +501,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                     {trackLabel(project.track)} · {project.clientOrDept}
                   </div>
 
-                  <div className="mt-3 flex items-center justify-between border-t border-slate-100 pt-2.5 text-xs tabular-nums">
+                  <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-2.5 text-xs tabular-nums">
                     <span className="text-slate-600">{pending} open tasks</span>
                     <span className="font-mono font-medium text-slate-900">
                       {formatCurrency(spent)} / {formatCurrency(project.budgetLimit)}
@@ -491,12 +514,26 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
 
           {/* Right selected project workspace */}
           {activeProject && (
-            <div className="lg:col-span-8 rounded-lg border border-slate-200 bg-white">
+            <div
+              ref={projectDetailRef}
+              className="min-w-0 lg:col-span-8 rounded-lg border border-slate-200 bg-white scroll-mt-4"
+            >
               {/* Project header */}
-              <div className="border-b border-slate-200 p-6">
+              <div className="border-b border-slate-200 p-4 sm:p-6">
+                <div className="mb-3 flex items-center justify-between lg:hidden">
+                  <button
+                    type="button"
+                    onClick={() => scrollTargetWithinMain(projectListRef.current)}
+                    className="inline-flex min-h-[34px] items-center gap-1.5 rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-medium text-slate-600 hover:bg-slate-100"
+                  >
+                    <ArrowUp className="h-3.5 w-3.5" />
+                    <span>All Projects ({filteredProjects.length})</span>
+                  </button>
+                </div>
+
                 <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
-                  <div>
-                    <div className="flex items-center gap-2 text-xs text-slate-500">
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-500">
                       <span className="font-mono font-semibold text-slate-700">
                         {activeProject.code}
                       </span>
@@ -507,7 +544,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                       <span aria-hidden="true">·</span>
                       <span>{projectStatusLabel(activeProject.status)}</span>
                     </div>
-                    <h2 className="mt-1 font-display text-xl font-bold text-slate-900">
+                    <h2 className="mt-1 font-display text-xl font-bold text-slate-900 break-words">
                       {activeProject.name}
                     </h2>
                     {activeProject.description && (
@@ -515,22 +552,22 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                         {activeProject.description}
                       </p>
                     )}
-                    <div className="mt-3 flex flex-wrap items-center gap-4 text-xs text-slate-500 font-mono tabular-nums">
+                    <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-500 font-mono tabular-nums">
                       <span>Start: {formatFullDate(activeProject.startDate)}</span>
                       <span>Target End: {formatFullDate(activeProject.targetEndDate)}</span>
                     </div>
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  <div className="flex w-full sm:w-auto flex-wrap items-center gap-2 shrink-0">
                     <div
-                      className="inline-flex items-center rounded-md border border-slate-200 bg-white divide-x divide-slate-200"
+                      className="grid grid-cols-2 sm:inline-flex w-full sm:w-auto items-center rounded-md border border-slate-200 bg-white divide-x divide-slate-200"
                       role="group"
                       aria-label="Project timeline and management actions"
                     >
                       <button
                         type="button"
                         onClick={() => setGanttProject(activeProject)}
-                        className="inline-flex items-center gap-1.5 rounded-l-md px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap"
+                        className="inline-flex min-h-[42px] sm:min-h-0 items-center justify-center gap-1.5 rounded-l-md px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap"
                       >
                         <CalendarRange className="h-3.5 w-3.5 text-blue-600" />
                         <span>Gantt Chart</span>
@@ -543,7 +580,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                           aria-haspopup="menu"
                           aria-expanded={projectActionsOpen}
                           aria-label="Project actions"
-                          className={`inline-flex items-center gap-1.5 rounded-r-md px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
+                          className={`inline-flex w-full min-h-[42px] sm:min-h-0 items-center justify-center gap-1.5 rounded-r-md px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
                             projectActionsOpen
                               ? 'bg-slate-100 text-slate-900'
                               : 'text-slate-700 hover:bg-slate-50'
@@ -571,7 +608,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                                 setProjectActionsOpen(false);
                                 onEditProject(activeProject);
                               }}
-                              className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs font-medium text-slate-700 hover:bg-slate-50"
+                              className="flex min-h-[42px] sm:min-h-0 w-full items-center gap-2 px-3 py-2 text-left text-xs font-medium text-slate-700 hover:bg-slate-50"
                             >
                               <Edit2 className="h-3.5 w-3.5 text-slate-500" />
                               <span>Edit Project</span>
@@ -584,7 +621,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                                 setProjectActionsOpen(false);
                                 onToggleArchiveProject(activeProject);
                               }}
-                              className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs font-medium text-slate-700 hover:bg-slate-50"
+                              className="flex min-h-[42px] sm:min-h-0 w-full items-center gap-2 px-3 py-2 text-left text-xs font-medium text-slate-700 hover:bg-slate-50"
                             >
                               {activeProject.status === 'archived' ? (
                                 <>
@@ -608,7 +645,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                                 setProjectActionsOpen(false);
                                 onDeleteProject(activeProject);
                               }}
-                              className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs font-medium text-red-600 hover:bg-red-50"
+                              className="flex min-h-[42px] sm:min-h-0 w-full items-center gap-2 px-3 py-2 text-left text-xs font-medium text-red-600 hover:bg-red-50"
                             >
                               <Trash2 className="h-3.5 w-3.5" />
                               <span>Delete Project</span>
@@ -621,8 +658,8 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                 </div>
 
                 {/* Budget bar */}
-                <div className="mt-5 rounded-lg border border-slate-200 bg-slate-50 p-4">
-                  <div className="flex items-center justify-between text-xs">
+                <div className="mt-5 rounded-lg border border-slate-200 bg-slate-50 p-3.5 sm:p-4">
+                  <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-xs">
                     <span className="font-medium text-slate-700">Budget Utilization</span>
                     <span className="font-mono tabular-nums">
                       <strong className="text-slate-900">{formatCurrency(activeSpent)}</strong> spent
@@ -644,12 +681,12 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                 </div>
 
                 {/* Sub-tabs */}
-                <div className="mt-5 flex items-center justify-between gap-4 border-t border-slate-200 pt-4">
-                  <div className="flex items-center gap-1 rounded-md bg-slate-100 p-1">
+                <div className="mt-5 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between sm:gap-4 border-t border-slate-200 pt-4">
+                  <div className="grid grid-cols-2 sm:flex items-center gap-1 rounded-md bg-slate-100 p-1">
                     <button
                       type="button"
                       onClick={() => setDetailTab('tasks')}
-                      className={`rounded px-3 py-1.5 text-xs font-medium ${
+                      className={`rounded px-3 py-2 sm:py-1.5 text-xs font-medium text-center whitespace-nowrap ${
                         detailTab === 'tasks'
                           ? 'bg-white text-slate-900 shadow-xs'
                           : 'text-slate-600 hover:text-slate-900'
@@ -660,7 +697,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                     <button
                       type="button"
                       onClick={() => setDetailTab('budget')}
-                      className={`rounded px-3 py-1.5 text-xs font-medium ${
+                      className={`rounded px-3 py-2 sm:py-1.5 text-xs font-medium text-center whitespace-nowrap ${
                         detailTab === 'budget'
                           ? 'bg-white text-slate-900 shadow-xs'
                           : 'text-slate-600 hover:text-slate-900'
@@ -671,7 +708,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                     <button
                       type="button"
                       onClick={() => setDetailTab('visits')}
-                      className={`rounded px-3 py-1.5 text-xs font-medium ${
+                      className={`rounded px-3 py-2 sm:py-1.5 text-xs font-medium text-center whitespace-nowrap ${
                         detailTab === 'visits'
                           ? 'bg-white text-slate-900 shadow-xs'
                           : 'text-slate-600 hover:text-slate-900'
@@ -682,7 +719,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                     <button
                       type="button"
                       onClick={() => setDetailTab('logs')}
-                      className={`rounded px-3 py-1.5 text-xs font-medium ${
+                      className={`rounded px-3 py-2 sm:py-1.5 text-xs font-medium text-center whitespace-nowrap ${
                         detailTab === 'logs'
                           ? 'bg-white text-slate-900 shadow-xs'
                           : 'text-slate-600 hover:text-slate-900'
@@ -696,7 +733,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                     <button
                       type="button"
                       onClick={() => onOpenNewTask(activeProject.id)}
-                      className="inline-flex items-center gap-1.5 rounded-md bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-700 whitespace-nowrap"
+                      className="inline-flex min-h-[42px] sm:min-h-0 w-full sm:w-auto items-center justify-center gap-1.5 rounded-md bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-700 whitespace-nowrap"
                     >
                       <Plus className="h-3.5 w-3.5" />
                       <span>Add Task</span>
@@ -707,7 +744,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                     <button
                       type="button"
                       onClick={() => onOpenNewExpense(activeProject.id)}
-                      className="inline-flex items-center gap-1.5 rounded-md bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-700 whitespace-nowrap"
+                      className="inline-flex min-h-[42px] sm:min-h-0 w-full sm:w-auto items-center justify-center gap-1.5 rounded-md bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-700 whitespace-nowrap"
                     >
                       <Plus className="h-3.5 w-3.5" />
                       <span>Log Expense</span>
@@ -718,7 +755,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                     <button
                       type="button"
                       onClick={() => onOpenNewVisit(activeProject.id)}
-                      className="inline-flex items-center gap-1.5 rounded-md bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-700 whitespace-nowrap"
+                      className="inline-flex min-h-[42px] sm:min-h-0 w-full sm:w-auto items-center justify-center gap-1.5 rounded-md bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-700 whitespace-nowrap"
                     >
                       <Plus className="h-3.5 w-3.5" />
                       <span>Schedule Visit</span>
@@ -728,7 +765,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
               </div>
 
               {/* Tab Content */}
-              <div className="p-6">
+              <div className="p-4 sm:p-6">
                 {detailTab === 'tasks' && (
                   <div className="space-y-5">
                     {projectTasks.length > 0 && (
@@ -831,32 +868,36 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                           return (
                             <div
                               key={task.id}
-                              className="py-3.5 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between"
+                              className="py-3.5 flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between"
                             >
-                              <div className="flex items-start gap-3 min-w-0">
+                              <div className="flex items-start gap-2 sm:gap-3 min-w-0">
                                 <button
                                   type="button"
                                   onClick={() =>
                                     onToggleTaskStatus(task, isDone ? 'todo' : 'done')
                                   }
-                                  className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded border transition-colors ${
-                                    isDone
-                                      ? 'border-emerald-600 bg-emerald-600 text-white'
-                                      : 'border-slate-300 bg-white text-transparent hover:border-blue-600'
-                                  }`}
+                                  className="flex h-10 w-10 -ml-2 -mt-2 sm:m-0 sm:mt-0.5 sm:h-5 sm:w-5 shrink-0 items-center justify-center rounded-md sm:rounded transition-colors"
                                   aria-label={isDone ? 'Reopen task' : 'Complete task'}
                                 >
-                                  <Check className="h-3.5 w-3.5" />
+                                  <span
+                                    className={`flex h-5 w-5 items-center justify-center rounded border transition-colors ${
+                                      isDone
+                                        ? 'border-emerald-600 bg-emerald-600 text-white'
+                                        : 'border-slate-300 bg-white text-transparent hover:border-blue-600'
+                                    }`}
+                                  >
+                                    <Check className="h-3.5 w-3.5" />
+                                  </span>
                                 </button>
-                                <div className="min-w-0">
+                                <div className="min-w-0 flex-1">
                                   <div
-                                    className={`text-sm font-medium ${
+                                    className={`text-sm font-medium break-words ${
                                       isDone ? 'text-slate-400 line-through' : 'text-slate-900'
                                     }`}
                                   >
                                     {task.title}
                                   </div>
-                                  <div className="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-slate-500">
+                                  <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-500">
                                     <span>{taskStatusLabel(task.status)}</span>
                                     <span aria-hidden="true">·</span>
                                     <span
@@ -879,7 +920,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                                 </div>
                               </div>
 
-                              <div className="flex items-center gap-2 pl-8 sm:pl-0 shrink-0">
+                              <div className="flex flex-wrap items-center justify-between sm:justify-end gap-2 pl-8 sm:pl-0 shrink-0">
                                 {!isDone && (
                                   <span
                                     className={`font-mono text-xs tabular-nums mr-1 ${
@@ -893,45 +934,47 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                                     {rel.label}
                                   </span>
                                 )}
-                                {externalCalendarSyncEnabled && (
+                                <div className="flex items-center gap-1.5">
+                                  {externalCalendarSyncEnabled && (
+                                    <button
+                                      type="button"
+                                      onClick={() => onSyncTaskCalendar(task)}
+                                      className={`inline-flex min-h-[36px] sm:min-h-0 items-center gap-1 rounded border px-2.5 sm:px-2 py-1 text-xs font-medium ${
+                                        task.googleEventId || task.outlookEventId
+                                          ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                                          : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                                      }`}
+                                      title={
+                                        task.googleEventId || task.outlookEventId
+                                          ? 'Update linked external calendar event'
+                                          : 'Sync deadline to connected calendar'
+                                      }
+                                    >
+                                      <Calendar className="h-3 w-3" />
+                                      <span>
+                                        {task.googleEventId || task.outlookEventId
+                                          ? 'Synced'
+                                          : 'Sync'}
+                                      </span>
+                                    </button>
+                                  )}
                                   <button
                                     type="button"
-                                    onClick={() => onSyncTaskCalendar(task)}
-                                    className={`inline-flex items-center gap-1 rounded border px-2 py-1 text-xs font-medium ${
-                                      task.googleEventId || task.outlookEventId
-                                        ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
-                                        : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
-                                    }`}
-                                    title={
-                                      task.googleEventId || task.outlookEventId
-                                        ? 'Update linked external calendar event'
-                                        : 'Sync deadline to connected calendar'
-                                    }
+                                    onClick={() => onEditTask(task)}
+                                    className="inline-flex h-9 w-9 sm:h-auto sm:w-auto items-center justify-center rounded p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+                                    aria-label="Edit task"
                                   >
-                                    <Calendar className="h-3 w-3" />
-                                    <span>
-                                      {task.googleEventId || task.outlookEventId
-                                        ? 'Synced'
-                                        : 'Sync'}
-                                    </span>
+                                    <Edit2 className="h-4 w-4 sm:h-3.5 sm:w-3.5" />
                                   </button>
-                                )}
-                                <button
-                                  type="button"
-                                  onClick={() => onEditTask(task)}
-                                  className="rounded p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
-                                  aria-label="Edit task"
-                                >
-                                  <Edit2 className="h-3.5 w-3.5" />
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => onDeleteTask(task)}
-                                  className="rounded p-1.5 text-slate-400 hover:bg-red-50 hover:text-red-600"
-                                  aria-label="Delete task"
-                                >
-                                  <Trash2 className="h-3.5 w-3.5" />
-                                </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => onDeleteTask(task)}
+                                    className="inline-flex h-9 w-9 sm:h-auto sm:w-auto items-center justify-center rounded p-1.5 text-slate-400 hover:bg-red-50 hover:text-red-600"
+                                    aria-label="Delete task"
+                                  >
+                                    <Trash2 className="h-4 w-4 sm:h-3.5 sm:w-3.5" />
+                                  </button>
+                                </div>
                               </div>
                             </div>
                           );
@@ -954,32 +997,59 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                         </p>
                       </div>
                     ) : (
-                      <div className="overflow-x-auto">
-                        <table className="w-full text-left text-xs">
-                          <thead>
-                            <tr className="border-b border-slate-200 text-slate-500">
-                              <th className="pb-2.5 font-medium">Date</th>
-                              <th className="pb-2.5 font-medium">Item</th>
-                              <th className="pb-2.5 font-medium">Category</th>
-                              <th className="pb-2.5 text-right font-medium">Amount</th>
-                            </tr>
-                          </thead>
-                          <tbody className="divide-y divide-slate-100">
-                            {projectExpenses.map((exp) => (
-                              <tr key={exp.id} className="h-10">
-                                <td className="font-mono text-slate-500 tabular-nums">
-                                  {formatShortDate(exp.date)}
-                                </td>
-                                <td className="font-medium text-slate-900">{exp.title}</td>
-                                <td className="capitalize text-slate-600">{exp.category}</td>
-                                <td className="text-right font-mono font-medium text-slate-900 tabular-nums">
-                                  {formatCurrency(exp.amount)}
-                                </td>
+                      <>
+                        <div className="md:hidden divide-y divide-slate-200">
+                          {projectExpenses.map((exp) => (
+                            <div
+                              key={exp.id}
+                              className="py-3 flex items-start justify-between gap-3"
+                            >
+                              <div className="min-w-0">
+                                <div className="text-sm font-medium text-slate-900 break-words">
+                                  {exp.title}
+                                </div>
+                                <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-500">
+                                  <span className="font-mono tabular-nums">
+                                    {formatShortDate(exp.date)}
+                                  </span>
+                                  <span aria-hidden="true">·</span>
+                                  <span className="capitalize">{exp.category}</span>
+                                </div>
+                              </div>
+                              <div className="font-mono text-xs font-semibold text-slate-900 tabular-nums shrink-0 pt-0.5">
+                                {formatCurrency(exp.amount)}
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+
+                        <div className="hidden md:block overflow-x-auto">
+                          <table className="w-full text-left text-xs">
+                            <thead>
+                              <tr className="border-b border-slate-200 text-slate-500">
+                                <th className="pb-2.5 font-medium">Date</th>
+                                <th className="pb-2.5 font-medium">Item</th>
+                                <th className="pb-2.5 font-medium">Category</th>
+                                <th className="pb-2.5 text-right font-medium">Amount</th>
                               </tr>
-                            ))}
-                          </tbody>
-                        </table>
-                      </div>
+                            </thead>
+                            <tbody className="divide-y divide-slate-100">
+                              {projectExpenses.map((exp) => (
+                                <tr key={exp.id} className="h-10">
+                                  <td className="font-mono text-slate-500 tabular-nums">
+                                    {formatShortDate(exp.date)}
+                                  </td>
+                                  <td className="font-medium text-slate-900">{exp.title}</td>
+                                  <td className="capitalize text-slate-600">{exp.category}</td>
+                                  <td className="text-right font-mono font-medium text-slate-900 tabular-nums">
+                                    {formatCurrency(exp.amount)}
+                                  </td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      </>
                     )}
                   </>
                 )}
@@ -1002,10 +1072,10 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                             key={v.id}
                             type="button"
                             onClick={() => onEditVisit(v)}
-                            className="w-full py-3.5 text-left flex items-center justify-between gap-4 hover:bg-slate-50 px-2 rounded"
+                            className="w-full py-3.5 text-left flex flex-col gap-1.5 sm:flex-row sm:items-center sm:justify-between sm:gap-4 hover:bg-slate-50 px-2 rounded"
                           >
-                            <div>
-                              <div className="text-sm font-medium text-slate-900">
+                            <div className="min-w-0">
+                              <div className="text-sm font-medium text-slate-900 truncate">
                                 {v.customerName}
                               </div>
                               <div className="mt-0.5 text-xs text-slate-500">
@@ -1014,7 +1084,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                                 <span className="capitalize">{v.status}</span>
                               </div>
                             </div>
-                            <div className="text-right font-mono text-xs tabular-nums">
+                            <div className="sm:text-right font-mono text-xs tabular-nums shrink-0">
                               <div className="font-semibold text-slate-900">
                                 {formatCurrency(v.gasCost + v.tollCost)}
                               </div>
@@ -1038,15 +1108,15 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                     ) : (
                       <div className="divide-y divide-slate-200">
                         {projectLogs.map((log) => (
-                          <div key={log.id} className="py-3 flex items-center justify-between gap-4">
-                            <div>
-                              <div className="text-sm font-medium text-slate-900">{log.title}</div>
+                          <div key={log.id} className="py-3 flex items-start sm:items-center justify-between gap-3 sm:gap-4">
+                            <div className="min-w-0">
+                              <div className="text-sm font-medium text-slate-900 break-words">{log.title}</div>
                               <div className="mt-0.5 text-xs text-slate-500">
                                 {formatFullDate(log.date)} ·{' '}
                                 {log.status === 'done' ? 'Completed' : 'In Progress'}
                               </div>
                             </div>
-                            <span className="font-mono text-xs font-medium text-slate-700 tabular-nums">
+                            <span className="font-mono text-xs font-medium text-slate-700 tabular-nums shrink-0">
                               {formatDuration(log.durationMinutes)}
                             </span>
                           </div>

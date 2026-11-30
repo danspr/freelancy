@@ -1,0 +1,1293 @@
+import React, { useMemo, useState } from 'react';
+import {
+  AlertTriangle,
+  Calendar,
+  Check,
+  ChevronDown,
+  Edit2,
+  FolderOpen,
+  Plus,
+  Search,
+  SlidersHorizontal,
+  Trash2,
+  X,
+} from 'lucide-react';
+import {
+  PriorityLevel,
+  Project,
+  Task,
+  TaskStatus,
+  WorkTrack,
+} from '../types';
+import {
+  addDaysISO,
+  diffDaysFromToday,
+  formatRelativeDeadline,
+  formatShortDate,
+  getTodayISO,
+  priorityLabel,
+  taskStatusLabel,
+  trackLabel,
+} from '../utils/format';
+
+interface TasksViewProps {
+  projects: Project[];
+  tasks: Task[];
+  deadlineLeadDays: number;
+  isReadOnly?: boolean;
+  externalCalendarSyncEnabled: boolean;
+  onOpenNewTask: (projectId?: string) => void;
+  onQuickCreateTask: (data: Omit<Task, 'id' | 'createdAt'>) => void;
+  onEditTask: (task: Task) => void;
+  onDeleteTask: (task: Task) => void;
+  onQuickUpdateTask: (
+    task: Task,
+    updates: Partial<Pick<Task, 'status' | 'priority' | 'planDate' | 'deadlineDate'>>
+  ) => void;
+  onSyncTaskCalendar: (task: Task) => void;
+  onSelectProject: (projectId: string) => void;
+}
+
+type FocusFilter = 'open' | 'all' | 'overdue' | 'due_soon' | 'done';
+type SortKey = 'deadline' | 'plan' | 'priority' | 'project';
+
+const PRIORITY_RANK: Record<PriorityLevel, number> = {
+  urgent: 0,
+  high: 1,
+  medium: 2,
+  low: 3,
+};
+
+export const TasksView: React.FC<TasksViewProps> = ({
+  projects,
+  tasks,
+  deadlineLeadDays,
+  isReadOnly = false,
+  externalCalendarSyncEnabled,
+  onOpenNewTask,
+  onQuickCreateTask,
+  onEditTask,
+  onDeleteTask,
+  onQuickUpdateTask,
+  onSyncTaskCalendar,
+  onSelectProject,
+}) => {
+  const todayISO = getTodayISO();
+  const projectMap = useMemo(() => new Map(projects.map((p) => [p.id, p])), [projects]);
+
+  const activeProjects = useMemo(
+    () => projects.filter((p) => p.status !== 'archived'),
+    [projects]
+  );
+
+  // Filters & sorting
+  const [focusFilter, setFocusFilter] = useState<FocusFilter>('open');
+  const [trackFilter, setTrackFilter] = useState<'all' | WorkTrack>('all');
+  const [projectFilter, setProjectFilter] = useState<string>('all');
+  const [statusFilter, setStatusFilter] = useState<'all' | TaskStatus>('all');
+  const [priorityFilter, setPriorityFilter] = useState<'all' | PriorityLevel>('all');
+  const [includeArchivedProjects, setIncludeArchivedProjects] = useState(false);
+  const [sortBy, setSortBy] = useState<SortKey>('deadline');
+  const [search, setSearch] = useState('');
+  const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
+  const [expandedMobileTaskId, setExpandedMobileTaskId] = useState<string | null>(null);
+
+  // Quick Add inline bar
+  const [quickAddOpen, setQuickAddOpen] = useState(false);
+  const [qaProjectId, setQaProjectId] = useState('');
+  const [qaTitle, setQaTitle] = useState('');
+  const [qaPlanDate, setQaPlanDate] = useState(todayISO);
+  const [qaDeadlineDate, setQaDeadlineDate] = useState(addDaysISO(todayISO, 2));
+  const [qaPriority, setQaPriority] = useState<PriorityLevel>('medium');
+  const [qaStatus, setQaStatus] = useState<TaskStatus>('todo');
+  const [qaError, setQaError] = useState('');
+  const [dateNotice, setDateNotice] = useState<string | null>(null);
+
+  const openQuickAdd = () => {
+    const defaultProj =
+      (projectFilter !== 'all' ? projectFilter : activeProjects[0]?.id || projects[0]?.id) ?? '';
+    setQaProjectId(defaultProj);
+    setQaTitle('');
+    setQaPlanDate(todayISO);
+    setQaDeadlineDate(addDaysISO(todayISO, 2));
+    setQaPriority('medium');
+    setQaStatus('todo');
+    setQaError('');
+    setQuickAddOpen(true);
+  };
+
+  const handleQuickAddSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (isReadOnly) return;
+    if (!qaProjectId) {
+      setQaError('Please select or create a project first.');
+      return;
+    }
+    if (!qaTitle.trim()) {
+      setQaError('Task title is required.');
+      return;
+    }
+    if (!qaPlanDate || !qaDeadlineDate) {
+      setQaError('Both plan date and deadline date are required.');
+      return;
+    }
+    if (qaDeadlineDate < qaPlanDate) {
+      setQaError('Deadline date cannot be earlier than the plan date.');
+      return;
+    }
+
+    onQuickCreateTask({
+      projectId: qaProjectId,
+      title: qaTitle.trim(),
+      notes: '',
+      priority: qaPriority,
+      status: qaStatus,
+      planDate: qaPlanDate,
+      deadlineDate: qaDeadlineDate,
+      completedAt: qaStatus === 'done' ? todayISO : undefined,
+    });
+
+    setQaTitle('');
+    setQaError('');
+    setQuickAddOpen(false);
+  };
+
+  const handleInlinePlanDateChange = (task: Task, nextPlanDate: string) => {
+    if (isReadOnly || !nextPlanDate) return;
+    if (nextPlanDate > task.deadlineDate) {
+      onQuickUpdateTask(task, {
+        planDate: nextPlanDate,
+        deadlineDate: nextPlanDate,
+      });
+      setDateNotice(
+        `Aligned "${task.title}" deadline to ${nextPlanDate} so it stays on or after the plan date.`
+      );
+      return;
+    }
+    setDateNotice(null);
+    onQuickUpdateTask(task, { planDate: nextPlanDate });
+  };
+
+  const handleInlineDeadlineChange = (task: Task, nextDeadlineDate: string) => {
+    if (isReadOnly || !nextDeadlineDate) return;
+    if (nextDeadlineDate < task.planDate) {
+      onQuickUpdateTask(task, {
+        planDate: nextDeadlineDate,
+        deadlineDate: nextDeadlineDate,
+      });
+      setDateNotice(
+        `Aligned "${task.title}" plan date to ${nextDeadlineDate} to match the earlier deadline.`
+      );
+      return;
+    }
+    setDateNotice(null);
+    onQuickUpdateTask(task, { deadlineDate: nextDeadlineDate });
+  };
+
+  const scopedTasksBase = useMemo(() => {
+    return tasks.filter((task) => {
+      const proj = projectMap.get(task.projectId);
+      if (!includeArchivedProjects && proj?.status === 'archived') return false;
+      if (trackFilter !== 'all' && proj?.track !== trackFilter) return false;
+      if (projectFilter !== 'all' && task.projectId !== projectFilter) return false;
+      return true;
+    });
+  }, [tasks, projectMap, includeArchivedProjects, trackFilter, projectFilter]);
+
+  const stats = useMemo(() => {
+    const total = scopedTasksBase.length;
+    const done = scopedTasksBase.filter((t) => t.status === 'done').length;
+    const inProgress = scopedTasksBase.filter((t) => t.status === 'in_progress').length;
+    const todo = scopedTasksBase.filter((t) => t.status === 'todo').length;
+    const overdue = scopedTasksBase.filter(
+      (t) => t.status !== 'done' && t.deadlineDate < todayISO
+    ).length;
+    const dueSoon = scopedTasksBase.filter((t) => {
+      if (t.status === 'done') return false;
+      const diff = diffDaysFromToday(t.deadlineDate, todayISO);
+      return diff >= 0 && diff <= deadlineLeadDays;
+    }).length;
+    const donePct = total > 0 ? Math.round((done / total) * 100) : 0;
+    return { total, done, inProgress, todo, overdue, dueSoon, donePct };
+  }, [scopedTasksBase, todayISO, deadlineLeadDays]);
+
+  const filteredTasks = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    const list = scopedTasksBase.filter((task) => {
+      const isDone = task.status === 'done';
+      const isOverdue = !isDone && task.deadlineDate < todayISO;
+      const diff = diffDaysFromToday(task.deadlineDate, todayISO);
+      const isDueSoon = !isDone && diff >= 0 && diff <= deadlineLeadDays;
+
+      if (focusFilter === 'open' && isDone) return false;
+      if (focusFilter === 'overdue' && !isOverdue) return false;
+      if (focusFilter === 'due_soon' && !isDueSoon) return false;
+      if (focusFilter === 'done' && !isDone) return false;
+
+      if (statusFilter !== 'all' && task.status !== statusFilter) return false;
+      if (priorityFilter !== 'all' && task.priority !== priorityFilter) return false;
+
+      if (q) {
+        const proj = projectMap.get(task.projectId);
+        const matches =
+          task.title.toLowerCase().includes(q) ||
+          task.notes.toLowerCase().includes(q) ||
+          (proj?.code.toLowerCase().includes(q) ?? false) ||
+          (proj?.name.toLowerCase().includes(q) ?? false) ||
+          (proj?.clientOrDept.toLowerCase().includes(q) ?? false);
+        if (!matches) return false;
+      }
+
+      return true;
+    });
+
+    return [...list].sort((a, b) => {
+      if (a.status === 'done' && b.status !== 'done') return 1;
+      if (a.status !== 'done' && b.status === 'done') return -1;
+
+      if (sortBy === 'plan') {
+        const byPlan = a.planDate.localeCompare(b.planDate);
+        return byPlan !== 0 ? byPlan : a.deadlineDate.localeCompare(b.deadlineDate);
+      }
+      if (sortBy === 'priority') {
+        const byPrio = PRIORITY_RANK[a.priority] - PRIORITY_RANK[b.priority];
+        return byPrio !== 0 ? byPrio : a.deadlineDate.localeCompare(b.deadlineDate);
+      }
+      if (sortBy === 'project') {
+        const pA = projectMap.get(a.projectId)?.code ?? '';
+        const pB = projectMap.get(b.projectId)?.code ?? '';
+        const byProj = pA.localeCompare(pB);
+        return byProj !== 0 ? byProj : a.deadlineDate.localeCompare(b.deadlineDate);
+      }
+      const byDeadline = a.deadlineDate.localeCompare(b.deadlineDate);
+      return byDeadline !== 0 ? byDeadline : PRIORITY_RANK[a.priority] - PRIORITY_RANK[b.priority];
+    });
+  }, [
+    scopedTasksBase,
+    focusFilter,
+    statusFilter,
+    priorityFilter,
+    search,
+    sortBy,
+    projectMap,
+    todayISO,
+    deadlineLeadDays,
+  ]);
+
+  const hasCustomFilters =
+    focusFilter !== 'open' ||
+    trackFilter !== 'all' ||
+    projectFilter !== 'all' ||
+    statusFilter !== 'all' ||
+    priorityFilter !== 'all' ||
+    includeArchivedProjects ||
+    search.trim() !== '';
+
+  const resetFilters = () => {
+    setFocusFilter('open');
+    setTrackFilter('all');
+    setProjectFilter('all');
+    setStatusFilter('all');
+    setPriorityFilter('all');
+    setIncludeArchivedProjects(false);
+    setSearch('');
+  };
+
+  const archivedProjectsCount = useMemo(
+    () => projects.filter((p) => p.status === 'archived').length,
+    [projects]
+  );
+
+  return (
+    <div className="space-y-6">
+      {/* Header */}
+      <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
+        <div>
+          <h1 className="font-display text-2xl font-bold tracking-tight text-slate-900">
+            All Tasks & Tracker
+          </h1>
+          <p className="mt-1 text-sm text-slate-600">
+            Maintain and track tasks across every project with inline status, plan date, and deadline controls.
+          </p>
+        </div>
+
+        {!isReadOnly && (
+          <div className="flex w-full sm:w-auto items-center gap-2 shrink-0 self-start md:self-auto">
+            <button
+              type="button"
+              onClick={() => (quickAddOpen ? setQuickAddOpen(false) : openQuickAdd())}
+              className={`inline-flex min-h-[42px] sm:min-h-0 flex-1 sm:flex-initial items-center justify-center gap-1.5 rounded-md border px-3.5 py-2 text-xs font-semibold transition-colors whitespace-nowrap ${
+                quickAddOpen
+                  ? 'border-blue-200 bg-blue-50 text-blue-700'
+                  : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+              }`}
+            >
+              <Plus className="h-3.5 w-3.5" />
+              <span>Quick Add</span>
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                onOpenNewTask(projectFilter !== 'all' ? projectFilter : undefined)
+              }
+              className="inline-flex min-h-[42px] sm:min-h-0 flex-1 sm:flex-initial items-center justify-center gap-1.5 rounded-md bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-700 whitespace-nowrap"
+            >
+              <Plus className="h-4 w-4" />
+              <span>New Task</span>
+            </button>
+          </div>
+        )}
+      </div>
+
+      {/* Inline Quick Add Form */}
+      {quickAddOpen && !isReadOnly && (
+        <form
+          onSubmit={handleQuickAddSubmit}
+          className="rounded-lg border border-blue-200 bg-blue-50/40 p-4 space-y-3.5"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-semibold uppercase tracking-wider text-blue-900">
+              Quick Create Task
+            </span>
+            <button
+              type="button"
+              onClick={() => setQuickAddOpen(false)}
+              className="inline-flex h-8 w-8 items-center justify-center rounded-md text-slate-500 hover:bg-white hover:text-slate-800"
+              aria-label="Close quick add form"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+
+          {qaError && (
+            <div className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-red-700">
+              {qaError}
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-12">
+            <label className="block text-xs font-medium text-slate-700 lg:col-span-3">
+              Project
+              <select
+                value={qaProjectId}
+                onChange={(e) => setQaProjectId(e.target.value)}
+                required
+                className="mt-1 w-full min-h-[40px] sm:min-h-0 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
+              >
+                {projects.length === 0 ? (
+                  <option value="">No projects available</option>
+                ) : (
+                  projects.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.code} · {p.name}
+                    </option>
+                  ))
+                )}
+              </select>
+            </label>
+
+            <label className="block text-xs font-medium text-slate-700 lg:col-span-3">
+              Task Title
+              <input
+                type="text"
+                value={qaTitle}
+                onChange={(e) => setQaTitle(e.target.value)}
+                placeholder="What needs to be done?"
+                required
+                className="mt-1 w-full min-h-[40px] sm:min-h-0 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
+              />
+            </label>
+
+            <label className="block text-xs font-medium text-slate-700 lg:col-span-2">
+              Plan Date
+              <input
+                type="date"
+                value={qaPlanDate}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setQaPlanDate(val);
+                  if (val && qaDeadlineDate && val > qaDeadlineDate) {
+                    setQaDeadlineDate(val);
+                  }
+                }}
+                required
+                className="mt-1 w-full min-h-[40px] sm:min-h-0 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 font-mono text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
+              />
+            </label>
+
+            <label className="block text-xs font-medium text-slate-700 lg:col-span-2">
+              Deadline Date
+              <input
+                type="date"
+                value={qaDeadlineDate}
+                min={qaPlanDate || undefined}
+                onChange={(e) => setQaDeadlineDate(e.target.value)}
+                required
+                className="mt-1 w-full min-h-[40px] sm:min-h-0 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 font-mono text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
+              />
+            </label>
+
+            <div className="grid grid-cols-2 gap-2 lg:col-span-2">
+              <label className="block text-xs font-medium text-slate-700">
+                Priority
+                <select
+                  value={qaPriority}
+                  onChange={(e) => setQaPriority(e.target.value as PriorityLevel)}
+                  className="mt-1 w-full min-h-[40px] sm:min-h-0 rounded-md border border-slate-200 bg-white px-2 py-1.5 text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
+                >
+                  <option value="low">Low</option>
+                  <option value="medium">Medium</option>
+                  <option value="high">High</option>
+                  <option value="urgent">Urgent</option>
+                </select>
+              </label>
+
+              <label className="block text-xs font-medium text-slate-700">
+                Status
+                <select
+                  value={qaStatus}
+                  onChange={(e) => setQaStatus(e.target.value as TaskStatus)}
+                  className="mt-1 w-full min-h-[40px] sm:min-h-0 rounded-md border border-slate-200 bg-white px-2 py-1.5 text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
+                >
+                  <option value="todo">To Do</option>
+                  <option value="in_progress">In Progress</option>
+                  <option value="done">Completed</option>
+                </select>
+              </label>
+            </div>
+          </div>
+
+          <div className="flex flex-col-reverse gap-2 sm:flex-row sm:items-center sm:justify-end">
+            <button
+              type="button"
+              onClick={() => setQuickAddOpen(false)}
+              className="inline-flex min-h-[40px] sm:min-h-0 items-center justify-center rounded-md border border-slate-200 bg-white px-3.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              className="inline-flex min-h-[40px] sm:min-h-0 items-center justify-center gap-1.5 rounded-md bg-blue-600 px-4 py-1.5 text-xs font-semibold text-white hover:bg-blue-700"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              <span>Create Task</span>
+            </button>
+          </div>
+        </form>
+      )}
+
+      {/* Summary Stats */}
+      <section
+        aria-label="Tasks summary statistics"
+        className="rounded-lg border border-slate-200 bg-white overflow-hidden"
+      >
+        <div className="grid grid-cols-2 lg:grid-cols-4">
+          <div className="border-b border-r border-slate-200 lg:border-b-0 p-3.5 sm:p-5 min-w-0">
+            <div className="text-[11px] sm:text-xs font-medium text-slate-500">Scoped Tasks</div>
+            <div className="mt-1 font-mono text-xl sm:text-2xl font-bold tracking-tight text-slate-900 tabular-nums">
+              {stats.total}
+            </div>
+            <div className="mt-0.5 text-[11px] sm:text-xs text-slate-500 tabular-nums truncate">
+              {stats.done} done ({stats.donePct}%)
+            </div>
+          </div>
+
+          <div className="border-b border-slate-200 lg:border-b-0 lg:border-r p-3.5 sm:p-5 min-w-0">
+            <div className="text-[11px] sm:text-xs font-medium text-slate-500">Active Work</div>
+            <div className="mt-1 font-mono text-xl sm:text-2xl font-bold tracking-tight text-slate-900 tabular-nums">
+              {stats.inProgress + stats.todo}
+            </div>
+            <div className="mt-0.5 text-[11px] sm:text-xs text-slate-500 tabular-nums truncate">
+              {stats.inProgress} doing · {stats.todo} to do
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setFocusFilter('due_soon')}
+            className="border-r border-slate-200 p-3.5 sm:p-5 min-w-0 text-left hover:bg-slate-50/70 transition-colors"
+          >
+            <div className="text-[11px] sm:text-xs font-medium text-slate-500">
+              Due Soon ({deadlineLeadDays}d)
+            </div>
+            <div
+              className={`mt-1 font-mono text-xl sm:text-2xl font-bold tracking-tight tabular-nums ${
+                stats.dueSoon > 0 ? 'text-amber-600' : 'text-slate-900'
+              }`}
+            >
+              {stats.dueSoon}
+            </div>
+            <div className="mt-0.5 text-[11px] sm:text-xs text-slate-500 truncate">
+              Tap to focus upcoming
+            </div>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setFocusFilter('overdue')}
+            className="p-3.5 sm:p-5 min-w-0 text-left hover:bg-slate-50/70 transition-colors"
+          >
+            <div className="flex items-center justify-between gap-1 text-[11px] sm:text-xs font-medium text-slate-500">
+              <span className="truncate">Overdue</span>
+              {stats.overdue > 0 && <AlertTriangle className="h-3.5 w-3.5 text-red-600 shrink-0" />}
+            </div>
+            <div
+              className={`mt-1 font-mono text-xl sm:text-2xl font-bold tracking-tight tabular-nums ${
+                stats.overdue > 0 ? 'text-red-600' : 'text-slate-900'
+              }`}
+            >
+              {stats.overdue}
+            </div>
+            <div className="mt-0.5 text-[11px] sm:text-xs text-slate-500 truncate">
+              {stats.overdue > 0 ? 'Needs attention' : 'All on track'}
+            </div>
+          </button>
+        </div>
+      </section>
+
+      {dateNotice && (
+        <div className="flex items-center justify-between gap-3 rounded-lg border border-blue-200 bg-blue-50 px-3.5 py-2.5 text-xs text-blue-900">
+          <span>{dateNotice}</span>
+          <button
+            type="button"
+            onClick={() => setDateNotice(null)}
+            className="shrink-0 rounded p-1 text-blue-700 hover:bg-blue-100"
+            aria-label="Dismiss notice"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
+
+      {/* Focus & Filter Toolbar */}
+      <div className="rounded-lg border border-slate-200 bg-white p-3 space-y-2.5">
+        <div className="flex flex-col gap-2.5 lg:flex-row lg:items-center lg:justify-between">
+          <div className="flex items-center gap-1 overflow-x-auto sm:flex-wrap rounded-md bg-slate-100 p-1">
+            {(
+              [
+                { id: 'open', label: 'All Open' },
+                { id: 'all', label: 'All Tasks' },
+                { id: 'overdue', label: `Overdue (${stats.overdue})` },
+                { id: 'due_soon', label: `Due Soon (${stats.dueSoon})` },
+                { id: 'done', label: `Done (${stats.done})` },
+              ] as const
+            ).map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setFocusFilter(tab.id)}
+                className={`shrink-0 min-h-[34px] sm:min-h-0 rounded px-2.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
+                  focusFilter === tab.id
+                    ? 'bg-white text-slate-900 shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="flex items-center gap-2 w-full lg:w-auto">
+            <div className="relative flex-1 lg:w-64">
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+              <input
+                type="text"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Search task, project..."
+                className="w-full min-h-[40px] sm:min-h-0 rounded-md border border-slate-200 bg-slate-50 pl-8 pr-3 py-1.5 text-xs text-slate-900 focus:border-blue-600 focus:bg-white focus:outline-none"
+              />
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setMobileFiltersOpen((v) => !v)}
+              className={`md:hidden inline-flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-md border px-3 py-1.5 text-xs font-medium transition-colors ${
+                mobileFiltersOpen ||
+                projectFilter !== 'all' ||
+                trackFilter !== 'all' ||
+                statusFilter !== 'all' ||
+                priorityFilter !== 'all' ||
+                includeArchivedProjects ||
+                sortBy !== 'deadline'
+                  ? 'border-blue-200 bg-blue-50 text-blue-700'
+                  : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+              }`}
+              aria-expanded={mobileFiltersOpen}
+              aria-label="Toggle task filters"
+            >
+              <SlidersHorizontal className="h-3.5 w-3.5" />
+              <span>Filter</span>
+              {[
+                projectFilter !== 'all',
+                trackFilter !== 'all',
+                statusFilter !== 'all',
+                priorityFilter !== 'all',
+                includeArchivedProjects,
+                sortBy !== 'deadline',
+              ].filter(Boolean).length > 0 && (
+                <span className="rounded-full bg-blue-600 px-1.5 py-0.5 font-mono text-[10px] font-semibold leading-none text-white">
+                  {
+                    [
+                      projectFilter !== 'all',
+                      trackFilter !== 'all',
+                      statusFilter !== 'all',
+                      priorityFilter !== 'all',
+                      includeArchivedProjects,
+                      sortBy !== 'deadline',
+                    ].filter(Boolean).length
+                  }
+                </span>
+              )}
+            </button>
+          </div>
+        </div>
+
+        <div
+          className={`${
+            mobileFiltersOpen ? 'grid' : 'hidden'
+          } md:flex md:flex-wrap grid-cols-2 items-center gap-2 pt-0.5 md:pt-0`}
+        >
+          <select
+            value={projectFilter}
+            onChange={(e) => setProjectFilter(e.target.value)}
+            aria-label="Filter tasks by project"
+            className="col-span-2 sm:col-span-1 md:max-w-[220px] min-h-[40px] md:min-h-0 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 focus:border-blue-600 focus:outline-none"
+          >
+            <option value="all">All Projects</option>
+            {projects
+              .filter((p) => includeArchivedProjects || p.status !== 'archived')
+              .map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.code} · {p.name}
+                </option>
+              ))}
+          </select>
+
+          <select
+            value={trackFilter}
+            onChange={(e) => setTrackFilter(e.target.value as 'all' | WorkTrack)}
+            aria-label="Filter tasks by work track"
+            className="min-h-[40px] md:min-h-0 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 focus:border-blue-600 focus:outline-none"
+          >
+            <option value="all">All Tracks</option>
+            <option value="fulltime">Full-time</option>
+            <option value="freelance">Freelance</option>
+          </select>
+
+          <select
+            value={statusFilter}
+            onChange={(e) => setStatusFilter(e.target.value as 'all' | TaskStatus)}
+            aria-label="Filter tasks by status"
+            className="min-h-[40px] md:min-h-0 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 focus:border-blue-600 focus:outline-none"
+          >
+            <option value="all">All Statuses</option>
+            <option value="todo">To Do</option>
+            <option value="in_progress">In Progress</option>
+            <option value="done">Completed</option>
+          </select>
+
+          <select
+            value={priorityFilter}
+            onChange={(e) => setPriorityFilter(e.target.value as 'all' | PriorityLevel)}
+            aria-label="Filter tasks by priority"
+            className="min-h-[40px] md:min-h-0 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 focus:border-blue-600 focus:outline-none"
+          >
+            <option value="all">All Priorities</option>
+            <option value="urgent">Urgent</option>
+            <option value="high">High</option>
+            <option value="medium">Medium</option>
+            <option value="low">Low</option>
+          </select>
+
+          <select
+            value={sortBy}
+            onChange={(e) => setSortBy(e.target.value as SortKey)}
+            aria-label="Sort tasks"
+            className="min-h-[40px] md:min-h-0 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 focus:border-blue-600 focus:outline-none"
+          >
+            <option value="deadline">Sort: Deadline</option>
+            <option value="plan">Sort: Plan Date</option>
+            <option value="priority">Sort: Priority</option>
+            <option value="project">Sort: Project</option>
+          </select>
+
+          {archivedProjectsCount > 0 && (
+            <label className="col-span-2 md:col-span-1 inline-flex min-h-[36px] md:min-h-0 items-center gap-1.5 px-1 text-xs text-slate-600 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={includeArchivedProjects}
+                onChange={(e) => setIncludeArchivedProjects(e.target.checked)}
+                className="h-4 w-4 md:h-3.5 md:w-3.5 rounded border-slate-300 text-blue-600 focus:ring-blue-600"
+              />
+              <span>Archived projects ({archivedProjectsCount})</span>
+            </label>
+          )}
+
+          {hasCustomFilters && (
+            <button
+              type="button"
+              onClick={resetFilters}
+              className="col-span-2 md:col-span-1 inline-flex min-h-[40px] md:min-h-0 items-center justify-center gap-1 rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-100 hover:text-slate-900 whitespace-nowrap"
+            >
+              <X className="h-3 w-3" />
+              <span>Reset Filters</span>
+            </button>
+          )}
+
+          <span className="col-span-2 md:ml-auto font-mono text-[11px] text-slate-500 tabular-nums">
+            Showing {filteredTasks.length} of {scopedTasksBase.length} tasks
+          </span>
+        </div>
+
+        {!mobileFiltersOpen && (
+          <div className="flex items-center justify-between gap-2 text-[11px] text-slate-500 md:hidden">
+            <span className="font-mono tabular-nums">
+              {filteredTasks.length} of {scopedTasksBase.length} tasks
+            </span>
+            {hasCustomFilters && (
+              <button
+                type="button"
+                onClick={resetFilters}
+                className="font-medium text-blue-600 hover:text-blue-800"
+              >
+                Reset filters
+              </button>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* Tasks List */}
+      {filteredTasks.length === 0 ? (
+        <div className="rounded-lg border border-slate-200 bg-white p-10 text-center">
+          <p className="text-sm font-semibold text-slate-900">
+            No tasks match your current view
+          </p>
+          <p className="mt-1 text-xs text-slate-500">
+            {tasks.length === 0
+              ? 'Create your first project task to begin tracking plan dates and deadlines.'
+              : 'Adjust your filters or create a new task across any project.'}
+          </p>
+          <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+            {hasCustomFilters && (
+              <button
+                type="button"
+                onClick={resetFilters}
+                className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+              >
+                <X className="h-3.5 w-3.5" />
+                <span>Reset Filters</span>
+              </button>
+            )}
+            {!isReadOnly && (
+              <button
+                type="button"
+                onClick={() =>
+                  onOpenNewTask(projectFilter !== 'all' ? projectFilter : undefined)
+                }
+                className="inline-flex items-center gap-1.5 rounded-md bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-700"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                <span>New Task</span>
+              </button>
+            )}
+          </div>
+        </div>
+      ) : (
+        <div className="rounded-lg border border-slate-200 bg-white overflow-hidden">
+          {/* Mobile Card View */}
+          <div className="md:hidden divide-y divide-slate-200">
+            {filteredTasks.map((task) => {
+              const proj = projectMap.get(task.projectId);
+              const isDone = task.status === 'done';
+              const rel = formatRelativeDeadline(task.deadlineDate);
+              const isExpanded = expandedMobileTaskId === task.id;
+
+              return (
+                <div key={task.id} className={isExpanded ? 'bg-slate-50/50' : 'bg-white'}>
+                  <div className="p-3.5 flex items-start gap-2">
+                    <button
+                      type="button"
+                      disabled={isReadOnly}
+                      onClick={() =>
+                        onQuickUpdateTask(task, { status: isDone ? 'todo' : 'done' })
+                      }
+                      className="flex h-10 w-10 -ml-2 -mt-1.5 shrink-0 items-center justify-center rounded-md transition-colors disabled:opacity-50"
+                      aria-label={isDone ? 'Reopen task' : 'Complete task'}
+                    >
+                      <span
+                        className={`flex h-5 w-5 items-center justify-center rounded border transition-colors ${
+                          isDone
+                            ? 'border-emerald-600 bg-emerald-600 text-white'
+                            : 'border-slate-300 bg-white text-transparent hover:border-blue-600'
+                        }`}
+                      >
+                        <Check className="h-3.5 w-3.5" />
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setExpandedMobileTaskId((prev) => (prev === task.id ? null : task.id))
+                      }
+                      aria-expanded={isExpanded}
+                      className="min-w-0 flex-1 text-left"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div
+                          className={`text-sm font-semibold leading-snug break-words ${
+                            isDone ? 'text-slate-400 line-through' : 'text-slate-900'
+                          }`}
+                        >
+                          {task.title}
+                        </div>
+                        <span
+                          className={`font-mono text-[11px] tabular-nums shrink-0 pt-0.5 ${
+                            isDone
+                              ? 'text-emerald-700 font-medium'
+                              : rel.tone === 'overdue'
+                                ? 'font-semibold text-red-600'
+                                : rel.tone === 'soon'
+                                  ? 'font-semibold text-amber-700'
+                                  : 'text-slate-500'
+                          }`}
+                        >
+                          {isDone ? 'Done' : rel.label}
+                        </span>
+                      </div>
+
+                      {proj && (
+                        <div className="mt-1 flex items-center gap-1.5 text-xs text-slate-600 min-w-0">
+                          <span
+                            className="h-2 w-2 rounded-xs shrink-0"
+                            style={{ backgroundColor: proj.accentColor }}
+                            aria-hidden="true"
+                          />
+                          <span className="font-mono font-semibold text-slate-700 shrink-0">
+                            {proj.code}
+                          </span>
+                          <span className="truncate">{proj.name}</span>
+                        </div>
+                      )}
+
+                      <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[11px]">
+                        <span
+                          className={`rounded px-1.5 py-0.5 font-medium ${
+                            task.status === 'done'
+                              ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                              : task.status === 'in_progress'
+                                ? 'bg-blue-50 text-blue-700 border border-blue-200'
+                                : 'bg-slate-100 text-slate-700 border border-slate-200'
+                          }`}
+                        >
+                          {taskStatusLabel(task.status)}
+                        </span>
+                        <span
+                          className={`rounded px-1.5 py-0.5 font-medium ${
+                            task.priority === 'urgent'
+                              ? 'bg-red-50 text-red-700 border border-red-200'
+                              : task.priority === 'high'
+                                ? 'bg-amber-50 text-amber-800 border border-amber-200'
+                                : 'bg-white text-slate-600 border border-slate-200'
+                          }`}
+                        >
+                          {priorityLabel(task.priority)}
+                        </span>
+                        <span className="font-mono text-slate-500 tabular-nums">
+                          {formatShortDate(task.planDate)} → {formatShortDate(task.deadlineDate)}
+                        </span>
+                      </div>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setExpandedMobileTaskId((prev) => (prev === task.id ? null : task.id))
+                      }
+                      aria-label={isExpanded ? 'Collapse task controls' : 'Expand task controls'}
+                      className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+                    >
+                      <ChevronDown
+                        className={`h-4 w-4 transition-transform ${
+                          isExpanded ? 'rotate-180 text-blue-600' : ''
+                        }`}
+                      />
+                    </button>
+                  </div>
+
+                  {/* Expanded One-Handed Quick Controls */}
+                  {isExpanded && (
+                    <div className="px-3.5 pb-4 pt-1 space-y-3">
+                      <div className="rounded-lg border border-slate-200 bg-white p-3 space-y-3">
+                        <div>
+                          <span className="block text-[11px] font-medium text-slate-500">
+                            Status
+                          </span>
+                          <div className="mt-1 grid grid-cols-3 gap-1.5">
+                            {(['todo', 'in_progress', 'done'] as const).map((st) => (
+                              <button
+                                key={st}
+                                type="button"
+                                disabled={isReadOnly}
+                                onClick={() => onQuickUpdateTask(task, { status: st })}
+                                className={`min-h-[40px] rounded-md border px-2 py-1.5 text-xs font-semibold transition-colors disabled:opacity-60 ${
+                                  task.status === st
+                                    ? st === 'done'
+                                      ? 'border-emerald-600 bg-emerald-50 text-emerald-800'
+                                      : st === 'in_progress'
+                                        ? 'border-blue-600 bg-blue-50 text-blue-800'
+                                        : 'border-slate-900 bg-slate-900 text-white'
+                                    : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                                }`}
+                              >
+                                {st === 'done' ? 'Done' : taskStatusLabel(st)}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+
+                        <div>
+                          <span className="block text-[11px] font-medium text-slate-500">
+                            Priority
+                          </span>
+                          <div className="mt-1 grid grid-cols-4 gap-1.5">
+                            {(['low', 'medium', 'high', 'urgent'] as const).map((pr) => (
+                              <button
+                                key={pr}
+                                type="button"
+                                disabled={isReadOnly}
+                                onClick={() => onQuickUpdateTask(task, { priority: pr })}
+                                className={`min-h-[38px] rounded-md border px-1.5 py-1 text-xs font-medium transition-colors disabled:opacity-60 ${
+                                  task.priority === pr
+                                    ? pr === 'urgent'
+                                      ? 'border-red-600 bg-red-50 text-red-700 font-semibold'
+                                      : pr === 'high'
+                                        ? 'border-amber-600 bg-amber-50 text-amber-800 font-semibold'
+                                        : 'border-blue-600 bg-blue-50 text-blue-700 font-semibold'
+                                    : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                                }`}
+                              >
+                                {priorityLabel(pr)}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-2 gap-2.5">
+                          <label className="block text-[11px] font-medium text-slate-500">
+                            Plan Date
+                            <input
+                              type="date"
+                              value={task.planDate}
+                              disabled={isReadOnly}
+                              onChange={(e) => handleInlinePlanDateChange(task, e.target.value)}
+                              className="mt-1 w-full min-h-[42px] rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1.5 font-mono text-xs text-slate-900 focus:border-blue-600 focus:bg-white focus:outline-none disabled:opacity-60"
+                            />
+                          </label>
+
+                          <label className="block text-[11px] font-medium text-slate-500">
+                            Deadline Date
+                            <input
+                              type="date"
+                              value={task.deadlineDate}
+                              disabled={isReadOnly}
+                              onChange={(e) => handleInlineDeadlineChange(task, e.target.value)}
+                              className={`mt-1 w-full min-h-[42px] rounded-md border bg-slate-50 px-2.5 py-1.5 font-mono text-xs focus:border-blue-600 focus:bg-white focus:outline-none disabled:opacity-60 ${
+                                !isDone && task.deadlineDate < todayISO
+                                  ? 'border-red-200 text-red-700 font-semibold'
+                                  : 'border-slate-200 text-slate-900'
+                              }`}
+                            />
+                          </label>
+                        </div>
+
+                        {task.notes && (
+                          <p className="rounded-md bg-slate-50 px-2.5 py-2 text-xs text-slate-600 leading-relaxed">
+                            {task.notes}
+                          </p>
+                        )}
+
+                        <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100">
+                          <div className="flex items-center gap-1.5">
+                            {proj && (
+                              <button
+                                type="button"
+                                onClick={() => onSelectProject(proj.id)}
+                                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-md border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                              >
+                                <FolderOpen className="h-3.5 w-3.5 text-slate-500" />
+                                <span>Project</span>
+                              </button>
+                            )}
+                            {!isReadOnly && externalCalendarSyncEnabled && (
+                              <button
+                                type="button"
+                                onClick={() => onSyncTaskCalendar(task)}
+                                className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs font-medium ${
+                                  task.googleEventId || task.outlookEventId
+                                    ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                                    : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                                }`}
+                              >
+                                <Calendar className="h-3.5 w-3.5" />
+                                <span>
+                                  {task.googleEventId || task.outlookEventId ? 'Synced' : 'Sync'}
+                                </span>
+                              </button>
+                            )}
+                          </div>
+
+                          {!isReadOnly && (
+                            <div className="flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => onEditTask(task)}
+                                className="inline-flex min-h-[38px] items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                              >
+                                <Edit2 className="h-3.5 w-3.5" />
+                                <span>Details</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => onDeleteTask(task)}
+                                className="inline-flex h-[38px] w-[38px] items-center justify-center rounded-md border border-red-200 bg-red-50 text-red-600 hover:bg-red-100"
+                                aria-label={`Delete ${task.title}`}
+                              >
+                                <Trash2 className="h-4 w-4" />
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+
+          {/* Desktop Table View */}
+          <div className="hidden md:block overflow-x-auto">
+            <table className="w-full text-left text-xs">
+              <thead>
+                <tr className="border-b border-slate-200 bg-slate-50 text-slate-500">
+                  <th className="w-10 px-4 py-3 font-medium">
+                    <span className="sr-only">Done</span>
+                  </th>
+                  <th className="px-3 py-3 font-medium">Task & Project</th>
+                  <th className="px-3 py-3 font-medium">Status</th>
+                  <th className="px-3 py-3 font-medium">Priority</th>
+                  <th className="px-3 py-3 font-medium">Plan Date</th>
+                  <th className="px-3 py-3 font-medium">Deadline</th>
+                  <th className="px-4 py-3 text-right font-medium">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-200">
+                {filteredTasks.map((task) => {
+                  const proj = projectMap.get(task.projectId);
+                  const isDone = task.status === 'done';
+                  const rel = formatRelativeDeadline(task.deadlineDate);
+
+                  return (
+                    <tr key={task.id} className="hover:bg-slate-50/60 transition-colors">
+                      <td className="px-4 py-3 align-top">
+                        <button
+                          type="button"
+                          disabled={isReadOnly}
+                          onClick={() =>
+                            onQuickUpdateTask(task, { status: isDone ? 'todo' : 'done' })
+                          }
+                          className={`mt-0.5 flex h-5 w-5 items-center justify-center rounded border transition-colors disabled:opacity-50 ${
+                            isDone
+                              ? 'border-emerald-600 bg-emerald-600 text-white'
+                              : 'border-slate-300 bg-white text-transparent hover:border-blue-600'
+                          }`}
+                          aria-label={isDone ? 'Reopen task' : 'Complete task'}
+                        >
+                          <Check className="h-3.5 w-3.5" />
+                        </button>
+                      </td>
+
+                      <td className="px-3 py-3 align-top min-w-[240px] max-w-[360px]">
+                        <div
+                          className={`text-sm font-medium break-words ${
+                            isDone ? 'text-slate-400 line-through' : 'text-slate-900'
+                          }`}
+                        >
+                          {task.title}
+                        </div>
+                        {proj && (
+                          <div className="mt-1 flex items-center gap-1.5 text-[11px] text-slate-500">
+                            <span
+                              className="h-2 w-2 rounded-xs shrink-0"
+                              style={{ backgroundColor: proj.accentColor }}
+                              aria-hidden="true"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => onSelectProject(proj.id)}
+                              className="inline-flex items-center gap-1 hover:text-blue-600 truncate"
+                              title={`Open ${proj.name} in Projects`}
+                            >
+                              <span className="font-mono font-semibold text-slate-700">
+                                {proj.code}
+                              </span>
+                              <span>·</span>
+                              <span className="truncate">{proj.name}</span>
+                              <FolderOpen className="h-3 w-3 shrink-0 opacity-60" />
+                            </button>
+                            <span aria-hidden="true">·</span>
+                            <span className="shrink-0">{trackLabel(proj.track)}</span>
+                          </div>
+                        )}
+                        {task.notes && (
+                          <div className="mt-1 text-[11px] text-slate-500 line-clamp-1">
+                            {task.notes}
+                          </div>
+                        )}
+                      </td>
+
+                      <td className="px-3 py-3 align-top">
+                        <select
+                          value={task.status}
+                          disabled={isReadOnly}
+                          onChange={(e) =>
+                            onQuickUpdateTask(task, { status: e.target.value as TaskStatus })
+                          }
+                          aria-label={`Status for ${task.title}`}
+                          className={`rounded-md border px-2 py-1 text-xs font-medium focus:border-blue-600 focus:outline-none disabled:opacity-60 ${
+                            task.status === 'done'
+                              ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                              : task.status === 'in_progress'
+                                ? 'border-blue-200 bg-blue-50 text-blue-800'
+                                : 'border-slate-200 bg-white text-slate-700'
+                          }`}
+                        >
+                          <option value="todo">To Do</option>
+                          <option value="in_progress">In Progress</option>
+                          <option value="done">Completed</option>
+                        </select>
+                      </td>
+
+                      <td className="px-3 py-3 align-top">
+                        <select
+                          value={task.priority}
+                          disabled={isReadOnly}
+                          onChange={(e) =>
+                            onQuickUpdateTask(task, { priority: e.target.value as PriorityLevel })
+                          }
+                          aria-label={`Priority for ${task.title}`}
+                          className={`rounded-md border px-2 py-1 text-xs font-medium focus:border-blue-600 focus:outline-none disabled:opacity-60 ${
+                            task.priority === 'urgent'
+                              ? 'border-red-200 bg-red-50 text-red-700'
+                              : task.priority === 'high'
+                                ? 'border-amber-200 bg-amber-50 text-amber-800'
+                                : 'border-slate-200 bg-white text-slate-700'
+                          }`}
+                        >
+                          <option value="low">{priorityLabel('low')}</option>
+                          <option value="medium">{priorityLabel('medium')}</option>
+                          <option value="high">{priorityLabel('high')}</option>
+                          <option value="urgent">{priorityLabel('urgent')}</option>
+                        </select>
+                      </td>
+
+                      <td className="px-3 py-3 align-top">
+                        <input
+                          type="date"
+                          value={task.planDate}
+                          disabled={isReadOnly}
+                          onChange={(e) => handleInlinePlanDateChange(task, e.target.value)}
+                          aria-label={`Plan date for ${task.title}`}
+                          className="rounded-md border border-slate-200 bg-white px-2 py-1 font-mono text-xs text-slate-800 focus:border-blue-600 focus:outline-none disabled:opacity-60"
+                        />
+                      </td>
+
+                      <td className="px-3 py-3 align-top">
+                        <div className="space-y-1">
+                          <input
+                            type="date"
+                            value={task.deadlineDate}
+                            disabled={isReadOnly}
+                            onChange={(e) => handleInlineDeadlineChange(task, e.target.value)}
+                            aria-label={`Deadline date for ${task.title}`}
+                            className={`rounded-md border bg-white px-2 py-1 font-mono text-xs focus:border-blue-600 focus:outline-none disabled:opacity-60 ${
+                              !isDone && task.deadlineDate < todayISO
+                                ? 'border-red-200 text-red-700 font-semibold'
+                                : 'border-slate-200 text-slate-800'
+                            }`}
+                          />
+                          {!isDone && (
+                            <div
+                              className={`font-mono text-[11px] tabular-nums ${
+                                rel.tone === 'overdue'
+                                  ? 'font-semibold text-red-600'
+                                  : rel.tone === 'soon'
+                                    ? 'font-semibold text-amber-700'
+                                    : 'text-slate-500'
+                              }`}
+                            >
+                              {rel.label}
+                            </div>
+                          )}
+                        </div>
+                      </td>
+
+                      <td className="px-4 py-3 align-top text-right">
+                        {!isReadOnly && (
+                          <div className="inline-flex items-center justify-end gap-1">
+                            {externalCalendarSyncEnabled && (
+                              <button
+                                type="button"
+                                onClick={() => onSyncTaskCalendar(task)}
+                                className={`inline-flex items-center gap-1 rounded border px-2 py-1 text-xs font-medium ${
+                                  task.googleEventId || task.outlookEventId
+                                    ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                                    : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                                }`}
+                                title={
+                                  task.googleEventId || task.outlookEventId
+                                    ? 'Update linked external calendar event'
+                                    : 'Sync deadline to connected calendar'
+                                }
+                              >
+                                <Calendar className="h-3 w-3" />
+                                <span>
+                                  {task.googleEventId || task.outlookEventId ? 'Synced' : 'Sync'}
+                                </span>
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => onEditTask(task)}
+                              className="rounded p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+                              aria-label={`Edit ${task.title}`}
+                              title="Edit details"
+                            >
+                              <Edit2 className="h-3.5 w-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => onDeleteTask(task)}
+                              className="rounded p-1.5 text-slate-400 hover:bg-red-50 hover:text-red-600"
+                              aria-label={`Delete ${task.title}`}
+                              title="Delete task"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};

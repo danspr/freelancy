@@ -108,27 +108,28 @@ export const ProjectModal: React.FC<ProjectModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4 overflow-hidden"
+      className="fixed inset-0 z-50 flex items-stretch sm:items-center justify-center bg-slate-900/40 p-0 sm:p-4 overflow-hidden"
       role="dialog"
       aria-modal="true"
       aria-labelledby="project-modal-title"
     >
-      <div className="w-full max-w-lg max-h-[92dvh] flex flex-col overflow-hidden rounded-xl border border-slate-200 bg-white">
-        <div className="flex shrink-0 items-center justify-between border-b border-slate-200 px-6 py-4">
+      <div className="flex h-full w-full max-w-none flex-col overflow-hidden bg-white sm:h-auto sm:max-h-[92dvh] sm:max-w-lg sm:rounded-xl sm:border sm:border-slate-200">
+        <div className="flex shrink-0 items-center justify-between border-b border-slate-200 bg-white px-4 py-3.5 sm:px-6 sm:py-4">
           <h2 id="project-modal-title" className="font-display text-base font-semibold text-slate-900">
             {editingProject ? 'Edit Project' : 'Create Project'}
           </h2>
           <button
             type="button"
             onClick={onClose}
-            className="rounded-md p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+            className="inline-flex h-10 w-10 items-center justify-center rounded-md text-slate-500 hover:bg-slate-100 hover:text-slate-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
             aria-label="Close modal"
           >
-            <X className="h-4 w-4" />
+            <X className="h-5 w-5 sm:h-4 sm:w-4" />
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="p-6 space-y-4 overflow-y-auto overscroll-contain">
+        <form onSubmit={handleSubmit} className="flex min-h-0 flex-1 flex-col">
+          <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-4 sm:p-6 space-y-4">
           {error && (
             <div className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-red-700">
               {error}
@@ -169,7 +170,7 @@ export const ProjectModal: React.FC<ProjectModalProps> = ({
                 <button
                   type="button"
                   onClick={() => setTrack('fulltime')}
-                  className={`rounded-md py-1.5 text-xs font-medium transition-colors ${
+                  className={`min-h-[38px] sm:min-h-0 rounded-md py-1.5 text-xs font-medium transition-colors ${
                     track === 'fulltime'
                       ? 'bg-white text-slate-900 shadow-xs'
                       : 'text-slate-600 hover:text-slate-900'
@@ -180,7 +181,7 @@ export const ProjectModal: React.FC<ProjectModalProps> = ({
                 <button
                   type="button"
                   onClick={() => setTrack('freelance')}
-                  className={`rounded-md py-1.5 text-xs font-medium transition-colors ${
+                  className={`min-h-[38px] sm:min-h-0 rounded-md py-1.5 text-xs font-medium transition-colors ${
                     track === 'freelance'
                       ? 'bg-white text-slate-900 shadow-xs'
                       : 'text-slate-600 hover:text-slate-900'
@@ -261,7 +262,7 @@ export const ProjectModal: React.FC<ProjectModalProps> = ({
                     key={c.value}
                     type="button"
                     onClick={() => setAccentColor(c.value)}
-                    className={`h-7 w-7 rounded-md border transition-transform ${
+                    className={`h-9 w-9 sm:h-7 sm:w-7 rounded-md border transition-transform ${
                       accentColor === c.value
                         ? 'border-slate-900 scale-110 ring-2 ring-slate-900/20'
                         : 'border-slate-200'
@@ -286,17 +287,19 @@ export const ProjectModal: React.FC<ProjectModalProps> = ({
             />
           </label>
 
-          <div className="flex items-center justify-end gap-3 pt-2">
+          </div>
+
+          <div className="flex shrink-0 flex-col-reverse gap-2.5 border-t border-slate-200 bg-white px-4 py-3.5 sm:flex-row sm:items-center sm:justify-end sm:gap-3 sm:px-6 sm:py-4">
             <button
               type="button"
               onClick={onClose}
-              className="rounded-md border border-slate-200 bg-white px-4 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50"
+              className="inline-flex min-h-[44px] sm:min-h-0 w-full sm:w-auto items-center justify-center rounded-md border border-slate-200 bg-white px-4 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50"
             >
               Cancel
             </button>
             <button
               type="submit"
-              className="rounded-md bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-700"
+              className="inline-flex min-h-[44px] sm:min-h-0 w-full sm:w-auto items-center justify-center rounded-md bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-700"
             >
               {editingProject ? 'Save Changes' : 'Create Project'}
             </button>

@@ -180,27 +180,28 @@ export const VisitModal: React.FC<VisitModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4"
+      className="fixed inset-0 z-50 flex items-stretch sm:items-center justify-center bg-slate-900/40 p-0 sm:p-4 overflow-hidden"
       role="dialog"
       aria-modal="true"
       aria-labelledby="visit-modal-title"
     >
-      <div className="w-full max-w-lg rounded-xl border border-slate-200 bg-white max-h-[92vh] flex flex-col">
-        <div className="flex items-center justify-between border-b border-slate-200 px-6 py-4">
+      <div className="flex h-full w-full max-w-none flex-col overflow-hidden bg-white sm:h-auto sm:max-h-[92dvh] sm:max-w-lg sm:rounded-xl sm:border sm:border-slate-200">
+        <div className="flex shrink-0 items-center justify-between border-b border-slate-200 bg-white px-4 py-3.5 sm:px-6 sm:py-4">
           <h2 id="visit-modal-title" className="font-display text-base font-semibold text-slate-900">
             {editingVisit ? 'Edit Customer Visit & Trip Cost' : 'Schedule Customer Visit'}
           </h2>
           <button
             type="button"
             onClick={onClose}
-            className="rounded-md p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+            className="inline-flex h-10 w-10 items-center justify-center rounded-md text-slate-500 hover:bg-slate-100 hover:text-slate-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
             aria-label="Close modal"
           >
-            <X className="h-4 w-4" />
+            <X className="h-5 w-5 sm:h-4 sm:w-4" />
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="p-6 space-y-4 overflow-y-auto">
+        <form onSubmit={handleSubmit} className="flex min-h-0 flex-1 flex-col">
+          <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-4 sm:p-6 space-y-4">
           {error && (
             <div className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-red-700">
               {error}
@@ -297,7 +298,7 @@ export const VisitModal: React.FC<VisitModalProps> = ({
 
           {/* Trip Cost Breakdown */}
           <div className="rounded-lg border border-slate-200 bg-slate-50 p-4 space-y-3">
-            <div className="flex items-center justify-between">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-xs font-semibold uppercase tracking-wider text-slate-700">
                 Trip Cost Calculation
               </span>
@@ -312,7 +313,7 @@ export const VisitModal: React.FC<VisitModalProps> = ({
                 <button
                   type="button"
                   onClick={() => handleVehicleTypeChange('car')}
-                  className={`flex items-center justify-center gap-2 rounded-md border py-2 text-xs font-medium transition-colors ${
+                  className={`flex min-h-[42px] sm:min-h-0 items-center justify-center gap-2 rounded-md border py-2 text-xs font-medium transition-colors ${
                     vehicleType === 'car'
                       ? 'border-blue-600 bg-white text-blue-700'
                       : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-100'
@@ -324,7 +325,7 @@ export const VisitModal: React.FC<VisitModalProps> = ({
                 <button
                   type="button"
                   onClick={() => handleVehicleTypeChange('motorcycle')}
-                  className={`flex items-center justify-center gap-2 rounded-md border py-2 text-xs font-medium transition-colors ${
+                  className={`flex min-h-[42px] sm:min-h-0 items-center justify-center gap-2 rounded-md border py-2 text-xs font-medium transition-colors ${
                     vehicleType === 'motorcycle'
                       ? 'border-blue-600 bg-white text-blue-700'
                       : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-100'
@@ -336,7 +337,7 @@ export const VisitModal: React.FC<VisitModalProps> = ({
               </div>
             </div>
 
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <label className="block text-xs font-medium text-slate-700">
                 Gas / Oil Cost
                 <div className="mt-1.5">
@@ -426,17 +427,19 @@ export const VisitModal: React.FC<VisitModalProps> = ({
             </div>
           )}
 
-          <div className="flex items-center justify-end gap-3 pt-2">
+          </div>
+
+          <div className="flex shrink-0 flex-col-reverse gap-2.5 border-t border-slate-200 bg-white px-4 py-3.5 sm:flex-row sm:items-center sm:justify-end sm:gap-3 sm:px-6 sm:py-4">
             <button
               type="button"
               onClick={onClose}
-              className="rounded-md border border-slate-200 bg-white px-4 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50"
+              className="inline-flex min-h-[44px] sm:min-h-0 w-full sm:w-auto items-center justify-center rounded-md border border-slate-200 bg-white px-4 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50"
             >
               Cancel
             </button>
             <button
               type="submit"
-              className="rounded-md bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-700"
+              className="inline-flex min-h-[44px] sm:min-h-0 w-full sm:w-auto items-center justify-center rounded-md bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-700"
             >
               {editingVisit ? 'Save Visit' : 'Schedule Visit'}
             </button>

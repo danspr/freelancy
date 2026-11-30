@@ -69,9 +69,11 @@ import { computeWorkspaceAlerts } from './utils/alerts';
 import { addDaysISO, createId, formatCurrency, getTodayISO } from './utils/format';
 import { Sidebar } from './components/Sidebar';
 import { TopBar } from './components/TopBar';
+import { MobileBottomNav } from './components/MobileBottomNav';
 import { AuthGateView } from './components/AuthGateView';
 import { DashboardView } from './components/DashboardView';
 import { ProjectsView } from './components/ProjectsView';
+import { TasksView } from './components/TasksView';
 import { CalendarView } from './components/CalendarView';
 import { BudgetsView } from './components/BudgetsView';
 import { WorkLogReportsView } from './components/WorkLogReportsView';
@@ -93,6 +95,7 @@ import {
 const SECTION_TITLES: Record<WorkspaceSection, string> = {
   dashboard: 'Dashboard',
   projects: 'Projects & Tasks',
+  tasks: 'All Tasks',
   calendar: 'Calendar Timeline',
   visits: 'Customer Visits',
   budgets: 'Budgets & Expenses',
@@ -1029,6 +1032,128 @@ export default function App() {
           : t
       ),
     }));
+  };
+
+  const handleQuickCreateTask = (data: Omit<Task, 'id' | 'createdAt'>) => {
+    if (isReadOnly) return;
+    handleSaveTask(data, {
+      syncToGoogle:
+        workspace.settings.externalCalendarSyncEnabled &&
+        Boolean(getAccessToken()) &&
+        workspace.settings.autoSyncGoogleCalendar,
+      syncToOutlook:
+        workspace.settings.externalCalendarSyncEnabled &&
+        Boolean(getOutlookSessionToken()) &&
+        workspace.settings.autoSyncOutlookCalendar,
+    });
+  };
+
+  const handleQuickUpdateTask = (
+    task: Task,
+    updates: Partial<Pick<Task, 'status' | 'priority' | 'planDate' | 'deadlineDate'>>
+  ) => {
+    if (isReadOnly) return;
+    const nextStatus = updates.status ?? task.status;
+    const nextPlanDate = updates.planDate ?? task.planDate;
+    const nextDeadlineDate = updates.deadlineDate ?? task.deadlineDate;
+    const deadlineChanged = nextDeadlineDate !== task.deadlineDate;
+
+    const updatedTask: Task = {
+      ...task,
+      ...updates,
+      planDate: nextPlanDate,
+      deadlineDate: nextDeadlineDate,
+      completedAt:
+        nextStatus === 'done' ? task.completedAt || getTodayISO() : undefined,
+    };
+
+    setWorkspace((prev) => ({
+      ...prev,
+      tasks: prev.tasks.map((t) => (t.id === task.id ? updatedTask : t)),
+    }));
+
+    if (deadlineChanged && workspace.settings.externalCalendarSyncEnabled) {
+      const project = workspace.projects.find((p) => p.id === updatedTask.projectId);
+      const googleAccess = getAccessToken();
+      if (updatedTask.googleEventId && googleAccess) {
+        const eventId = updatedTask.googleEventId;
+        enqueueCalendarConfirm({
+          type: 'update',
+          provider: 'google',
+          taskTitle: updatedTask.title,
+          eventId,
+          description: `Update the existing Google Calendar deadline event to ${updatedTask.deadlineDate} for "${updatedTask.title}" (${project?.name ?? 'Project'}).`,
+          onConfirm: async () => {
+            try {
+              await updateDeadlineCalendarEvent(
+                googleAccess,
+                eventId,
+                updatedTask,
+                project
+              );
+              setWorkspace((prev) => ({
+                ...prev,
+                tasks: prev.tasks.map((t) =>
+                  t.id === updatedTask.id
+                    ? { ...t, googleSyncedAt: new Date().toISOString() }
+                    : t
+                ),
+              }));
+              setCalendarStatusMessage(
+                `Updated Google Calendar event for "${updatedTask.title}".`
+              );
+              await fetchGoogleMonthEvents(googleAccess);
+            } catch (err: unknown) {
+              const msg = err instanceof Error ? err.message : 'Update failed';
+              if (msg === 'GOOGLE_AUTH_EXPIRED') setGoogleToken(null);
+              setCalendarStatusMessage(`Google Calendar update error: ${msg}`);
+            }
+          },
+        });
+      }
+
+      const outlookToken = getOutlookSessionToken();
+      if (updatedTask.outlookEventId && outlookToken) {
+        const eventId = updatedTask.outlookEventId;
+        enqueueCalendarConfirm({
+          type: 'update',
+          provider: 'outlook',
+          taskTitle: updatedTask.title,
+          eventId,
+          description: `Update the existing Outlook Calendar deadline event to ${updatedTask.deadlineDate} for "${updatedTask.title}" (${project?.name ?? 'Project'}).`,
+          onConfirm: async () => {
+            try {
+              await updateDeadlineOutlookEvent(
+                outlookToken,
+                eventId,
+                updatedTask,
+                project
+              );
+              setWorkspace((prev) => ({
+                ...prev,
+                tasks: prev.tasks.map((t) =>
+                  t.id === updatedTask.id
+                    ? { ...t, outlookSyncedAt: new Date().toISOString() }
+                    : t
+                ),
+              }));
+              setCalendarStatusMessage(
+                `Updated Outlook Calendar event for "${updatedTask.title}".`
+              );
+              await fetchOutlookMonthEvents(outlookToken);
+            } catch (err: unknown) {
+              const msg = err instanceof Error ? err.message : 'Outlook update failed';
+              if (msg === 'OUTLOOK_AUTH_EXPIRED') {
+                setOutlookSession(null, null);
+                setOutlookSessionToken(null);
+                setOutlookUser(null);
+              }
+              setCalendarStatusMessage(`Outlook Calendar update error: ${msg}`);
+            }
+          },
+        });
+      }
+    }
   };
 
   const handleSyncSingleTask = (task: Task) => {
@@ -1979,7 +2104,7 @@ export default function App() {
   if (!localUser) {
     if (isCheckingSession) {
       return (
-        <div className="min-h-screen flex items-center justify-center bg-slate-50 px-4">
+        <div className="h-full overflow-y-auto flex items-center justify-center bg-slate-50 px-4">
           <div className="text-center space-y-2">
             <div className="font-display text-lg font-bold tracking-tight text-slate-900">
               Freelancy
@@ -2002,7 +2127,7 @@ export default function App() {
 
   if (isWorkspaceLoading && dbLoadedForUserIdRef.current !== localUser.id) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-slate-50 px-4">
+      <div className="h-full overflow-y-auto flex items-center justify-center bg-slate-50 px-4">
         <div className="text-center space-y-2">
           <div className="font-display text-lg font-bold tracking-tight text-slate-900">
             Freelancy
@@ -2014,7 +2139,7 @@ export default function App() {
   }
 
   return (
-    <div className="h-dvh flex overflow-hidden bg-slate-50 text-slate-900">
+    <div className="h-full flex overflow-hidden bg-slate-50 text-slate-900">
       <Sidebar
         activeSection={activeSection}
         onSelectSection={(section) => {
@@ -2049,8 +2174,8 @@ export default function App() {
           onOpenMobileNav={() => setMobileNavOpen(true)}
         />
 
-        <main className="flex-1 min-h-0 overflow-y-auto overscroll-contain">
-          <div className="px-4 py-6 sm:px-6 lg:px-8 max-w-[1440px] w-full mx-auto">
+        <main className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain">
+          <div className="px-3.5 py-4 pb-24 sm:px-6 sm:py-6 lg:px-8 lg:pb-6 max-w-[1440px] w-full mx-auto">
           {workspaceDbError && (
             <div className="mb-5 flex items-center justify-between gap-3 rounded-lg border border-red-200 bg-red-50 px-4 py-2.5 text-xs text-red-700">
               <span>
@@ -2136,6 +2261,29 @@ export default function App() {
               onOpenNewExpense={(pid) => openNewExpense(pid)}
               onOpenNewVisit={(pid) => openNewVisit(pid)}
               onEditVisit={openEditVisit}
+            />
+          )}
+
+          {activeSection === 'tasks' && canAccessSection('tasks') && (
+            <TasksView
+              projects={workspace.projects}
+              tasks={workspace.tasks}
+              deadlineLeadDays={workspace.settings.deadlineLeadDays}
+              isReadOnly={isReadOnly}
+              externalCalendarSyncEnabled={externalSyncEnabled}
+              onOpenNewTask={(pid) => openNewTask(pid)}
+              onQuickCreateTask={handleQuickCreateTask}
+              onEditTask={openEditTask}
+              onDeleteTask={(t) => {
+                if (!isReadOnly) handleDeleteTask(t);
+              }}
+              onQuickUpdateTask={handleQuickUpdateTask}
+              onSyncTaskCalendar={handleSyncDashboardTask}
+              onSelectProject={(id) => {
+                if (!canAccessSection('projects')) return;
+                setSelectedProjectId(id);
+                setActiveSection('projects');
+              }}
             />
           )}
 
@@ -2268,6 +2416,17 @@ export default function App() {
           </div>
         </main>
       </div>
+
+      <MobileBottomNav
+        activeSection={activeSection}
+        onSelectSection={(section) => {
+          if (canAccessSection(section)) setActiveSection(section);
+        }}
+        currentUser={localUser}
+        onOpenMore={() => setMobileNavOpen(true)}
+        mobileMenuOpen={mobileNavOpen}
+        alertCount={visibleAlerts.length}
+      />
 
       {/* Modals & Drawers */}
       <ProjectModal

@@ -221,7 +221,7 @@ export const VisitsView: React.FC<VisitsViewProps> = ({
         <button
           type="button"
           onClick={onOpenNewVisit}
-          className="inline-flex items-center gap-1.5 rounded-md bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-700 whitespace-nowrap shrink-0 self-start sm:self-auto"
+          className="inline-flex min-h-[42px] sm:min-h-0 w-full sm:w-auto items-center justify-center gap-1.5 rounded-md bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-700 whitespace-nowrap shrink-0 self-start sm:self-auto"
         >
           <Plus className="h-4 w-4" />
           <span>Schedule Visit</span>
@@ -229,7 +229,7 @@ export const VisitsView: React.FC<VisitsViewProps> = ({
       </div>
 
       {/* Weekly / Monthly Travel Cost Planner & Summary */}
-      <section className="rounded-lg border border-slate-200 bg-white p-5 space-y-4">
+      <section className="rounded-lg border border-slate-200 bg-white p-4 sm:p-5 space-y-4">
         <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
           <div>
             <h2 className="font-display text-base font-semibold text-slate-900">
@@ -241,32 +241,34 @@ export const VisitsView: React.FC<VisitsViewProps> = ({
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-1.5">
-            {(
-              [
-                ['last_week', 'Last Week'],
-                ['this_week', 'This Week'],
-                ['next_week', 'Next Week'],
-                ['last_month', 'Last Month'],
-                ['this_month', 'This Month'],
-                ['next_month', 'Next Month'],
-              ] as const
-            ).map(([key, label]) => (
-              <button
-                key={key}
-                type="button"
-                onClick={() => applyPreset(key)}
-                className={`rounded-md border px-2.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
-                  periodPreset === key
-                    ? 'border-blue-600 bg-blue-50 text-blue-700'
-                    : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
-                }`}
-              >
-                {label}
-              </button>
-            ))}
+          <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:gap-1.5">
+            <div className="grid grid-cols-3 sm:flex sm:flex-wrap gap-1.5">
+              {(
+                [
+                  ['last_week', 'Last Week'],
+                  ['this_week', 'This Week'],
+                  ['next_week', 'Next Week'],
+                  ['last_month', 'Last Month'],
+                  ['this_month', 'This Month'],
+                  ['next_month', 'Next Month'],
+                ] as const
+              ).map(([key, label]) => (
+                <button
+                  key={key}
+                  type="button"
+                  onClick={() => applyPreset(key)}
+                  className={`min-h-[36px] sm:min-h-0 rounded-md border px-2 sm:px-2.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap text-center ${
+                    periodPreset === key
+                      ? 'border-blue-600 bg-blue-50 text-blue-700'
+                      : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
 
-            <div className="flex items-center gap-1.5 pl-1">
+            <div className="flex w-full sm:w-auto items-center gap-1.5 sm:pl-1">
               <input
                 type="date"
                 value={rangeStart}
@@ -274,10 +276,10 @@ export const VisitsView: React.FC<VisitsViewProps> = ({
                   setPeriodPreset('custom');
                   setRangeStart(e.target.value);
                 }}
-                className="rounded-md border border-slate-200 bg-white px-2 py-1 font-mono text-xs text-slate-800 focus:border-blue-600 focus:outline-none"
+                className="flex-1 min-w-0 min-h-[38px] sm:min-h-0 rounded-md border border-slate-200 bg-white px-2 py-1 font-mono text-xs text-slate-800 focus:border-blue-600 focus:outline-none"
                 aria-label="Travel period start date"
               />
-              <span className="text-xs text-slate-400">–</span>
+              <span className="text-xs text-slate-400 shrink-0">–</span>
               <input
                 type="date"
                 value={rangeEnd}
@@ -285,7 +287,7 @@ export const VisitsView: React.FC<VisitsViewProps> = ({
                   setPeriodPreset('custom');
                   setRangeEnd(e.target.value);
                 }}
-                className="rounded-md border border-slate-200 bg-white px-2 py-1 font-mono text-xs text-slate-800 focus:border-blue-600 focus:outline-none"
+                className="flex-1 min-w-0 min-h-[38px] sm:min-h-0 rounded-md border border-slate-200 bg-white px-2 py-1 font-mono text-xs text-slate-800 focus:border-blue-600 focus:outline-none"
                 aria-label="Travel period end date"
               />
             </div>
@@ -346,16 +348,16 @@ export const VisitsView: React.FC<VisitsViewProps> = ({
 
       {/* Visit Schedule Table & Filters */}
       <section className="rounded-lg border border-slate-200 bg-white">
-        <div className="flex flex-col gap-3 border-b border-slate-200 px-5 py-4 lg:flex-row lg:items-center lg:justify-between">
+        <div className="flex flex-col gap-3 border-b border-slate-200 px-4 py-4 sm:px-5 lg:flex-row lg:items-center lg:justify-between">
           <h2 className="font-display text-base font-semibold text-slate-900">
             Visit Schedule ({filteredVisits.length})
           </h2>
 
-          <div className="flex flex-wrap items-center gap-2.5">
+          <div className="grid grid-cols-2 gap-2 w-full lg:w-auto sm:flex sm:flex-wrap sm:items-center sm:gap-2.5">
             <select
               value={statusFilter}
               onChange={(e) => setStatusFilter(e.target.value as 'all' | VisitStatus)}
-              className="rounded-md border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 focus:border-blue-600 focus:outline-none"
+              className="min-h-[38px] sm:min-h-0 rounded-md border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 focus:border-blue-600 focus:outline-none"
               aria-label="Filter visits by status"
             >
               <option value="all">All Statuses</option>
@@ -367,7 +369,7 @@ export const VisitsView: React.FC<VisitsViewProps> = ({
             <select
               value={vehicleFilter}
               onChange={(e) => setVehicleFilter(e.target.value as 'all' | VehicleType)}
-              className="rounded-md border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 focus:border-blue-600 focus:outline-none"
+              className="min-h-[38px] sm:min-h-0 rounded-md border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 focus:border-blue-600 focus:outline-none"
               aria-label="Filter visits by vehicle"
             >
               <option value="all">All Vehicles</option>
@@ -378,7 +380,7 @@ export const VisitsView: React.FC<VisitsViewProps> = ({
             <select
               value={projectFilter}
               onChange={(e) => setProjectFilter(e.target.value)}
-              className="rounded-md border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 focus:border-blue-600 focus:outline-none"
+              className="col-span-2 min-h-[38px] sm:min-h-0 rounded-md border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 focus:border-blue-600 focus:outline-none"
               aria-label="Filter visits by project"
             >
               <option value="all">All Projects</option>
@@ -389,14 +391,14 @@ export const VisitsView: React.FC<VisitsViewProps> = ({
               ))}
             </select>
 
-            <div className="relative">
+            <div className="relative col-span-2 sm:w-44">
               <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
               <input
                 type="text"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 placeholder="Search customer..."
-                className="w-44 rounded-md border border-slate-200 bg-slate-50 pl-8 pr-3 py-1.5 text-xs text-slate-900 focus:border-blue-600 focus:bg-white focus:outline-none"
+                className="w-full min-h-[38px] sm:min-h-0 rounded-md border border-slate-200 bg-slate-50 pl-8 pr-3 py-1.5 text-xs text-slate-900 focus:border-blue-600 focus:bg-white focus:outline-none"
               />
             </div>
           </div>
@@ -437,9 +439,9 @@ export const VisitsView: React.FC<VisitsViewProps> = ({
               return (
                 <div
                   key={visit.id}
-                  className="px-5 py-4 flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between hover:bg-slate-50 transition-colors"
+                  className="px-4 py-4 sm:px-5 flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between hover:bg-slate-50 transition-colors"
                 >
-                  <div className="flex items-start gap-3 min-w-0">
+                  <div className="flex items-start gap-2 sm:gap-3 min-w-0">
                     <button
                       type="button"
                       onClick={() =>
@@ -448,11 +450,7 @@ export const VisitsView: React.FC<VisitsViewProps> = ({
                           visit.status === 'completed' ? 'scheduled' : 'completed'
                         )
                       }
-                      className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded border transition-colors ${
-                        visit.status === 'completed'
-                          ? 'border-emerald-600 bg-emerald-600 text-white'
-                          : 'border-slate-300 bg-white text-transparent hover:border-blue-600'
-                      }`}
+                      className="flex h-10 w-10 -ml-2 -mt-2 sm:m-0 sm:mt-0.5 sm:h-5 sm:w-5 shrink-0 items-center justify-center rounded-md sm:rounded transition-colors"
                       title={
                         visit.status === 'completed'
                           ? 'Mark scheduled'
@@ -460,12 +458,20 @@ export const VisitsView: React.FC<VisitsViewProps> = ({
                       }
                       aria-label={`Toggle visit status for ${visit.customerName}`}
                     >
-                      <Check className="h-3.5 w-3.5" />
+                      <span
+                        className={`flex h-5 w-5 items-center justify-center rounded border transition-colors ${
+                          visit.status === 'completed'
+                            ? 'border-emerald-600 bg-emerald-600 text-white'
+                            : 'border-slate-300 bg-white text-transparent hover:border-blue-600'
+                        }`}
+                      >
+                        <Check className="h-3.5 w-3.5" />
+                      </span>
                     </button>
 
-                    <div className="min-w-0">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="font-display text-sm font-semibold text-slate-900">
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                        <span className="font-display text-sm font-semibold text-slate-900 break-words">
                           {visit.customerName}
                         </span>
                         {timingHint && (
@@ -489,7 +495,7 @@ export const VisitsView: React.FC<VisitsViewProps> = ({
                         )}
                       </div>
 
-                      <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-slate-500">
+                      <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-500">
                         <span className="font-mono tabular-nums text-slate-700">
                           {formatShortDate(visit.visitDate)} {visit.visitTime}
                         </span>
@@ -501,7 +507,7 @@ export const VisitsView: React.FC<VisitsViewProps> = ({
                           <>
                             <span aria-hidden="true">·</span>
                             <span className="inline-flex items-center gap-1">
-                              <MapPin className="h-3 w-3 text-slate-400" />
+                              <MapPin className="h-3 w-3 text-slate-400 shrink-0" />
                               {visit.location}
                             </span>
                           </>
@@ -514,7 +520,7 @@ export const VisitsView: React.FC<VisitsViewProps> = ({
                     </div>
                   </div>
 
-                  <div className="flex flex-wrap items-center justify-between lg:justify-end gap-4 pl-8 lg:pl-0 shrink-0">
+                  <div className="flex flex-col gap-2.5 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between lg:justify-end sm:gap-4 pl-8 lg:pl-0 shrink-0">
                     <div className="text-left lg:text-right">
                       <div className="flex items-center lg:justify-end gap-1.5 text-xs font-medium text-slate-700">
                         {visit.vehicleType === 'car' ? (
@@ -541,13 +547,13 @@ export const VisitsView: React.FC<VisitsViewProps> = ({
                       </div>
                     </div>
 
-                    <div className="flex items-center gap-1">
+                    <div className="flex flex-wrap items-center gap-1.5 sm:gap-1">
                       {externalCalendarSyncEnabled && visit.status !== 'cancelled' && (
                         <>
                           <button
                             type="button"
                             onClick={() => onSyncVisitCalendar(visit)}
-                            className={`inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] font-medium transition-colors ${
+                            className={`inline-flex min-h-[36px] sm:min-h-0 items-center gap-1 rounded px-2.5 sm:px-2 py-1 text-[11px] font-medium transition-colors ${
                               visit.googleEventId
                                 ? 'bg-emerald-50 text-emerald-700 hover:bg-emerald-100'
                                 : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
@@ -566,7 +572,7 @@ export const VisitsView: React.FC<VisitsViewProps> = ({
                           <button
                             type="button"
                             onClick={() => onSyncVisitOutlook(visit)}
-                            className={`inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] font-medium transition-colors ${
+                            className={`inline-flex min-h-[36px] sm:min-h-0 items-center gap-1 rounded px-2.5 sm:px-2 py-1 text-[11px] font-medium transition-colors ${
                               visit.outlookEventId
                                 ? 'bg-sky-50 text-sky-700 hover:bg-sky-100'
                                 : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
@@ -587,18 +593,18 @@ export const VisitsView: React.FC<VisitsViewProps> = ({
                       <button
                         type="button"
                         onClick={() => onEditVisit(visit)}
-                        className="rounded p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+                        className="inline-flex h-9 w-9 sm:h-auto sm:w-auto items-center justify-center rounded p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
                         aria-label={`Edit visit to ${visit.customerName}`}
                       >
-                        <Edit2 className="h-3.5 w-3.5" />
+                        <Edit2 className="h-4 w-4 sm:h-3.5 sm:w-3.5" />
                       </button>
                       <button
                         type="button"
                         onClick={() => onDeleteVisit(visit)}
-                        className="rounded p-1.5 text-slate-400 hover:bg-red-50 hover:text-red-600"
+                        className="inline-flex h-9 w-9 sm:h-auto sm:w-auto items-center justify-center rounded p-1.5 text-slate-400 hover:bg-red-50 hover:text-red-600"
                         aria-label={`Delete visit to ${visit.customerName}`}
                       >
-                        <Trash2 className="h-3.5 w-3.5" />
+                        <Trash2 className="h-4 w-4 sm:h-3.5 sm:w-3.5" />
                       </button>
                     </div>
                   </div>

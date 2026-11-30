@@ -7,6 +7,14 @@
 }
 
 @layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+    overflow: hidden;
+    overscroll-behavior: none;
+  }
+
   html {
     font-family: var(--font-sans);
     color: #0f172a;
@@ -89,10 +97,18 @@
 }
 
 @media print {
+  html,
+  body,
+  #root {
+    height: auto !important;
+    overflow: visible !important;
+  }
   aside, header, .no-print {
     display: none !important;
   }
   main {
+    height: auto !important;
+    overflow: visible !important;
     padding: 0 !important;
     margin: 0 !important;
   }

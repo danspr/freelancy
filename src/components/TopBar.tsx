@@ -24,12 +24,12 @@ export const TopBar: React.FC<TopBarProps> = ({
   const isReadOnly = currentUser.role === 'viewer';
 
   return (
-    <header className="shrink-0 z-20 flex h-16 items-center justify-between gap-3 border-b border-slate-200 bg-white px-3 sm:px-6 lg:px-8">
-      <div className="flex items-center gap-2 sm:gap-3 min-w-0">
+    <header className="shrink-0 z-20 flex h-14 sm:h-16 items-center justify-between gap-2 sm:gap-3 border-b border-slate-200 bg-white px-3 sm:px-6 lg:px-8">
+      <div className="flex items-center gap-1.5 sm:gap-3 min-w-0">
         <button
           type="button"
           onClick={onOpenMobileNav}
-          className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-md text-slate-600 hover:bg-slate-100 hover:text-slate-900 lg:hidden focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
+          className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-md text-slate-600 hover:bg-slate-100 hover:text-slate-900 lg:hidden focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
           aria-label="Open navigation menu"
         >
           <Menu className="h-5 w-5" />
@@ -41,7 +41,7 @@ export const TopBar: React.FC<TopBarProps> = ({
         </div>
       </div>
 
-      <div className="flex items-center gap-2.5 shrink-0">
+      <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
         {!isReadOnly && (
           <>
             <button

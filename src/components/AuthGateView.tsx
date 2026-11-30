@@ -80,10 +80,11 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
   };
 
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col justify-center px-4 py-12 sm:px-6 lg:px-8">
-      <div className="mx-auto w-full max-w-4xl grid grid-cols-1 lg:grid-cols-12 rounded-xl border border-slate-200 bg-white overflow-hidden">
+    <div className="h-full overflow-y-auto overscroll-contain bg-slate-50 text-slate-900">
+      <div className="min-h-full flex flex-col justify-center px-3.5 py-6 sm:px-6 sm:py-12 lg:px-8">
+        <div className="mx-auto w-full max-w-4xl grid grid-cols-1 lg:grid-cols-12 rounded-xl border border-slate-200 bg-white overflow-hidden">
         {/* Left context panel */}
-        <div className="lg:col-span-5 bg-slate-900 text-white p-8 flex flex-col justify-between">
+        <div className="lg:col-span-5 bg-slate-900 text-white p-6 sm:p-8 flex flex-col justify-between">
           <div>
             <div className="font-display text-xl font-bold tracking-tight text-white">
               Freelancy
@@ -92,19 +93,19 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
               Full-Time & Freelance Productivity Workspace
             </p>
 
-            <h1 className="mt-8 font-display text-2xl font-bold tracking-tight text-white leading-snug">
+            <h1 className="mt-5 sm:mt-8 font-display text-xl sm:text-2xl font-bold tracking-tight text-white leading-snug">
               {isFirstRunSetup
                 ? 'Initialize Workspace Access'
                 : 'Sign in to Your Workspace'}
             </h1>
-            <p className="mt-3 text-sm text-slate-300 leading-relaxed">
+            <p className="mt-2.5 sm:mt-3 text-xs sm:text-sm text-slate-300 leading-relaxed">
               {isFirstRunSetup
                 ? 'Create the primary administrator username and password to secure projects, travel expenses, budgets, and calendar integrations.'
                 : 'Enter your local account credentials to access projects, task timelines, customer visits, and calendar settings.'}
             </p>
           </div>
 
-          <div className="mt-10 border-t border-slate-800 pt-5 space-y-2.5 text-xs text-slate-400">
+          <div className="mt-6 sm:mt-10 border-t border-slate-800 pt-4 sm:pt-5 space-y-2 sm:space-y-2.5 text-xs text-slate-400">
             <div className="flex items-center gap-2 text-slate-300">
               <ShieldCheck className="h-4 w-4 text-blue-400 shrink-0" />
               <span>Role-based section authorization</span>
@@ -117,7 +118,7 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
         </div>
 
         {/* Right form panel */}
-        <div className="lg:col-span-7 p-8 sm:p-10 flex flex-col justify-center">
+        <div className="lg:col-span-7 p-6 sm:p-10 flex flex-col justify-center">
           {statusError ? (
             <div className="space-y-4">
               <div className="rounded-lg border border-red-200 bg-red-50 p-4 text-sm text-red-800">
@@ -235,7 +236,7 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
               <button
                 type="submit"
                 disabled={submitting}
-                className="inline-flex w-full items-center justify-center gap-2 rounded-md bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-50 transition-colors"
+                className="inline-flex min-h-[44px] sm:min-h-0 w-full items-center justify-center gap-2 rounded-md bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-50 transition-colors"
               >
                 {isFirstRunSetup ? (
                   <>
@@ -263,6 +264,7 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
           )}
         </div>
       </div>
+    </div>
     </div>
   );
 };

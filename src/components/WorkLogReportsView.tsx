@@ -138,7 +138,7 @@ export const WorkLogReportsView: React.FC<WorkLogReportsViewProps> = ({
       <div className="grid grid-cols-1 gap-6 xl:grid-cols-12">
         {/* Left: Daily Custom Task Logger */}
         <div className="xl:col-span-4">
-          <section className="rounded-lg border border-slate-200 bg-white p-5 no-print">
+          <section className="rounded-lg border border-slate-200 bg-white p-4 sm:p-5 no-print">
             <h2 className="font-display text-base font-semibold text-slate-900">
               Add Custom Task / Work Log
             </h2>
@@ -159,13 +159,13 @@ export const WorkLogReportsView: React.FC<WorkLogReportsViewProps> = ({
                 />
               </label>
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <label className="block text-xs font-medium text-slate-700">
                   Project (Optional)
                   <select
                     value={projectId}
                     onChange={(e) => setProjectId(e.target.value)}
-                    className="mt-1.5 w-full rounded-md border border-slate-200 bg-white px-2.5 py-2 text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
+                    className="mt-1.5 w-full min-h-[38px] sm:min-h-0 rounded-md border border-slate-200 bg-white px-2.5 py-2 text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
                   >
                     <option value="">Standalone Custom Task</option>
                     {projects.map((p) => (
@@ -182,20 +182,20 @@ export const WorkLogReportsView: React.FC<WorkLogReportsViewProps> = ({
                     type="date"
                     value={date}
                     onChange={(e) => setDate(e.target.value)}
-                    className="mt-1.5 w-full rounded-md border border-slate-200 bg-white px-2.5 py-2 font-mono text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
+                    className="mt-1.5 w-full min-h-[38px] sm:min-h-0 rounded-md border border-slate-200 bg-white px-2.5 py-2 font-mono text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
                     required
                   />
                 </label>
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <span className="block text-xs font-medium text-slate-700">Progress State</span>
                   <div className="mt-1.5 grid grid-cols-2 gap-1 rounded-md bg-slate-100 p-1">
                     <button
                       type="button"
                       onClick={() => setStatus('doing')}
-                      className={`rounded py-1.5 text-xs font-medium ${
+                      className={`rounded py-2 sm:py-1.5 text-xs font-medium ${
                         status === 'doing'
                           ? 'bg-white text-slate-900 shadow-xs'
                           : 'text-slate-600'
@@ -206,7 +206,7 @@ export const WorkLogReportsView: React.FC<WorkLogReportsViewProps> = ({
                     <button
                       type="button"
                       onClick={() => setStatus('done')}
-                      className={`rounded py-1.5 text-xs font-medium ${
+                      className={`rounded py-2 sm:py-1.5 text-xs font-medium ${
                         status === 'done'
                           ? 'bg-white text-slate-900 shadow-xs'
                           : 'text-slate-600'
@@ -226,7 +226,7 @@ export const WorkLogReportsView: React.FC<WorkLogReportsViewProps> = ({
                     step={5}
                     value={durationMinutes}
                     onChange={(e) => setDurationMinutes(e.target.value)}
-                    className="mt-1.5 w-full rounded-md border border-slate-200 bg-white px-3 py-2 font-mono text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
+                    className="mt-1.5 w-full min-h-[38px] sm:min-h-0 rounded-md border border-slate-200 bg-white px-3 py-2 font-mono text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
                   />
                 </label>
               </div>
@@ -244,7 +244,7 @@ export const WorkLogReportsView: React.FC<WorkLogReportsViewProps> = ({
 
               <button
                 type="submit"
-                className="w-full rounded-md bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800"
+                className="min-h-[44px] sm:min-h-0 w-full rounded-md bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800"
               >
                 Save Daily Entry
               </button>
@@ -255,7 +255,7 @@ export const WorkLogReportsView: React.FC<WorkLogReportsViewProps> = ({
         {/* Right: Work Log Report Generator & Export */}
         <div className="xl:col-span-8">
           <section className="rounded-lg border border-slate-200 bg-white">
-            <div className="border-b border-slate-200 p-5 space-y-4 no-print">
+            <div className="border-b border-slate-200 p-4 sm:p-5 space-y-4 no-print">
               <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                 <div>
                   <h2 className="font-display text-base font-semibold text-slate-900">
@@ -266,25 +266,25 @@ export const WorkLogReportsView: React.FC<WorkLogReportsViewProps> = ({
                   </p>
                 </div>
 
-                <div className="flex items-center gap-1.5 text-xs">
+                <div className="flex flex-wrap items-center gap-1.5 text-xs">
                   <button
                     type="button"
                     onClick={() => applyPreset('this_week')}
-                    className="rounded border border-slate-200 bg-slate-50 px-2.5 py-1 font-medium text-slate-700 hover:bg-slate-100 whitespace-nowrap"
+                    className="min-h-[36px] sm:min-h-0 rounded border border-slate-200 bg-slate-50 px-3 sm:px-2.5 py-1 font-medium text-slate-700 hover:bg-slate-100 whitespace-nowrap"
                   >
                     Last 7d
                   </button>
                   <button
                     type="button"
                     onClick={() => applyPreset('next_14')}
-                    className="rounded border border-slate-200 bg-slate-50 px-2.5 py-1 font-medium text-slate-700 hover:bg-slate-100 whitespace-nowrap"
+                    className="min-h-[36px] sm:min-h-0 rounded border border-slate-200 bg-slate-50 px-3 sm:px-2.5 py-1 font-medium text-slate-700 hover:bg-slate-100 whitespace-nowrap"
                   >
                     Next 14d
                   </button>
                   <button
                     type="button"
                     onClick={() => applyPreset('last_30')}
-                    className="rounded border border-slate-200 bg-slate-50 px-2.5 py-1 font-medium text-slate-700 hover:bg-slate-100 whitespace-nowrap"
+                    className="min-h-[36px] sm:min-h-0 rounded border border-slate-200 bg-slate-50 px-3 sm:px-2.5 py-1 font-medium text-slate-700 hover:bg-slate-100 whitespace-nowrap"
                   >
                     30d Window
                   </button>
@@ -356,7 +356,7 @@ export const WorkLogReportsView: React.FC<WorkLogReportsViewProps> = ({
                 </label>
               </div>
 
-              <div className="flex flex-wrap items-center gap-2 pt-1">
+              <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2 pt-1">
                 <button
                   type="button"
                   onClick={() =>
@@ -367,7 +367,7 @@ export const WorkLogReportsView: React.FC<WorkLogReportsViewProps> = ({
                       projectId: reportProjectId,
                     })
                   }
-                  className="inline-flex items-center gap-1.5 rounded-md bg-blue-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-blue-700 whitespace-nowrap"
+                  className="inline-flex min-h-[40px] sm:min-h-0 items-center justify-center gap-1.5 rounded-md bg-blue-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-blue-700 whitespace-nowrap"
                 >
                   <FileSpreadsheet className="h-3.5 w-3.5" />
                   <span>Export CSV</span>
@@ -382,7 +382,7 @@ export const WorkLogReportsView: React.FC<WorkLogReportsViewProps> = ({
                       projectId: reportProjectId,
                     })
                   }
-                  className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-white px-3.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap"
+                  className="inline-flex min-h-[40px] sm:min-h-0 items-center justify-center gap-1.5 rounded-md border border-slate-200 bg-white px-3.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap"
                 >
                   <Download className="h-3.5 w-3.5" />
                   <span>Export JSON</span>
@@ -390,7 +390,7 @@ export const WorkLogReportsView: React.FC<WorkLogReportsViewProps> = ({
                 <button
                   type="button"
                   onClick={() => window.print()}
-                  className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-white px-3.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap"
+                  className="col-span-2 sm:col-span-1 inline-flex min-h-[40px] sm:min-h-0 items-center justify-center gap-1.5 rounded-md border border-slate-200 bg-white px-3.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap"
                 >
                   <Printer className="h-3.5 w-3.5" />
                   <span>Print Report</span>
@@ -399,8 +399,8 @@ export const WorkLogReportsView: React.FC<WorkLogReportsViewProps> = ({
             </div>
 
             {/* Printable Report Body */}
-            <div className="p-6 space-y-5">
-              <div className="flex flex-col gap-1 border-b border-slate-200 pb-4 sm:flex-row sm:items-center sm:justify-between">
+            <div className="p-4 sm:p-6 space-y-5">
+              <div className="flex flex-col gap-1.5 border-b border-slate-200 pb-4 sm:flex-row sm:items-center sm:justify-between">
                 <div>
                   <h3 className="font-display text-lg font-bold text-slate-900">
                     Daily Work Log Report
@@ -409,7 +409,7 @@ export const WorkLogReportsView: React.FC<WorkLogReportsViewProps> = ({
                     {formatFullDate(reportStart)} — {formatFullDate(reportEnd)}
                   </div>
                 </div>
-                <div className="flex flex-wrap items-center gap-4 text-xs font-mono tabular-nums text-slate-700">
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs font-mono tabular-nums text-slate-700">
                   <span>{reportLogs.length} entries</span>
                   <span>
                     {completedLogsCount} done · {doingLogsCount} doing
@@ -420,7 +420,7 @@ export const WorkLogReportsView: React.FC<WorkLogReportsViewProps> = ({
                 </div>
               </div>
 
-              {/* Daily work logs table */}
+              {/* Daily work logs table / mobile cards */}
               {reportLogs.length === 0 ? (
                 <div className="py-10 text-center">
                   <p className="text-sm font-medium text-slate-900">
@@ -431,95 +431,172 @@ export const WorkLogReportsView: React.FC<WorkLogReportsViewProps> = ({
                   </p>
                 </div>
               ) : (
-                <div className="overflow-x-auto">
-                  <table className="w-full text-left text-xs">
-                    <thead>
-                      <tr className="border-b border-slate-200 text-slate-500">
-                        <th className="py-2.5 pr-3 font-medium">Date</th>
-                        <th className="py-2.5 pr-3 font-medium">Daily Entry</th>
-                        <th className="py-2.5 pr-3 font-medium">Project / Track</th>
-                        <th className="py-2.5 pr-3 font-medium">Status</th>
-                        <th className="py-2.5 pr-2 text-right font-medium">Duration</th>
-                        <th className="py-2.5 w-8 no-print">
-                          <span className="sr-only">Actions</span>
-                        </th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100">
+                <>
+                  {/* Mobile cards */}
+                  <div className="md:hidden space-y-3">
+                    <div className="divide-y divide-slate-200 border-b border-slate-200">
                       {reportLogs.map((l) => {
                         const proj = l.projectId ? projectMap.get(l.projectId) : undefined;
                         return (
-                          <tr key={l.id} className="hover:bg-slate-50/70">
-                            <td className="py-3 pr-3 font-mono text-slate-500 tabular-nums whitespace-nowrap align-top">
-                              {formatShortDate(l.date)}
-                            </td>
-                            <td className="py-3 pr-3 align-top">
-                              <div className="font-medium text-slate-900">{l.title}</div>
-                              {l.notes && (
-                                <div className="mt-0.5 text-[11px] text-slate-500">{l.notes}</div>
-                              )}
-                            </td>
-                            <td className="py-3 pr-3 text-slate-600 align-top">
-                              {proj ? (
-                                <span>
-                                  <span className="font-mono text-[11px] text-slate-500">
-                                    {proj.code}
-                                  </span>{' '}
-                                  · {proj.name}
-                                </span>
-                              ) : (
-                                <span className="text-slate-500">Standalone Custom Task</span>
-                              )}
-                            </td>
-                            <td className="py-3 pr-3 align-top whitespace-nowrap">
-                              <button
-                                type="button"
-                                onClick={() => onToggleWorkLogStatus(l.id)}
-                                className={`inline-flex items-center gap-1.5 rounded border px-2 py-0.5 text-[11px] font-medium transition-colors ${
-                                  l.status === 'done'
-                                    ? 'border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100'
-                                    : 'border-blue-200 bg-blue-50 text-blue-700 hover:bg-blue-100'
-                                }`}
-                                title="Toggle Doing / Done"
-                              >
-                                {l.status === 'done' ? (
-                                  <Check className="h-3 w-3" />
-                                ) : (
-                                  <Clock className="h-3 w-3" />
+                          <div key={l.id} className="py-3.5 space-y-2">
+                            <div className="flex items-start justify-between gap-3">
+                              <div className="min-w-0 flex-1">
+                                <div className="text-sm font-medium text-slate-900 break-words">
+                                  {l.title}
+                                </div>
+                                {l.notes && (
+                                  <div className="mt-0.5 text-xs text-slate-500 break-words">
+                                    {l.notes}
+                                  </div>
                                 )}
-                                <span>{l.status === 'done' ? 'Done' : 'Doing'}</span>
-                              </button>
-                            </td>
-                            <td className="py-3 pr-2 text-right font-mono font-medium text-slate-900 tabular-nums whitespace-nowrap align-top">
-                              {formatDuration(l.durationMinutes)}
-                            </td>
-                            <td className="py-3 text-right align-top no-print">
-                              <button
-                                type="button"
-                                onClick={() => onDeleteWorkLog(l.id)}
-                                className="rounded p-1 text-slate-400 hover:bg-red-50 hover:text-red-600"
-                                aria-label={`Delete log ${l.title}`}
-                              >
-                                <Trash2 className="h-3.5 w-3.5" />
-                              </button>
-                            </td>
-                          </tr>
+                              </div>
+                              <span className="font-mono text-xs font-semibold text-slate-900 tabular-nums shrink-0 pt-0.5">
+                                {formatDuration(l.durationMinutes)}
+                              </span>
+                            </div>
+
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-500 min-w-0">
+                                <span className="font-mono tabular-nums">
+                                  {formatShortDate(l.date)}
+                                </span>
+                                <span aria-hidden="true">·</span>
+                                <span className="truncate max-w-[180px]">
+                                  {proj ? `${proj.code} · ${proj.name}` : 'Standalone Custom Task'}
+                                </span>
+                              </div>
+
+                              <div className="flex items-center gap-1.5 shrink-0 no-print">
+                                <button
+                                  type="button"
+                                  onClick={() => onToggleWorkLogStatus(l.id)}
+                                  className={`inline-flex min-h-[34px] items-center gap-1.5 rounded border px-2.5 py-1 text-xs font-medium transition-colors ${
+                                    l.status === 'done'
+                                      ? 'border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100'
+                                      : 'border-blue-200 bg-blue-50 text-blue-700 hover:bg-blue-100'
+                                  }`}
+                                  title="Toggle Doing / Done"
+                                >
+                                  {l.status === 'done' ? (
+                                    <Check className="h-3.5 w-3.5" />
+                                  ) : (
+                                    <Clock className="h-3.5 w-3.5" />
+                                  )}
+                                  <span>{l.status === 'done' ? 'Done' : 'Doing'}</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => onDeleteWorkLog(l.id)}
+                                  className="inline-flex h-9 w-9 items-center justify-center rounded-md text-slate-400 hover:bg-red-50 hover:text-red-600"
+                                  aria-label={`Delete log ${l.title}`}
+                                >
+                                  <Trash2 className="h-4 w-4" />
+                                </button>
+                              </div>
+                            </div>
+                          </div>
                         );
                       })}
-                    </tbody>
-                    <tfoot>
-                      <tr className="border-t border-slate-200 bg-slate-50/60 font-medium text-slate-900">
-                        <td colSpan={4} className="py-2.5 px-2 text-xs text-slate-600">
-                          Total ({reportLogs.length} daily work log entries)
-                        </td>
-                        <td className="py-2.5 pr-2 text-right font-mono text-xs font-semibold tabular-nums">
-                          {formatDuration(totalLoggedMinutes)}
-                        </td>
-                        <td className="no-print" />
-                      </tr>
-                    </tfoot>
-                  </table>
-                </div>
+                    </div>
+                    <div className="flex items-center justify-between rounded-md bg-slate-50 px-3 py-2.5 text-xs font-medium text-slate-700">
+                      <span>Total ({reportLogs.length} entries)</span>
+                      <span className="font-mono font-semibold text-slate-900 tabular-nums">
+                        {formatDuration(totalLoggedMinutes)}
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* Desktop table */}
+                  <div className="hidden md:block overflow-x-auto">
+                    <table className="w-full text-left text-xs">
+                      <thead>
+                        <tr className="border-b border-slate-200 text-slate-500">
+                          <th className="py-2.5 pr-3 font-medium">Date</th>
+                          <th className="py-2.5 pr-3 font-medium">Daily Entry</th>
+                          <th className="py-2.5 pr-3 font-medium">Project / Track</th>
+                          <th className="py-2.5 pr-3 font-medium">Status</th>
+                          <th className="py-2.5 pr-2 text-right font-medium">Duration</th>
+                          <th className="py-2.5 w-8 no-print">
+                            <span className="sr-only">Actions</span>
+                          </th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {reportLogs.map((l) => {
+                          const proj = l.projectId ? projectMap.get(l.projectId) : undefined;
+                          return (
+                            <tr key={l.id} className="hover:bg-slate-50/70">
+                              <td className="py-3 pr-3 font-mono text-slate-500 tabular-nums whitespace-nowrap align-top">
+                                {formatShortDate(l.date)}
+                              </td>
+                              <td className="py-3 pr-3 align-top">
+                                <div className="font-medium text-slate-900">{l.title}</div>
+                                {l.notes && (
+                                  <div className="mt-0.5 text-[11px] text-slate-500">{l.notes}</div>
+                                )}
+                              </td>
+                              <td className="py-3 pr-3 text-slate-600 align-top">
+                                {proj ? (
+                                  <span>
+                                    <span className="font-mono text-[11px] text-slate-500">
+                                      {proj.code}
+                                    </span>{' '}
+                                    · {proj.name}
+                                  </span>
+                                ) : (
+                                  <span className="text-slate-500">Standalone Custom Task</span>
+                                )}
+                              </td>
+                              <td className="py-3 pr-3 align-top whitespace-nowrap">
+                                <button
+                                  type="button"
+                                  onClick={() => onToggleWorkLogStatus(l.id)}
+                                  className={`inline-flex items-center gap-1.5 rounded border px-2 py-0.5 text-[11px] font-medium transition-colors ${
+                                    l.status === 'done'
+                                      ? 'border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100'
+                                      : 'border-blue-200 bg-blue-50 text-blue-700 hover:bg-blue-100'
+                                  }`}
+                                  title="Toggle Doing / Done"
+                                >
+                                  {l.status === 'done' ? (
+                                    <Check className="h-3 w-3" />
+                                  ) : (
+                                    <Clock className="h-3 w-3" />
+                                  )}
+                                  <span>{l.status === 'done' ? 'Done' : 'Doing'}</span>
+                                </button>
+                              </td>
+                              <td className="py-3 pr-2 text-right font-mono font-medium text-slate-900 tabular-nums whitespace-nowrap align-top">
+                                {formatDuration(l.durationMinutes)}
+                              </td>
+                              <td className="py-3 text-right align-top no-print">
+                                <button
+                                  type="button"
+                                  onClick={() => onDeleteWorkLog(l.id)}
+                                  className="rounded p-1 text-slate-400 hover:bg-red-50 hover:text-red-600"
+                                  aria-label={`Delete log ${l.title}`}
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                </button>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                      <tfoot>
+                        <tr className="border-t border-slate-200 bg-slate-50/60 font-medium text-slate-900">
+                          <td colSpan={4} className="py-2.5 px-2 text-xs text-slate-600">
+                            Total ({reportLogs.length} daily work log entries)
+                          </td>
+                          <td className="py-2.5 pr-2 text-right font-mono text-xs font-semibold tabular-nums">
+                            {formatDuration(totalLoggedMinutes)}
+                          </td>
+                          <td className="no-print" />
+                        </tr>
+                      </tfoot>
+                    </table>
+                  </div>
+                </>
               )}
             </div>
           </section>

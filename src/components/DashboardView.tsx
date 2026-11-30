@@ -131,10 +131,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       </div>
 
       {/* 4-column KPI strip */}
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <div className="rounded-lg border border-slate-200 bg-white p-5">
+      <div className="grid grid-cols-1 gap-3 sm:gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        <div className="rounded-lg border border-slate-200 bg-white p-4 sm:p-5">
           <div className="text-xs font-medium text-slate-500">Active Projects</div>
-          <div className="mt-2 flex items-baseline justify-between">
+          <div className="mt-2 flex flex-wrap items-baseline justify-between gap-x-2 gap-y-1">
             <span className="font-mono text-2xl font-semibold tabular-nums text-slate-900">
               {activeProjects.length}
             </span>
@@ -145,9 +145,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </div>
         </div>
 
-        <div className="rounded-lg border border-slate-200 bg-white p-5">
+        <div className="rounded-lg border border-slate-200 bg-white p-4 sm:p-5">
           <div className="text-xs font-medium text-slate-500">Pending Tasks</div>
-          <div className="mt-2 flex items-baseline justify-between">
+          <div className="mt-2 flex flex-wrap items-baseline justify-between gap-x-2 gap-y-1">
             <span className="font-mono text-2xl font-semibold tabular-nums text-slate-900">
               {pendingTasks.length}
             </span>
@@ -157,9 +157,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </div>
         </div>
 
-        <div className="rounded-lg border border-slate-200 bg-white p-5">
+        <div className="rounded-lg border border-slate-200 bg-white p-4 sm:p-5">
           <div className="text-xs font-medium text-slate-500">Total Expenses</div>
-          <div className="mt-2 flex items-baseline justify-between">
+          <div className="mt-2 flex flex-wrap items-baseline justify-between gap-x-2 gap-y-1">
             <span className="font-mono text-2xl font-semibold tabular-nums text-slate-900">
               {formatCurrency(totalSpentAll)}
             </span>
@@ -169,9 +169,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </div>
         </div>
 
-        <div className="rounded-lg border border-slate-200 bg-white p-5">
+        <div className="rounded-lg border border-slate-200 bg-white p-4 sm:p-5">
           <div className="text-xs font-medium text-slate-500">Deadlines (Next 3 Days)</div>
-          <div className="mt-2 flex items-baseline justify-between">
+          <div className="mt-2 flex flex-wrap items-baseline justify-between gap-x-2 gap-y-1">
             <span
               className={`font-mono text-2xl font-semibold tabular-nums ${
                 urgentOrDueSoonTasks.length > 0 ? 'text-amber-700' : 'text-slate-900'
@@ -182,7 +182,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             <button
               type="button"
               onClick={() => onNavigate('calendar')}
-              className="text-xs font-medium text-blue-600 hover:text-blue-800 whitespace-nowrap"
+              className="py-1 sm:py-0 text-xs font-medium text-blue-600 hover:text-blue-800 whitespace-nowrap"
             >
               View timeline
             </button>
@@ -221,7 +221,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         <div className="space-y-6 xl:col-span-8">
           {/* Active Projects */}
           <section className="rounded-lg border border-slate-200 bg-white">
-            <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4">
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between border-b border-slate-200 px-4 py-4 sm:px-5">
               <div>
                 <h2 className="font-display text-base font-semibold text-slate-900">
                   Active Projects & Budget Health
@@ -230,12 +230,12 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   {formatCurrency(totalSpentActive)} spent across active allocations
                 </p>
               </div>
-              <div className="flex items-center gap-3">
+              <div className="flex flex-wrap items-center gap-2 sm:gap-3">
                 {archivedProjects.length > 0 && (
                   <button
                     type="button"
                     onClick={() => setShowArchived((v) => !v)}
-                    className={`rounded-md border px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap ${
+                    className={`rounded-md border px-2.5 py-1.5 sm:py-1 text-xs font-medium transition-colors whitespace-nowrap ${
                       showArchived
                         ? 'border-blue-200 bg-blue-50 text-blue-700'
                         : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
@@ -249,14 +249,14 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 <button
                   type="button"
                   onClick={onOpenNewProject}
-                  className="text-xs font-medium text-blue-600 hover:text-blue-800 whitespace-nowrap"
+                  className="py-1.5 sm:py-0 text-xs font-medium text-blue-600 hover:text-blue-800 whitespace-nowrap"
                 >
                   + New Project
                 </button>
                 <button
                   type="button"
                   onClick={() => onNavigate('projects')}
-                  className="inline-flex items-center gap-1 text-xs font-medium text-slate-600 hover:text-slate-900 whitespace-nowrap"
+                  className="inline-flex items-center gap-1 py-1.5 sm:py-0 text-xs font-medium text-slate-600 hover:text-slate-900 whitespace-nowrap"
                 >
                   <span>All projects</span>
                   <ArrowRight className="h-3.5 w-3.5" />
@@ -368,8 +368,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
           {/* Pending Tasks */}
           <section className="rounded-lg border border-slate-200 bg-white">
-            <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4">
-              <div>
+            <div className="flex items-center justify-between gap-3 border-b border-slate-200 px-4 py-4 sm:px-5">
+              <div className="min-w-0">
                 <h2 className="font-display text-base font-semibold text-slate-900">
                   Pending Tasks & Deadlines
                 </h2>
@@ -380,7 +380,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               <button
                 type="button"
                 onClick={onOpenNewTask}
-                className="text-xs font-medium text-blue-600 hover:text-blue-800 whitespace-nowrap"
+                className="py-1.5 sm:py-0 text-xs font-medium text-blue-600 hover:text-blue-800 whitespace-nowrap shrink-0"
               >
                 + Add Task
               </button>
@@ -402,27 +402,29 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                   return (
                     <div
                       key={task.id}
-                      className="flex flex-col gap-2 px-5 py-3.5 hover:bg-slate-50 transition-colors sm:flex-row sm:items-center sm:justify-between"
+                      className="flex flex-col gap-2.5 px-4 py-3.5 sm:px-5 hover:bg-slate-50 transition-colors sm:flex-row sm:items-center sm:justify-between"
                     >
-                      <div className="flex items-start gap-3 min-w-0">
+                      <div className="flex items-start gap-2 sm:gap-3 min-w-0">
                         <button
                           type="button"
                           onClick={() => onToggleTaskStatus(task, 'done')}
-                          className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded border border-slate-300 bg-white text-transparent hover:border-blue-600 hover:text-blue-600 transition-colors"
+                          className="flex h-10 w-10 -ml-2 -mt-2 sm:m-0 sm:mt-0.5 sm:h-5 sm:w-5 shrink-0 items-center justify-center rounded-md sm:rounded text-transparent hover:text-blue-600 transition-colors"
                           aria-label={`Mark ${task.title} as completed`}
                           title="Mark complete"
                         >
-                          <Check className="h-3.5 w-3.5" />
+                          <span className="flex h-5 w-5 items-center justify-center rounded border border-slate-300 bg-white hover:border-blue-600">
+                            <Check className="h-3.5 w-3.5" />
+                          </span>
                         </button>
-                        <div className="min-w-0">
+                        <div className="min-w-0 flex-1">
                           <button
                             type="button"
                             onClick={() => onEditTask(task)}
-                            className="text-left text-sm font-medium text-slate-900 hover:text-blue-600 truncate block max-w-full"
+                            className="text-left text-sm font-medium text-slate-900 hover:text-blue-600 break-words sm:truncate block max-w-full"
                           >
                             {task.title}
                           </button>
-                          <div className="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-slate-500">
+                          <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-500">
                             <span>
                               {project ? `${project.code} · ${project.name}` : 'Project'}
                             </span>
@@ -446,7 +448,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                         </div>
                       </div>
 
-                      <div className="flex items-center gap-3 pl-8 sm:pl-0 shrink-0">
+                      <div className="flex flex-wrap items-center justify-between sm:justify-end gap-2 sm:gap-3 pl-8 sm:pl-0 shrink-0">
                         <span
                           className={`font-mono text-xs tabular-nums ${
                             deadlineInfo.tone === 'overdue'
@@ -466,7 +468,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                             <button
                               type="button"
                               onClick={() => onSyncTaskCalendar(task)}
-                              className="inline-flex items-center gap-1 rounded border border-slate-200 bg-white px-2 py-1 text-xs font-medium text-slate-600 hover:bg-slate-100 hover:text-slate-900"
+                              className="inline-flex min-h-[36px] sm:min-h-0 items-center gap-1 rounded border border-slate-200 bg-white px-2.5 sm:px-2 py-1 text-xs font-medium text-slate-600 hover:bg-slate-100 hover:text-slate-900"
                               title="Sync deadline to connected calendar"
                             >
                               <Calendar className="h-3 w-3" />

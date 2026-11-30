@@ -5,6 +5,7 @@ import {
   CheckSquare,
   FolderKanban,
   LayoutDashboard,
+  ListTodo,
   LogOut,
   MapPin,
   Plus,
@@ -39,6 +40,7 @@ const NAV_ITEMS: Array<{
 }> = [
   { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
   { id: 'projects', label: 'Projects & Tasks', icon: FolderKanban },
+  { id: 'tasks', label: 'All Tasks', icon: ListTodo },
   { id: 'calendar', label: 'Calendar Timeline', icon: Calendar },
   { id: 'visits', label: 'Customer Visits', icon: MapPin },
   { id: 'budgets', label: 'Budgets & Expenses', icon: Wallet },

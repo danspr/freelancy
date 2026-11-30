@@ -44,6 +44,7 @@ const SESSION_TTL_SECONDS = Math.floor(SESSION_TTL_MS / 1000);
 const ALL_WORKSPACE_SECTIONS: WorkspaceSection[] = [
   'dashboard',
   'projects',
+  'tasks',
   'calendar',
   'visits',
   'budgets',
@@ -55,6 +56,7 @@ const ALL_WORKSPACE_SECTIONS: WorkspaceSection[] = [
 const DEFAULT_MEMBER_SECTIONS: WorkspaceSection[] = [
   'dashboard',
   'projects',
+  'tasks',
   'calendar',
   'visits',
   'budgets',
@@ -65,6 +67,7 @@ const DEFAULT_MEMBER_SECTIONS: WorkspaceSection[] = [
 const DEFAULT_VIEWER_SECTIONS: WorkspaceSection[] = [
   'dashboard',
   'projects',
+  'tasks',
   'calendar',
   'visits',
   'budgets',

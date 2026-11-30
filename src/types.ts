@@ -180,6 +180,7 @@ export interface CalendarMutationRequest {
 export type WorkspaceSection =
   | 'dashboard'
   | 'projects'
+  | 'tasks'
   | 'calendar'
   | 'visits'
   | 'budgets'
