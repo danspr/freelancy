@@ -14,6 +14,7 @@ import {
   getLocalUserById,
   getLocalUserByUsername,
   getLocalUserCount,
+  initDatabase,
   insertLocalUser,
   isWorkspaceInitialized,
   pruneExpiredLocalSessions,
@@ -534,6 +535,8 @@ function isValidISODate(val: string): boolean {
 }
 
 async function startServer() {
+  initDatabase();
+
   const app = express();
   app.set('trust proxy', 1);
   app.use(express.json({ limit: '5mb' }));

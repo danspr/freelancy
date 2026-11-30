@@ -82,6 +82,12 @@ Start the Express backend with Vite middleware attached on port `3000`:
 npm run dev
 ```
 
+When the server starts (in either development or production mode), it automatically creates `.data/freelancy.db` (or `SQLITE_DB_PATH`) if missing, checks an existing database's integrity (`PRAGMA quick_check`), creates any missing tables, runs forward schema migrations, and adds any newly introduced columns automatically. You can also run this check standalone before starting the server:
+
+```bash
+npm run db:check
+```
+
 Open your browser to:
 
 ```text
@@ -163,6 +169,7 @@ All **Sign in with Google** and **Sign in with Outlook** buttons are located ins
 | `npm run build` | Builds frontend production assets to `dist/` |
 | `npm start` | Starts `server.ts` with `node` (set `NODE_ENV=production` to serve `dist/`) |
 | `npm run lint` | Runs TypeScript compiler check (`tsc --noEmit`) |
+| `npm run db:check` | Initializes/verifies `.data/freelancy.db` and applies pending schema migrations |
 | `npm run clean` | Removes `dist/` and compiled build artifacts |
 
 ---
@@ -170,5 +177,6 @@ All **Sign in with Google** and **Sign in with Outlook** buttons are located ins
 ## Data Storage & Security Notes
 
 - **SQLite Database (`.data/freelancy.db`):** All projects, tasks, customer visits, expenses, daily work logs, notification settings, local user accounts, and active sessions are stored server-side in SQLite (`WAL` mode enabled, foreign keys enforced). You can back up the entire app state by copying this single database file (or configure a custom location via `SQLITE_DB_PATH`).
+- **Automatic Database Creation & Schema Updates:** On every server boot (`npm run dev` / `npm start`) or `npm run db:check`, `server/db.ts` automatically creates `.data/` and `freelancy.db` if they do not exist, runs `PRAGMA quick_check` on existing databases, creates any newly added tables (`CREATE TABLE IF NOT EXISTS`), applies pending versioned migrations tracked in `schema_migrations`, and reconciles missing columns via `ALTER TABLE ADD COLUMN`.
 - **Password & Session Security:** User passwords are stored exclusively as per-user salted `scrypt` hashes—never plaintext. Sessions use `HttpOnly` cookies backed by the `local_sessions` SQLite table.
 - **Exports:** Reports and schedules can still be exported anytime via **Work Log & Reports** (`CSV`, `JSON`) or **Calendar Timeline** (`.ICS`).

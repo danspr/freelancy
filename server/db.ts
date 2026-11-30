@@ -161,24 +161,141 @@ function resolveDbPath(): string {
 
 export const SQLITE_DB_PATH = resolveDbPath();
 
-function openDatabase(): Database.Database {
-  const dir = path.dirname(SQLITE_DB_PATH);
-  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+export interface DatabaseInitResult {
+  dbPath: string;
+  existedBefore: boolean;
+  integrityOk: boolean;
+  schemaVersion: number;
+  appliedMigrations: string[];
+  addedColumns: string[];
+  tablesVerified: string[];
+}
 
-  const db = new Database(SQLITE_DB_PATH);
-  db.pragma('journal_mode = WAL');
-  db.pragma('foreign_keys = ON');
-  db.pragma('busy_timeout = 5000');
+interface ColumnSpec {
+  name: string;
+  definition: string;
+}
 
-  try {
-    if (fs.existsSync(SQLITE_DB_PATH)) {
-      fs.chmodSync(SQLITE_DB_PATH, 0o600);
-    }
-  } catch {
-    // Ignore chmod failures on filesystems that don't support POSIX modes
-  }
+interface MigrationSpec {
+  version: number;
+  name: string;
+  up: (database: Database.Database) => void;
+}
 
-  db.exec(`
+const SAFE_SQL_IDENTIFIER = /^[a-z_][a-z0-9_]*$/;
+
+// Declarative column definitions for automatic schema drift upgrades on existing DBs.
+// Note: SQLite ALTER TABLE ADD COLUMN requires either nullable columns or a constant DEFAULT.
+const EXPECTED_TABLE_COLUMNS: Record<string, ColumnSpec[]> = {
+  local_users: [
+    { name: 'id', definition: 'TEXT' },
+    { name: 'username', definition: 'TEXT NOT NULL DEFAULT ""' },
+    { name: 'display_name', definition: 'TEXT NOT NULL DEFAULT ""' },
+    { name: 'password_hash', definition: 'TEXT NOT NULL DEFAULT ""' },
+    { name: 'role', definition: "TEXT NOT NULL DEFAULT 'member'" },
+    { name: 'status', definition: "TEXT NOT NULL DEFAULT 'active'" },
+    { name: 'allowed_sections_json', definition: "TEXT NOT NULL DEFAULT '[\"dashboard\"]'" },
+    { name: 'created_at', definition: "TEXT NOT NULL DEFAULT ''" },
+    { name: 'last_login_at', definition: 'TEXT' },
+  ],
+  local_sessions: [
+    { name: 'token', definition: 'TEXT' },
+    { name: 'user_id', definition: "TEXT NOT NULL DEFAULT ''" },
+    { name: 'username', definition: "TEXT NOT NULL DEFAULT ''" },
+    { name: 'is_env_admin', definition: 'INTEGER NOT NULL DEFAULT 0' },
+    { name: 'created_at', definition: 'INTEGER NOT NULL DEFAULT 0' },
+    { name: 'expires_at', definition: 'INTEGER NOT NULL DEFAULT 0' },
+  ],
+  projects: [
+    { name: 'id', definition: 'TEXT' },
+    { name: 'code', definition: "TEXT NOT NULL DEFAULT ''" },
+    { name: 'name', definition: "TEXT NOT NULL DEFAULT ''" },
+    { name: 'client_or_dept', definition: "TEXT NOT NULL DEFAULT ''" },
+    { name: 'track', definition: "TEXT NOT NULL DEFAULT 'freelance'" },
+    { name: 'status', definition: "TEXT NOT NULL DEFAULT 'active'" },
+    { name: 'budget_limit', definition: 'REAL NOT NULL DEFAULT 0' },
+    { name: 'description', definition: "TEXT NOT NULL DEFAULT ''" },
+    { name: 'start_date', definition: "TEXT NOT NULL DEFAULT ''" },
+    { name: 'target_end_date', definition: "TEXT NOT NULL DEFAULT ''" },
+    { name: 'accent_color', definition: "TEXT NOT NULL DEFAULT '#2563eb'" },
+    { name: 'created_at', definition: "TEXT NOT NULL DEFAULT ''" },
+    { name: 'sort_order', definition: 'INTEGER NOT NULL DEFAULT 0' },
+  ],
+  tasks: [
+    { name: 'id', definition: 'TEXT' },
+    { name: 'project_id', definition: "TEXT NOT NULL DEFAULT ''" },
+    { name: 'title', definition: "TEXT NOT NULL DEFAULT ''" },
+    { name: 'notes', definition: "TEXT NOT NULL DEFAULT ''" },
+    { name: 'priority', definition: "TEXT NOT NULL DEFAULT 'medium'" },
+    { name: 'status', definition: "TEXT NOT NULL DEFAULT 'todo'" },
+    { name: 'plan_date', definition: "TEXT NOT NULL DEFAULT ''" },
+    { name: 'deadline_date', definition: "TEXT NOT NULL DEFAULT ''" },
+    { name: 'google_event_id', definition: 'TEXT' },
+    { name: 'google_synced_at', definition: 'TEXT' },
+    { name: 'outlook_event_id', definition: 'TEXT' },
+    { name: 'outlook_synced_at', definition: 'TEXT' },
+    { name: 'created_at', definition: "TEXT NOT NULL DEFAULT ''" },
+    { name: 'completed_at', definition: 'TEXT' },
+    { name: 'sort_order', definition: 'INTEGER NOT NULL DEFAULT 0' },
+  ],
+  expenses: [
+    { name: 'id', definition: 'TEXT' },
+    { name: 'project_id', definition: "TEXT NOT NULL DEFAULT ''" },
+    { name: 'title', definition: "TEXT NOT NULL DEFAULT ''" },
+    { name: 'category', definition: "TEXT NOT NULL DEFAULT 'other'" },
+    { name: 'amount', definition: 'REAL NOT NULL DEFAULT 0' },
+    { name: 'date', definition: "TEXT NOT NULL DEFAULT ''" },
+    { name: 'notes', definition: "TEXT NOT NULL DEFAULT ''" },
+    { name: 'linked_visit_id', definition: 'TEXT' },
+    { name: 'created_at', definition: "TEXT NOT NULL DEFAULT ''" },
+    { name: 'sort_order', definition: 'INTEGER NOT NULL DEFAULT 0' },
+  ],
+  visits: [
+    { name: 'id', definition: 'TEXT' },
+    { name: 'project_id', definition: "TEXT NOT NULL DEFAULT ''" },
+    { name: 'customer_name', definition: "TEXT NOT NULL DEFAULT ''" },
+    { name: 'location', definition: "TEXT NOT NULL DEFAULT ''" },
+    { name: 'visit_date', definition: "TEXT NOT NULL DEFAULT ''" },
+    { name: 'visit_time', definition: "TEXT NOT NULL DEFAULT '09:00'" },
+    { name: 'purpose', definition: "TEXT NOT NULL DEFAULT ''" },
+    { name: 'status', definition: "TEXT NOT NULL DEFAULT 'scheduled'" },
+    { name: 'vehicle_type', definition: "TEXT NOT NULL DEFAULT 'motorcycle'" },
+    { name: 'gas_cost', definition: 'REAL NOT NULL DEFAULT 0' },
+    { name: 'toll_cost', definition: 'REAL NOT NULL DEFAULT 0' },
+    { name: 'linked_expense_id', definition: 'TEXT' },
+    { name: 'google_event_id', definition: 'TEXT' },
+    { name: 'google_synced_at', definition: 'TEXT' },
+    { name: 'outlook_event_id', definition: 'TEXT' },
+    { name: 'outlook_synced_at', definition: 'TEXT' },
+    { name: 'created_at', definition: "TEXT NOT NULL DEFAULT ''" },
+    { name: 'sort_order', definition: 'INTEGER NOT NULL DEFAULT 0' },
+  ],
+  work_logs: [
+    { name: 'id', definition: 'TEXT' },
+    { name: 'project_id', definition: 'TEXT' },
+    { name: 'title', definition: "TEXT NOT NULL DEFAULT ''" },
+    { name: 'status', definition: "TEXT NOT NULL DEFAULT 'doing'" },
+    { name: 'date', definition: "TEXT NOT NULL DEFAULT ''" },
+    { name: 'duration_minutes', definition: 'INTEGER NOT NULL DEFAULT 30' },
+    { name: 'notes', definition: "TEXT NOT NULL DEFAULT ''" },
+    { name: 'created_at', definition: "TEXT NOT NULL DEFAULT ''" },
+    { name: 'sort_order', definition: 'INTEGER NOT NULL DEFAULT 0' },
+  ],
+  app_settings: [
+    { name: 'key', definition: 'TEXT' },
+    { name: 'value_json', definition: "TEXT NOT NULL DEFAULT '{}'" },
+    { name: 'updated_at', definition: "TEXT NOT NULL DEFAULT ''" },
+  ],
+};
+
+function createBaseSchemaTables(database: Database.Database): void {
+  database.exec(`
+    CREATE TABLE IF NOT EXISTS schema_migrations (
+      version INTEGER PRIMARY KEY,
+      name TEXT NOT NULL,
+      applied_at TEXT NOT NULL
+    );
+
     CREATE TABLE IF NOT EXISTS local_users (
       id TEXT PRIMARY KEY,
       username TEXT NOT NULL UNIQUE,
@@ -199,9 +316,6 @@ function openDatabase(): Database.Database {
       created_at INTEGER NOT NULL,
       expires_at INTEGER NOT NULL
     );
-
-    CREATE INDEX IF NOT EXISTS idx_local_sessions_expires
-      ON local_sessions (expires_at);
 
     CREATE TABLE IF NOT EXISTS projects (
       id TEXT PRIMARY KEY,
@@ -237,8 +351,6 @@ function openDatabase(): Database.Database {
       sort_order INTEGER NOT NULL DEFAULT 0
     );
 
-    CREATE INDEX IF NOT EXISTS idx_tasks_project ON tasks (project_id);
-
     CREATE TABLE IF NOT EXISTS expenses (
       id TEXT PRIMARY KEY,
       project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
@@ -251,8 +363,6 @@ function openDatabase(): Database.Database {
       created_at TEXT NOT NULL,
       sort_order INTEGER NOT NULL DEFAULT 0
     );
-
-    CREATE INDEX IF NOT EXISTS idx_expenses_project ON expenses (project_id);
 
     CREATE TABLE IF NOT EXISTS visits (
       id TEXT PRIMARY KEY,
@@ -275,8 +385,6 @@ function openDatabase(): Database.Database {
       sort_order INTEGER NOT NULL DEFAULT 0
     );
 
-    CREATE INDEX IF NOT EXISTS idx_visits_project ON visits (project_id);
-
     CREATE TABLE IF NOT EXISTS work_logs (
       id TEXT PRIMARY KEY,
       project_id TEXT REFERENCES projects(id) ON DELETE SET NULL,
@@ -289,19 +397,165 @@ function openDatabase(): Database.Database {
       sort_order INTEGER NOT NULL DEFAULT 0
     );
 
-    CREATE INDEX IF NOT EXISTS idx_work_logs_date ON work_logs (date);
-
     CREATE TABLE IF NOT EXISTS app_settings (
       key TEXT PRIMARY KEY,
       value_json TEXT NOT NULL,
       updated_at TEXT NOT NULL
     );
   `);
-
-  return db;
 }
 
-const db = openDatabase();
+// Append new numbered migrations here whenever introducing future tables or structural updates.
+const MIGRATIONS: MigrationSpec[] = [
+  {
+    version: 1,
+    name: '001_initial_core_tables',
+    up: (database) => {
+      createBaseSchemaTables(database);
+    },
+  },
+  {
+    version: 2,
+    name: '002_performance_indexes',
+    up: (database) => {
+      database.exec(`
+        CREATE INDEX IF NOT EXISTS idx_local_sessions_expires ON local_sessions (expires_at);
+        CREATE INDEX IF NOT EXISTS idx_projects_status ON projects (status);
+        CREATE INDEX IF NOT EXISTS idx_projects_track ON projects (track);
+        CREATE INDEX IF NOT EXISTS idx_tasks_project ON tasks (project_id);
+        CREATE INDEX IF NOT EXISTS idx_tasks_deadline ON tasks (deadline_date);
+        CREATE INDEX IF NOT EXISTS idx_expenses_project ON expenses (project_id);
+        CREATE INDEX IF NOT EXISTS idx_visits_project ON visits (project_id);
+        CREATE INDEX IF NOT EXISTS idx_visits_date ON visits (visit_date);
+        CREATE INDEX IF NOT EXISTS idx_work_logs_date ON work_logs (date);
+      `);
+    },
+  },
+];
+
+function syncExpectedColumns(database: Database.Database): string[] {
+  const added: string[] = [];
+  const tx = database.transaction(() => {
+    for (const [tableName, expectedCols] of Object.entries(EXPECTED_TABLE_COLUMNS)) {
+      if (!SAFE_SQL_IDENTIFIER.test(tableName)) {
+        throw new Error(`Invalid table identifier: ${tableName}`);
+      }
+      const existingRows = database
+        .prepare(`PRAGMA table_info("${tableName}")`)
+        .all() as Array<{ name: string }>;
+      const existingNames = new Set(existingRows.map((r) => r.name));
+
+      for (const col of expectedCols) {
+        if (!SAFE_SQL_IDENTIFIER.test(col.name)) {
+          throw new Error(`Invalid column identifier: ${col.name}`);
+        }
+        if (!existingNames.has(col.name)) {
+          database.exec(
+            `ALTER TABLE "${tableName}" ADD COLUMN "${col.name}" ${col.definition}`
+          );
+          added.push(`${tableName}.${col.name}`);
+        }
+      }
+    }
+  });
+  tx();
+  return added;
+}
+
+function runSchemaMigrations(database: Database.Database): {
+  schemaVersion: number;
+  appliedMigrations: string[];
+} {
+  createBaseSchemaTables(database);
+
+  const appliedRows = database
+    .prepare('SELECT version FROM schema_migrations')
+    .all() as Array<{ version: number }>;
+  const appliedSet = new Set(appliedRows.map((r) => r.version));
+
+  const insertMigration = database.prepare(
+    'INSERT INTO schema_migrations (version, name, applied_at) VALUES (?, ?, ?)'
+  );
+  const appliedNow: string[] = [];
+
+  const applyTx = database.transaction(() => {
+    for (const migration of MIGRATIONS) {
+      if (appliedSet.has(migration.version)) continue;
+      migration.up(database);
+      insertMigration.run(migration.version, migration.name, new Date().toISOString());
+      appliedNow.push(migration.name);
+    }
+  });
+  applyTx();
+
+  const latestRow = database
+    .prepare('SELECT COALESCE(MAX(version), 0) as ver FROM schema_migrations')
+    .get() as { ver: number };
+
+  return {
+    schemaVersion: latestRow.ver,
+    appliedMigrations: appliedNow,
+  };
+}
+
+function openAndVerifyDatabase(): {
+  db: Database.Database;
+  initResult: DatabaseInitResult;
+} {
+  const dir = path.dirname(SQLITE_DB_PATH);
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+
+  const existedBefore = fs.existsSync(SQLITE_DB_PATH);
+  const database = new Database(SQLITE_DB_PATH);
+  database.pragma('journal_mode = WAL');
+  database.pragma('foreign_keys = ON');
+  database.pragma('busy_timeout = 5000');
+
+  try {
+    if (fs.existsSync(SQLITE_DB_PATH)) {
+      fs.chmodSync(SQLITE_DB_PATH, 0o600);
+    }
+  } catch {
+    // Ignore chmod failures on filesystems that don't support POSIX modes
+  }
+
+  let integrityOk = true;
+  if (existedBefore) {
+    const checkRow = database.pragma('quick_check', { simple: true });
+    integrityOk = checkRow === 'ok';
+    if (!integrityOk) {
+      throw new Error(`SQLite integrity check failed for ${SQLITE_DB_PATH}: ${String(checkRow)}`);
+    }
+  }
+
+  const { schemaVersion, appliedMigrations } = runSchemaMigrations(database);
+  const addedColumns = syncExpectedColumns(database);
+
+  const tableRows = database
+    .prepare(
+      `SELECT name FROM sqlite_master
+       WHERE type = 'table' AND name NOT LIKE 'sqlite_%'
+       ORDER BY name ASC`
+    )
+    .all() as Array<{ name: string }>;
+
+  return {
+    db: database,
+    initResult: {
+      dbPath: SQLITE_DB_PATH,
+      existedBefore,
+      integrityOk,
+      schemaVersion,
+      appliedMigrations,
+      addedColumns,
+      tablesVerified: tableRows.map((t) => t.name),
+    },
+  };
+}
+
+const opened = openAndVerifyDatabase();
+const db = opened.db;
+const initialBootResult = opened.initResult;
 
 function migrateLegacyJsonAuthFiles(): void {
   const usersFile = path.resolve(DEFAULT_DATA_DIR, 'users.json');
@@ -1177,4 +1431,59 @@ export function writeWorkspaceToDb(rawPayload: unknown): DbWorkspaceState {
   const clean = sanitizeWorkspacePayload(rawPayload);
   writeWorkspaceTransaction(clean);
   return clean;
+}
+
+let bootLogged = false;
+
+export function initDatabase(): DatabaseInitResult {
+  // Re-run pending migrations & schema drift check idempotently if called explicitly
+  const { schemaVersion, appliedMigrations } = runSchemaMigrations(db);
+  const addedColumns = syncExpectedColumns(db);
+  const tableRows = db
+    .prepare(
+      `SELECT name FROM sqlite_master
+       WHERE type = 'table' AND name NOT LIKE 'sqlite_%'
+       ORDER BY name ASC`
+    )
+    .all() as Array<{ name: string }>;
+
+  const result: DatabaseInitResult = {
+    dbPath: initialBootResult.dbPath,
+    existedBefore: initialBootResult.existedBefore,
+    integrityOk: initialBootResult.integrityOk,
+    schemaVersion,
+    appliedMigrations: Array.from(
+      new Set([...initialBootResult.appliedMigrations, ...appliedMigrations])
+    ),
+    addedColumns: Array.from(
+      new Set([...initialBootResult.addedColumns, ...addedColumns])
+    ),
+    tablesVerified: tableRows.map((t) => t.name),
+  };
+
+  if (!bootLogged) {
+    bootLogged = true;
+    const modeLabel = result.existedBefore
+      ? 'Verified existing SQLite database'
+      : 'Created new SQLite database';
+    const migrationNote =
+      result.appliedMigrations.length > 0
+        ? `, applied migrations: [${result.appliedMigrations.join(', ')}]`
+        : '';
+    const columnNote =
+      result.addedColumns.length > 0
+        ? `, auto-added columns: [${result.addedColumns.join(', ')}]`
+        : '';
+    console.log(
+      `[SQLite] ${modeLabel} at ${result.dbPath} (schema v${result.schemaVersion}, ${result.tablesVerified.length} tables${migrationNote}${columnNote})`
+    );
+  }
+
+  return result;
+}
+
+// Allow standalone verification/migration via `npm run db:check`
+if (process.argv[1] && path.resolve(process.argv[1]) === __filename) {
+  const summary = initDatabase();
+  console.log(JSON.stringify(summary, null, 2));
 }
