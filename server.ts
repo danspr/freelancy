@@ -26,7 +26,7 @@ import {
   updateLocalUserRecord,
   upsertLocalSession,
   writeWorkspaceToDb,
-} from './server/db';
+} from './server/db.ts';
 
 dotenv.config();
 

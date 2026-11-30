@@ -74,18 +74,20 @@ SQLITE_DB_PATH=".data/freelancy.db"
 
 > **Note:** Never commit `.env` or `.data/` to version control (both are already listed in `.gitignore`).
 
-### 3. Run Locally in Development Mode
+### 3. Initialize & Verify the SQLite Database (Optional)
+
+The server automatically creates and migrates `.data/freelancy.db` (or `SQLITE_DB_PATH`) on startup. If you want to initialize or verify the SQLite database and apply pending schema migrations before launching the server, run:
+
+```bash
+npm run db:check
+```
+
+### 4. Run Locally in Development Mode
 
 Start the Express backend with Vite middleware attached on port `3000`:
 
 ```bash
 npm run dev
-```
-
-When the server starts (in either development or production mode), it automatically creates `.data/freelancy.db` (or `SQLITE_DB_PATH`) if missing, checks an existing database's integrity (`PRAGMA quick_check`), creates any missing tables, runs forward schema migrations, and adds any newly introduced columns automatically. You can also run this check standalone before starting the server:
-
-```bash
-npm run db:check
 ```
 
 Open your browser to:
@@ -94,7 +96,7 @@ Open your browser to:
 http://localhost:3000
 ```
 
-### 4. Build & Run Locally in Production Mode
+### 5. Build & Run Locally in Production Mode
 
 To verify TypeScript types, build the optimized frontend bundle into `dist/`, and serve it from the Express server:
 
@@ -103,22 +105,34 @@ To verify TypeScript types, build the optimized frontend bundle into `dist/`, an
    npm run lint
    ```
 
-2. **Build the production frontend assets:**
+2. **Initialize/verify the SQLite database:**
+   ```bash
+   npm run db:check
+   ```
+
+3. **Build the production frontend assets:**
    ```bash
    npm run build
    ```
 
-3. **Start the production server:**
-   - On **Node.js v22.18+** (or v23+):
+4. **Start the production server:**
+   - **macOS / Linux (Node.js v22.18+):**
      ```bash
      NODE_ENV=production npm start
      ```
-   - On **Node.js v20 – v22.17** (or if TypeScript stripping is unavailable in your Node version):
-     ```bash
-     NODE_ENV=production npx tsx server.ts
+   - **Windows PowerShell (Node.js v22.18+):**
+     ```powershell
+     $env:NODE_ENV="production"; npm start
      ```
+   - **Windows Command Prompt (CMD, Node.js v22.18+):**
+     ```cmd
+     set NODE_ENV=production && npm start
+     ```
+   - **Node.js v20 – v22.17** (if native `.ts` execution is unavailable in your Node version):
+     - macOS / Linux: `NODE_ENV=production npx tsx server.ts`
+     - Windows PowerShell: `$env:NODE_ENV="production"; npx tsx server.ts`
 
-4. Open `http://localhost:3000` in your browser.
+5. Open `http://localhost:3000` in your browser.
 
 ---
 
