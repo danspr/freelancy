@@ -296,14 +296,10 @@ export function createInitialWorkspaceState(): WorkspaceState {
   };
 }
 
-export function loadWorkspaceState(): WorkspaceState {
+export function loadLegacyLocalWorkspace(): WorkspaceState | null {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) {
-      const initial = createInitialWorkspaceState();
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(initial));
-      return initial;
-    }
+    if (!raw) return null;
     const parsed = JSON.parse(raw) as Partial<WorkspaceState>;
     const fallback = createInitialWorkspaceState();
     const loadedProjects = Array.isArray(parsed.projects)
@@ -330,14 +326,15 @@ export function loadWorkspaceState(): WorkspaceState {
         : [],
     };
   } catch {
-    return createInitialWorkspaceState();
+    return null;
   }
 }
 
-export function saveWorkspaceState(state: WorkspaceState): void {
+export function clearLegacyLocalWorkspace(): void {
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-  } catch (err) {
-    console.error('Failed to save workspace state:', err);
+    localStorage.removeItem(STORAGE_KEY);
+  } catch {
+    // Ignore storage access errors
   }
 }
+

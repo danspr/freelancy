@@ -5,6 +5,27 @@ import type { NextFunction, Request, Response } from 'express';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import {
+  deleteLocalSession,
+  deleteLocalSessionsForUser,
+  deleteLocalUserRecord,
+  getAllLocalUsers,
+  getLocalSession,
+  getLocalUserById,
+  getLocalUserByUsername,
+  getLocalUserCount,
+  insertLocalUser,
+  isWorkspaceInitialized,
+  pruneExpiredLocalSessions,
+  readWorkspaceFromDb,
+  type LocalUserRole,
+  type LocalUserStatus,
+  type StoredLocalUser,
+  type WorkspaceSection,
+  updateLocalUserRecord,
+  upsertLocalSession,
+  writeWorkspaceToDb,
+} from './server/db';
 
 dotenv.config();
 
@@ -15,24 +36,9 @@ const PORT = Number(process.env.PORT) || 3000;
 const OUTLOOK_SCOPES =
   'openid profile email offline_access User.Read Calendars.ReadWrite';
 
-const DATA_DIR = path.resolve(__dirname, '.data');
-const USERS_FILE = path.resolve(DATA_DIR, 'users.json');
-const SESSIONS_FILE = path.resolve(DATA_DIR, 'sessions.json');
 const SESSION_COOKIE_NAME = 'freelancy_session';
 const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
 const SESSION_TTL_SECONDS = Math.floor(SESSION_TTL_MS / 1000);
-
-type LocalUserRole = 'admin' | 'member' | 'viewer';
-type LocalUserStatus = 'active' | 'disabled';
-type WorkspaceSection =
-  | 'dashboard'
-  | 'projects'
-  | 'calendar'
-  | 'visits'
-  | 'budgets'
-  | 'logs'
-  | 'settings'
-  | 'users';
 
 const ALL_WORKSPACE_SECTIONS: WorkspaceSection[] = [
   'dashboard',
@@ -64,18 +70,6 @@ const DEFAULT_VIEWER_SECTIONS: WorkspaceSection[] = [
   'logs',
 ];
 
-interface StoredLocalUser {
-  id: string;
-  username: string;
-  displayName: string;
-  passwordHash: string;
-  role: LocalUserRole;
-  status: LocalUserStatus;
-  allowedSections: WorkspaceSection[];
-  createdAt: string;
-  lastLoginAt?: string;
-}
-
 interface PublicLocalUser {
   id: string;
   username: string;
@@ -86,14 +80,6 @@ interface PublicLocalUser {
   createdAt: string;
   lastLoginAt?: string;
   isEnvManaged?: boolean;
-}
-
-interface LocalAuthSession {
-  userId: string;
-  username: string;
-  isEnvAdmin: boolean;
-  createdAt: number;
-  expiresAt: number;
 }
 
 interface OutlookSession {
@@ -116,66 +102,8 @@ interface AuthedRequest extends Request {
 
 const oauthStates = new Map<string, { expiresAt: number }>();
 const outlookSessions = new Map<string, OutlookSession>();
-const localAuthSessions = new Map<string, LocalAuthSession>();
 
-function isValidPersistedSession(val: unknown): val is LocalAuthSession {
-  if (!val || typeof val !== 'object') return false;
-  const s = val as Record<string, unknown>;
-  return (
-    typeof s.userId === 'string' &&
-    typeof s.username === 'string' &&
-    typeof s.isEnvAdmin === 'boolean' &&
-    typeof s.createdAt === 'number' &&
-    typeof s.expiresAt === 'number'
-  );
-}
-
-function loadPersistedLocalSessions(): void {
-  try {
-    if (!SESSIONS_FILE.startsWith(DATA_DIR + path.sep)) return;
-    if (!fs.existsSync(SESSIONS_FILE)) return;
-    const raw = fs.readFileSync(SESSIONS_FILE, 'utf8');
-    const parsed = JSON.parse(raw) as Record<string, unknown>;
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return;
-    const now = Date.now();
-    for (const [token, sess] of Object.entries(parsed)) {
-      if (
-        typeof token === 'string' &&
-        token.length >= 32 &&
-        isValidPersistedSession(sess) &&
-        sess.expiresAt > now
-      ) {
-        localAuthSessions.set(token, sess);
-      }
-    }
-  } catch {
-    // Ignore corrupted session cache and start cleanly
-  }
-}
-
-function writeLocalSessions(): void {
-  try {
-    if (!SESSIONS_FILE.startsWith(DATA_DIR + path.sep)) {
-      throw new Error('Invalid session storage path.');
-    }
-    fs.mkdirSync(DATA_DIR, { recursive: true, mode: 0o700 });
-    const now = Date.now();
-    const record: Record<string, LocalAuthSession> = {};
-    for (const [token, sess] of localAuthSessions.entries()) {
-      if (sess.expiresAt > now) {
-        record[token] = sess;
-      }
-    }
-    fs.writeFileSync(SESSIONS_FILE, JSON.stringify(record), {
-      encoding: 'utf8',
-      mode: 0o600,
-    });
-  } catch (err) {
-    console.error('Failed to persist local sessions:', err);
-  }
-}
-
-loadPersistedLocalSessions();
+pruneExpiredLocalSessions();
 
 function normalizeUsername(raw: unknown): string {
   return typeof raw === 'string' ? raw.trim().toLowerCase() : '';
@@ -245,36 +173,6 @@ function getEnvAdminConfig(): { username: string; password: string } | null {
   return { username, password };
 }
 
-function readLocalUsers(): StoredLocalUser[] {
-  try {
-    if (!USERS_FILE.startsWith(DATA_DIR + path.sep)) return [];
-    if (!fs.existsSync(USERS_FILE)) return [];
-    const raw = fs.readFileSync(USERS_FILE, 'utf8');
-    const parsed = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return [];
-    return parsed.filter(
-      (u): u is StoredLocalUser =>
-        Boolean(u) &&
-        typeof u.id === 'string' &&
-        typeof u.username === 'string' &&
-        typeof u.passwordHash === 'string'
-    );
-  } catch {
-    return [];
-  }
-}
-
-function writeLocalUsers(users: StoredLocalUser[]): void {
-  if (!USERS_FILE.startsWith(DATA_DIR + path.sep)) {
-    throw new Error('Invalid storage path.');
-  }
-  fs.mkdirSync(DATA_DIR, { recursive: true, mode: 0o700 });
-  fs.writeFileSync(USERS_FILE, JSON.stringify(users, null, 2), {
-    encoding: 'utf8',
-    mode: 0o600,
-  });
-}
-
 function toPublicUser(user: StoredLocalUser): PublicLocalUser {
   return {
     id: user.id,
@@ -286,19 +184,6 @@ function toPublicUser(user: StoredLocalUser): PublicLocalUser {
     createdAt: user.createdAt,
     lastLoginAt: user.lastLoginAt,
   };
-}
-
-function revokeUserSessions(userId: string): void {
-  let removed = false;
-  for (const [token, sess] of localAuthSessions.entries()) {
-    if (sess.userId === userId) {
-      localAuthSessions.delete(token);
-      removed = true;
-    }
-  }
-  if (removed) {
-    writeLocalSessions();
-  }
 }
 
 function getAppBaseUrl(): string {
@@ -335,16 +220,7 @@ function pruneExpiredAuthState() {
       outlookSessions.delete(token);
     }
   }
-  let localRemoved = false;
-  for (const [token, session] of localAuthSessions.entries()) {
-    if (session.expiresAt < now) {
-      localAuthSessions.delete(token);
-      localRemoved = true;
-    }
-  }
-  if (localRemoved) {
-    writeLocalSessions();
-  }
+  pruneExpiredLocalSessions(now);
 }
 
 function parseCookies(req: Request): Record<string, string> {
@@ -488,11 +364,10 @@ function requireLocalAuth(
     return;
   }
 
-  const session = localAuthSessions.get(token);
+  const session = getLocalSession(token);
   if (!session || session.expiresAt < Date.now()) {
     if (session) {
-      localAuthSessions.delete(token);
-      writeLocalSessions();
+      deleteLocalSession(token);
     }
     res.status(401).json({ error: 'LOCAL_AUTH_EXPIRED' });
     return;
@@ -501,15 +376,16 @@ function requireLocalAuth(
   if (session.isEnvAdmin) {
     const envAdmin = getEnvAdminConfig();
     if (!envAdmin || envAdmin.username !== session.username) {
-      localAuthSessions.delete(token);
-      writeLocalSessions();
+      deleteLocalSession(token);
       res.status(401).json({ error: 'LOCAL_AUTH_EXPIRED' });
       return;
     }
     const now = Date.now();
     if (session.expiresAt - now < SESSION_TTL_MS - 30 * 60 * 1000) {
-      session.expiresAt = now + SESSION_TTL_MS;
-      writeLocalSessions();
+      upsertLocalSession(token, {
+        ...session,
+        expiresAt: now + SESSION_TTL_MS,
+      });
     }
     req.localUser = {
       id: 'env_admin',
@@ -526,19 +402,19 @@ function requireLocalAuth(
     return;
   }
 
-  const users = readLocalUsers();
-  const user = users.find((u) => u.id === session.userId);
+  const user = getLocalUserById(session.userId);
   if (!user || user.status !== 'active') {
-    localAuthSessions.delete(token);
-    writeLocalSessions();
+    deleteLocalSession(token);
     res.status(401).json({ error: 'Account disabled or unavailable.' });
     return;
   }
 
   const now = Date.now();
   if (session.expiresAt - now < SESSION_TTL_MS - 30 * 60 * 1000) {
-    session.expiresAt = now + SESSION_TTL_MS;
-    writeLocalSessions();
+    upsertLocalSession(token, {
+      ...session,
+      expiresAt: now + SESSION_TTL_MS,
+    });
   }
   req.localUser = toPublicUser(user);
   req.localSessionToken = token;
@@ -660,24 +536,24 @@ function isValidISODate(val: string): boolean {
 async function startServer() {
   const app = express();
   app.set('trust proxy', 1);
-  app.use(express.json({ limit: '1mb' }));
+  app.use(express.json({ limit: '5mb' }));
   app.use('/api', requireCsrfSafeMutation);
 
-  // Local authentication & access management API
+  // Local authentication & access management API (backed by SQLite)
   app.get('/api/auth/status', (_req, res) => {
-    const users = readLocalUsers();
+    const userCount = getLocalUserCount();
     const envAdmin = getEnvAdminConfig();
     res.json({
-      initialized: users.length > 0 || Boolean(envAdmin),
+      initialized: userCount > 0 || Boolean(envAdmin),
       envAdminConfigured: Boolean(envAdmin),
       envAdminUsername: envAdmin?.username,
     });
   });
 
   app.post('/api/auth/setup', (req, res) => {
-    const existingUsers = readLocalUsers();
+    const existingCount = getLocalUserCount();
     const envAdmin = getEnvAdminConfig();
-    if (existingUsers.length > 0 || envAdmin) {
+    if (existingCount > 0 || envAdmin) {
       res.status(409).json({ error: 'Workspace administrator account is already initialized.' });
       return;
     }
@@ -716,18 +592,17 @@ async function startServer() {
       lastLoginAt: nowISO,
     };
 
-    writeLocalUsers([adminUser]);
+    insertLocalUser(adminUser);
 
     const sessionToken = crypto.randomBytes(32).toString('hex');
     const now = Date.now();
-    localAuthSessions.set(sessionToken, {
+    upsertLocalSession(sessionToken, {
       userId: adminUser.id,
       username: adminUser.username,
       isEnvAdmin: false,
       createdAt: now,
       expiresAt: now + SESSION_TTL_MS,
     });
-    writeLocalSessions();
     setSessionCookie(req, res, sessionToken);
 
     res.status(201).json({
@@ -754,14 +629,13 @@ async function startServer() {
     ) {
       const sessionToken = crypto.randomBytes(32).toString('hex');
       const now = Date.now();
-      localAuthSessions.set(sessionToken, {
+      upsertLocalSession(sessionToken, {
         userId: 'env_admin',
         username: envAdmin.username,
         isEnvAdmin: true,
         createdAt: now,
         expiresAt: now + SESSION_TTL_MS,
       });
-      writeLocalSessions();
       setSessionCookie(req, res, sessionToken);
 
       res.json({
@@ -781,14 +655,12 @@ async function startServer() {
       return;
     }
 
-    const users = readLocalUsers();
-    const userIndex = users.findIndex((u) => u.username === username);
-    if (userIndex === -1) {
+    const found = getLocalUserByUsername(username);
+    if (!found) {
       res.status(401).json({ error: 'Invalid username or password.' });
       return;
     }
 
-    const found = users[userIndex];
     if (!verifyPassword(password, found.passwordHash)) {
       res.status(401).json({ error: 'Invalid username or password.' });
       return;
@@ -802,24 +674,23 @@ async function startServer() {
     }
 
     const nowISO = new Date().toISOString();
-    users[userIndex] = { ...found, lastLoginAt: nowISO };
-    writeLocalUsers(users);
+    const updatedUser: StoredLocalUser = { ...found, lastLoginAt: nowISO };
+    updateLocalUserRecord(updatedUser);
 
     const sessionToken = crypto.randomBytes(32).toString('hex');
     const now = Date.now();
-    localAuthSessions.set(sessionToken, {
+    upsertLocalSession(sessionToken, {
       userId: found.id,
       username: found.username,
       isEnvAdmin: false,
       createdAt: now,
       expiresAt: now + SESSION_TTL_MS,
     });
-    writeLocalSessions();
     setSessionCookie(req, res, sessionToken);
 
     res.json({
       sessionToken,
-      user: toPublicUser(users[userIndex]),
+      user: toPublicUser(updatedUser),
     });
   });
 
@@ -829,8 +700,8 @@ async function startServer() {
 
   app.post('/api/auth/logout', (req: Request, res: Response) => {
     const token = extractLocalSessionToken(req);
-    if (token && localAuthSessions.delete(token)) {
-      writeLocalSessions();
+    if (token) {
+      deleteLocalSession(token);
     }
     clearSessionCookie(req, res);
     res.json({ ok: true });
@@ -862,19 +733,20 @@ async function startServer() {
         return;
       }
 
-      const users = readLocalUsers();
-      const idx = users.findIndex((u) => u.id === currentUser.id);
-      if (idx === -1) {
+      const target = getLocalUserById(currentUser.id);
+      if (!target) {
         res.status(404).json({ error: 'User account not found.' });
         return;
       }
-      if (!verifyPassword(currentPassword, users[idx].passwordHash)) {
+      if (!verifyPassword(currentPassword, target.passwordHash)) {
         res.status(401).json({ error: 'Current password is incorrect.' });
         return;
       }
 
-      users[idx] = { ...users[idx], passwordHash: hashPassword(newPassword) };
-      writeLocalUsers(users);
+      updateLocalUserRecord({
+        ...target,
+        passwordHash: hashPassword(newPassword),
+      });
       res.json({ ok: true });
     }
   );
@@ -884,7 +756,7 @@ async function startServer() {
     requireLocalAuth,
     requireUsersManageAuth,
     (_req: AuthedRequest, res: Response) => {
-      const users = readLocalUsers().map(toPublicUser);
+      const users = getAllLocalUsers().map(toPublicUser);
       const envAdmin = getEnvAdminConfig();
       res.json({
         users,
@@ -930,8 +802,7 @@ async function startServer() {
         return;
       }
 
-      const users = readLocalUsers();
-      if (users.some((u) => u.username === username)) {
+      if (getLocalUserByUsername(username)) {
         res.status(409).json({ error: `Username "${username}" already exists.` });
         return;
       }
@@ -947,7 +818,7 @@ async function startServer() {
         createdAt: new Date().toISOString(),
       };
 
-      writeLocalUsers([newUser, ...users]);
+      insertLocalUser(newUser);
       res.status(201).json({ user: toPublicUser(newUser) });
     }
   );
@@ -958,14 +829,13 @@ async function startServer() {
     requireUsersManageAuth,
     (req: AuthedRequest, res: Response) => {
       const targetId = String(req.params.userId || '');
-      const users = readLocalUsers();
-      const idx = users.findIndex((u) => u.id === targetId);
-      if (idx === -1) {
+      const target = getLocalUserById(targetId);
+      if (!target) {
         res.status(404).json({ error: 'User not found.' });
         return;
       }
 
-      const target = users[idx];
+      const users = getAllLocalUsers();
       const nextRole =
         req.body?.role !== undefined ? sanitizeRole(req.body.role) : target.role;
       const nextStatus: LocalUserStatus =
@@ -982,9 +852,10 @@ async function startServer() {
         return;
       }
 
-      const activeAdminsAfter = users.filter((u, i) => {
-        const r = i === idx ? nextRole : u.role;
-        const s = i === idx ? nextStatus : u.status;
+      const activeAdminsAfter = users.filter((u) => {
+        const isTarget = u.id === target.id;
+        const r = isTarget ? nextRole : u.role;
+        const s = isTarget ? nextStatus : u.status;
         return r === 'admin' && s === 'active';
       }).length;
       if (activeAdminsAfter === 0 && !getEnvAdminConfig()) {
@@ -1014,7 +885,7 @@ async function startServer() {
           ? sanitizeSections(req.body.allowedSections, nextRole)
           : sanitizeSections(target.allowedSections, nextRole);
 
-      users[idx] = {
+      const updated: StoredLocalUser = {
         ...target,
         displayName: nextDisplayName,
         role: nextRole,
@@ -1022,13 +893,13 @@ async function startServer() {
         allowedSections: nextSections,
         passwordHash: nextPasswordHash,
       };
-      writeLocalUsers(users);
+      updateLocalUserRecord(updated);
 
       if (nextStatus === 'disabled') {
-        revokeUserSessions(target.id);
+        deleteLocalSessionsForUser(target.id);
       }
 
-      res.json({ user: toPublicUser(users[idx]) });
+      res.json({ user: toPublicUser(updated) });
     }
   );
 
@@ -1043,14 +914,13 @@ async function startServer() {
         return;
       }
 
-      const users = readLocalUsers();
-      const target = users.find((u) => u.id === targetId);
+      const target = getLocalUserById(targetId);
       if (!target) {
         res.status(404).json({ error: 'User not found.' });
         return;
       }
 
-      const remaining = users.filter((u) => u.id !== targetId);
+      const remaining = getAllLocalUsers().filter((u) => u.id !== targetId);
       const remainingAdmins = remaining.filter(
         (u) => u.role === 'admin' && u.status === 'active'
       ).length;
@@ -1061,11 +931,32 @@ async function startServer() {
         return;
       }
 
-      writeLocalUsers(remaining);
-      revokeUserSessions(targetId);
+      deleteLocalUserRecord(targetId);
+      deleteLocalSessionsForUser(targetId);
       res.json({ ok: true });
     }
   );
+
+  // SQLite Workspace Persistence API
+  app.get('/api/workspace', requireLocalAuth, (_req: AuthedRequest, res: Response) => {
+    const initialized = isWorkspaceInitialized();
+    const workspace = initialized ? readWorkspaceFromDb() : null;
+    res.json({ initialized, workspace });
+  });
+
+  app.put('/api/workspace', requireLocalAuth, (req: AuthedRequest, res: Response) => {
+    if (req.localUser!.role === 'viewer') {
+      res.status(403).json({ error: 'Read-only accounts cannot modify workspace data.' });
+      return;
+    }
+    try {
+      const saved = writeWorkspaceToDb(req.body);
+      res.json({ ok: true, workspace: saved });
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : 'Failed to save workspace to database.';
+      res.status(500).json({ error: message });
+    }
+  });
 
   app.get('/api/outlook/config', (_req, res) => {
     const { configured, redirectUri } = getOutlookConfig();

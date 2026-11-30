@@ -19,7 +19,7 @@ Freelancy is a full-stack productivity web application for managing **Full-time*
 ## Tech Stack
 
 - **Frontend:** React 19, TypeScript, Vite, Tailwind CSS v4, Lucide Icons
-- **Backend:** Express (`server.ts`) handling local authentication, role/menu authorization, and Microsoft Outlook OAuth / Graph API proxying
+- **Backend & Database:** Express (`server.ts`) + **SQLite** (`better-sqlite3` in `server/db.ts`) storing projects, tasks, customer visits, expenses, work logs, settings, user accounts, and sessions
 - **Google Calendar:** Firebase Authentication + Google Calendar API (`calendar.events` scope)
 
 ---
@@ -67,6 +67,9 @@ LOCAL_ADMIN_PASSWORD=""
 OUTLOOK_CLIENT_ID=""
 OUTLOOK_CLIENT_SECRET=""
 OUTLOOK_TENANT_ID="common"
+
+# Optional: Custom path for the SQLite database file (defaults to .data/freelancy.db)
+SQLITE_DB_PATH=".data/freelancy.db"
 ```
 
 > **Note:** Never commit `.env` or `.data/` to version control (both are already listed in `.gitignore`).
@@ -166,6 +169,6 @@ All **Sign in with Google** and **Sign in with Outlook** buttons are located ins
 
 ## Data Storage & Security Notes
 
-- **Local User Accounts (`.data/users.json`):** Created automatically on the server when the first admin is initialized. Passwords are stored exclusively as per-user salted hashes—never plaintext.
-- **Session Tokens:** Local workspace and Outlook session tokens, as well as Google Calendar access tokens, are kept strictly in server/browser memory and are never persisted to `localStorage` or `sessionStorage`.
-- **Workspace Data:** Projects, tasks, customer visits, expenses, and daily work logs are stored locally in the browser (`localStorage`) and can be exported anytime via **Work Log & Reports** (`CSV`, `JSON`) or **Calendar Timeline** (`.ICS`).
+- **SQLite Database (`.data/freelancy.db`):** All projects, tasks, customer visits, expenses, daily work logs, notification settings, local user accounts, and active sessions are stored server-side in SQLite (`WAL` mode enabled, foreign keys enforced). You can back up the entire app state by copying this single database file (or configure a custom location via `SQLITE_DB_PATH`).
+- **Password & Session Security:** User passwords are stored exclusively as per-user salted `scrypt` hashes—never plaintext. Sessions use `HttpOnly` cookies backed by the `local_sessions` SQLite table.
+- **Exports:** Reports and schedules can still be exported anytime via **Work Log & Reports** (`CSV`, `JSON`) or **Calendar Timeline** (`.ICS`).

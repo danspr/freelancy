@@ -1,0 +1,1180 @@
+import Database from 'better-sqlite3';
+import fs from 'fs';
+import path from 'path';
+import { fileURLToPath } from 'url';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const ROOT_DIR = path.resolve(__dirname, '..');
+const DEFAULT_DATA_DIR = path.resolve(ROOT_DIR, '.data');
+
+export type LocalUserRole = 'admin' | 'member' | 'viewer';
+export type LocalUserStatus = 'active' | 'disabled';
+export type WorkspaceSection =
+  | 'dashboard'
+  | 'projects'
+  | 'calendar'
+  | 'visits'
+  | 'budgets'
+  | 'logs'
+  | 'settings'
+  | 'users';
+
+export interface StoredLocalUser {
+  id: string;
+  username: string;
+  displayName: string;
+  passwordHash: string;
+  role: LocalUserRole;
+  status: LocalUserStatus;
+  allowedSections: WorkspaceSection[];
+  createdAt: string;
+  lastLoginAt?: string;
+}
+
+export interface LocalAuthSession {
+  userId: string;
+  username: string;
+  isEnvAdmin: boolean;
+  createdAt: number;
+  expiresAt: number;
+}
+
+export interface DbProject {
+  id: string;
+  code: string;
+  name: string;
+  clientOrDept: string;
+  track: 'fulltime' | 'freelance';
+  status: 'active' | 'on_hold' | 'completed' | 'archived';
+  budgetLimit: number;
+  description: string;
+  startDate: string;
+  targetEndDate: string;
+  accentColor: string;
+  createdAt: string;
+}
+
+export interface DbTask {
+  id: string;
+  projectId: string;
+  title: string;
+  notes: string;
+  priority: 'low' | 'medium' | 'high' | 'urgent';
+  status: 'todo' | 'in_progress' | 'done';
+  planDate: string;
+  deadlineDate: string;
+  googleEventId?: string;
+  googleSyncedAt?: string;
+  outlookEventId?: string;
+  outlookSyncedAt?: string;
+  createdAt: string;
+  completedAt?: string;
+}
+
+export interface DbExpense {
+  id: string;
+  projectId: string;
+  title: string;
+  category:
+    | 'software'
+    | 'hardware'
+    | 'contractor'
+    | 'travel'
+    | 'marketing'
+    | 'operations'
+    | 'other';
+  amount: number;
+  date: string;
+  notes: string;
+  linkedVisitId?: string;
+  createdAt: string;
+}
+
+export interface DbVisit {
+  id: string;
+  projectId: string;
+  customerName: string;
+  location: string;
+  visitDate: string;
+  visitTime: string;
+  purpose: string;
+  status: 'scheduled' | 'completed' | 'cancelled';
+  vehicleType: 'car' | 'motorcycle';
+  gasCost: number;
+  tollCost: number;
+  linkedExpenseId?: string;
+  googleEventId?: string;
+  googleSyncedAt?: string;
+  outlookEventId?: string;
+  outlookSyncedAt?: string;
+  createdAt: string;
+}
+
+export interface DbWorkLog {
+  id: string;
+  projectId?: string;
+  title: string;
+  status: 'doing' | 'done';
+  date: string;
+  durationMinutes: number;
+  notes: string;
+  createdAt: string;
+}
+
+export interface DbNotificationSettings {
+  deadlineLeadDays: number;
+  budgetWarningPercent: number;
+  externalCalendarSyncEnabled: boolean;
+  autoSyncGoogleCalendar: boolean;
+  autoSyncOutlookCalendar: boolean;
+  browserNotificationsEnabled: boolean;
+}
+
+export interface DbWorkspaceState {
+  projects: DbProject[];
+  tasks: DbTask[];
+  expenses: DbExpense[];
+  visits: DbVisit[];
+  workLogs: DbWorkLog[];
+  settings: DbNotificationSettings;
+  dismissedAlertIds: string[];
+}
+
+const DEFAULT_SETTINGS: DbNotificationSettings = {
+  deadlineLeadDays: 3,
+  budgetWarningPercent: 80,
+  externalCalendarSyncEnabled: true,
+  autoSyncGoogleCalendar: true,
+  autoSyncOutlookCalendar: true,
+  browserNotificationsEnabled: false,
+};
+
+function resolveDbPath(): string {
+  const raw = process.env.SQLITE_DB_PATH?.trim();
+  if (!raw) {
+    return path.resolve(DEFAULT_DATA_DIR, 'freelancy.db');
+  }
+  const resolved = path.isAbsolute(raw) ? path.normalize(raw) : path.resolve(ROOT_DIR, raw);
+  return resolved;
+}
+
+export const SQLITE_DB_PATH = resolveDbPath();
+
+function openDatabase(): Database.Database {
+  const dir = path.dirname(SQLITE_DB_PATH);
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+
+  const db = new Database(SQLITE_DB_PATH);
+  db.pragma('journal_mode = WAL');
+  db.pragma('foreign_keys = ON');
+  db.pragma('busy_timeout = 5000');
+
+  try {
+    if (fs.existsSync(SQLITE_DB_PATH)) {
+      fs.chmodSync(SQLITE_DB_PATH, 0o600);
+    }
+  } catch {
+    // Ignore chmod failures on filesystems that don't support POSIX modes
+  }
+
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS local_users (
+      id TEXT PRIMARY KEY,
+      username TEXT NOT NULL UNIQUE,
+      display_name TEXT NOT NULL,
+      password_hash TEXT NOT NULL,
+      role TEXT NOT NULL,
+      status TEXT NOT NULL,
+      allowed_sections_json TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      last_login_at TEXT
+    );
+
+    CREATE TABLE IF NOT EXISTS local_sessions (
+      token TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL,
+      username TEXT NOT NULL,
+      is_env_admin INTEGER NOT NULL DEFAULT 0,
+      created_at INTEGER NOT NULL,
+      expires_at INTEGER NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_local_sessions_expires
+      ON local_sessions (expires_at);
+
+    CREATE TABLE IF NOT EXISTS projects (
+      id TEXT PRIMARY KEY,
+      code TEXT NOT NULL,
+      name TEXT NOT NULL,
+      client_or_dept TEXT NOT NULL,
+      track TEXT NOT NULL,
+      status TEXT NOT NULL,
+      budget_limit REAL NOT NULL DEFAULT 0,
+      description TEXT NOT NULL DEFAULT '',
+      start_date TEXT NOT NULL,
+      target_end_date TEXT NOT NULL,
+      accent_color TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      sort_order INTEGER NOT NULL DEFAULT 0
+    );
+
+    CREATE TABLE IF NOT EXISTS tasks (
+      id TEXT PRIMARY KEY,
+      project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+      title TEXT NOT NULL,
+      notes TEXT NOT NULL DEFAULT '',
+      priority TEXT NOT NULL,
+      status TEXT NOT NULL,
+      plan_date TEXT NOT NULL,
+      deadline_date TEXT NOT NULL,
+      google_event_id TEXT,
+      google_synced_at TEXT,
+      outlook_event_id TEXT,
+      outlook_synced_at TEXT,
+      created_at TEXT NOT NULL,
+      completed_at TEXT,
+      sort_order INTEGER NOT NULL DEFAULT 0
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_tasks_project ON tasks (project_id);
+
+    CREATE TABLE IF NOT EXISTS expenses (
+      id TEXT PRIMARY KEY,
+      project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+      title TEXT NOT NULL,
+      category TEXT NOT NULL,
+      amount REAL NOT NULL DEFAULT 0,
+      date TEXT NOT NULL,
+      notes TEXT NOT NULL DEFAULT '',
+      linked_visit_id TEXT,
+      created_at TEXT NOT NULL,
+      sort_order INTEGER NOT NULL DEFAULT 0
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_expenses_project ON expenses (project_id);
+
+    CREATE TABLE IF NOT EXISTS visits (
+      id TEXT PRIMARY KEY,
+      project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+      customer_name TEXT NOT NULL,
+      location TEXT NOT NULL DEFAULT '',
+      visit_date TEXT NOT NULL,
+      visit_time TEXT NOT NULL,
+      purpose TEXT NOT NULL DEFAULT '',
+      status TEXT NOT NULL,
+      vehicle_type TEXT NOT NULL,
+      gas_cost REAL NOT NULL DEFAULT 0,
+      toll_cost REAL NOT NULL DEFAULT 0,
+      linked_expense_id TEXT,
+      google_event_id TEXT,
+      google_synced_at TEXT,
+      outlook_event_id TEXT,
+      outlook_synced_at TEXT,
+      created_at TEXT NOT NULL,
+      sort_order INTEGER NOT NULL DEFAULT 0
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_visits_project ON visits (project_id);
+
+    CREATE TABLE IF NOT EXISTS work_logs (
+      id TEXT PRIMARY KEY,
+      project_id TEXT REFERENCES projects(id) ON DELETE SET NULL,
+      title TEXT NOT NULL,
+      status TEXT NOT NULL,
+      date TEXT NOT NULL,
+      duration_minutes INTEGER NOT NULL DEFAULT 30,
+      notes TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL,
+      sort_order INTEGER NOT NULL DEFAULT 0
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_work_logs_date ON work_logs (date);
+
+    CREATE TABLE IF NOT EXISTS app_settings (
+      key TEXT PRIMARY KEY,
+      value_json TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    );
+  `);
+
+  return db;
+}
+
+const db = openDatabase();
+
+function migrateLegacyJsonAuthFiles(): void {
+  const usersFile = path.resolve(DEFAULT_DATA_DIR, 'users.json');
+  const sessionsFile = path.resolve(DEFAULT_DATA_DIR, 'sessions.json');
+
+  const userCountRow = db
+    .prepare('SELECT COUNT(*) as cnt FROM local_users')
+    .get() as { cnt: number };
+
+  if (
+    userCountRow.cnt === 0 &&
+    usersFile.startsWith(DEFAULT_DATA_DIR + path.sep) &&
+    fs.existsSync(usersFile)
+  ) {
+    try {
+      const raw = fs.readFileSync(usersFile, 'utf8');
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed) && parsed.length > 0) {
+        const insertUserStmt = db.prepare(`
+          INSERT OR IGNORE INTO local_users
+          (id, username, display_name, password_hash, role, status, allowed_sections_json, created_at, last_login_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `);
+        const tx = db.transaction((items: unknown[]) => {
+          for (const item of items) {
+            if (!item || typeof item !== 'object') continue;
+            const u = item as Partial<StoredLocalUser>;
+            if (!u.id || !u.username || !u.passwordHash) continue;
+            insertUserStmt.run(
+              u.id,
+              u.username,
+              u.displayName || u.username,
+              u.passwordHash,
+              u.role || 'member',
+              u.status || 'active',
+              JSON.stringify(Array.isArray(u.allowedSections) ? u.allowedSections : ['dashboard']),
+              u.createdAt || new Date().toISOString(),
+              u.lastLoginAt ?? null
+            );
+          }
+        });
+        tx(parsed);
+      }
+    } catch {
+      // Ignore malformed legacy users file
+    }
+  }
+
+  const sessCountRow = db
+    .prepare('SELECT COUNT(*) as cnt FROM local_sessions')
+    .get() as { cnt: number };
+
+  if (
+    sessCountRow.cnt === 0 &&
+    sessionsFile.startsWith(DEFAULT_DATA_DIR + path.sep) &&
+    fs.existsSync(sessionsFile)
+  ) {
+    try {
+      const raw = fs.readFileSync(sessionsFile, 'utf8');
+      const parsed = JSON.parse(raw) as Record<string, unknown>;
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        const now = Date.now();
+        const insertSessStmt = db.prepare(`
+          INSERT OR IGNORE INTO local_sessions
+          (token, user_id, username, is_env_admin, created_at, expires_at)
+          VALUES (?, ?, ?, ?, ?, ?)
+        `);
+        const tx = db.transaction((entries: [string, unknown][]) => {
+          for (const [token, val] of entries) {
+            if (typeof token !== 'string' || token.length < 32 || !val || typeof val !== 'object') {
+              continue;
+            }
+            const s = val as Partial<LocalAuthSession>;
+            if (
+              typeof s.userId === 'string' &&
+              typeof s.username === 'string' &&
+              typeof s.isEnvAdmin === 'boolean' &&
+              typeof s.createdAt === 'number' &&
+              typeof s.expiresAt === 'number' &&
+              s.expiresAt > now
+            ) {
+              insertSessStmt.run(
+                token,
+                s.userId,
+                s.username,
+                s.isEnvAdmin ? 1 : 0,
+                s.createdAt,
+                s.expiresAt
+              );
+            }
+          }
+        });
+        tx(Object.entries(parsed));
+      }
+    } catch {
+      // Ignore malformed legacy sessions file
+    }
+  }
+}
+
+migrateLegacyJsonAuthFiles();
+
+// ---- Local Users Queries ----
+
+interface UserRow {
+  id: string;
+  username: string;
+  display_name: string;
+  password_hash: string;
+  role: string;
+  status: string;
+  allowed_sections_json: string;
+  created_at: string;
+  last_login_at: string | null;
+}
+
+function mapUserRow(row: UserRow): StoredLocalUser {
+  let sections: WorkspaceSection[] = ['dashboard'];
+  try {
+    const parsed = JSON.parse(row.allowed_sections_json);
+    if (Array.isArray(parsed)) {
+      sections = parsed as WorkspaceSection[];
+    }
+  } catch {
+    sections = ['dashboard'];
+  }
+  return {
+    id: row.id,
+    username: row.username,
+    displayName: row.display_name,
+    passwordHash: row.password_hash,
+    role: row.role as LocalUserRole,
+    status: row.status as LocalUserStatus,
+    allowedSections: sections,
+    createdAt: row.created_at,
+    lastLoginAt: row.last_login_at ?? undefined,
+  };
+}
+
+export function getAllLocalUsers(): StoredLocalUser[] {
+  const rows = db
+    .prepare(
+      `SELECT id, username, display_name, password_hash, role, status, allowed_sections_json, created_at, last_login_at
+       FROM local_users
+       ORDER BY created_at DESC`
+    )
+    .all() as UserRow[];
+  return rows.map(mapUserRow);
+}
+
+export function getLocalUserCount(): number {
+  const row = db.prepare('SELECT COUNT(*) as cnt FROM local_users').get() as { cnt: number };
+  return row.cnt;
+}
+
+export function getLocalUserById(id: string): StoredLocalUser | null {
+  const row = db
+    .prepare(
+      `SELECT id, username, display_name, password_hash, role, status, allowed_sections_json, created_at, last_login_at
+       FROM local_users WHERE id = ?`
+    )
+    .get(id) as UserRow | undefined;
+  return row ? mapUserRow(row) : null;
+}
+
+export function getLocalUserByUsername(username: string): StoredLocalUser | null {
+  const row = db
+    .prepare(
+      `SELECT id, username, display_name, password_hash, role, status, allowed_sections_json, created_at, last_login_at
+       FROM local_users WHERE username = ?`
+    )
+    .get(username) as UserRow | undefined;
+  return row ? mapUserRow(row) : null;
+}
+
+export function insertLocalUser(user: StoredLocalUser): void {
+  db.prepare(
+    `INSERT INTO local_users
+     (id, username, display_name, password_hash, role, status, allowed_sections_json, created_at, last_login_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  ).run(
+    user.id,
+    user.username,
+    user.displayName,
+    user.passwordHash,
+    user.role,
+    user.status,
+    JSON.stringify(user.allowedSections),
+    user.createdAt,
+    user.lastLoginAt ?? null
+  );
+}
+
+export function updateLocalUserRecord(user: StoredLocalUser): void {
+  db.prepare(
+    `UPDATE local_users
+     SET display_name = ?, password_hash = ?, role = ?, status = ?, allowed_sections_json = ?, last_login_at = ?
+     WHERE id = ?`
+  ).run(
+    user.displayName,
+    user.passwordHash,
+    user.role,
+    user.status,
+    JSON.stringify(user.allowedSections),
+    user.lastLoginAt ?? null,
+    user.id
+  );
+}
+
+export function deleteLocalUserRecord(userId: string): void {
+  db.prepare('DELETE FROM local_users WHERE id = ?').run(userId);
+}
+
+// ---- Local Sessions Queries ----
+
+interface SessionRow {
+  token: string;
+  user_id: string;
+  username: string;
+  is_env_admin: number;
+  created_at: number;
+  expires_at: number;
+}
+
+export function getLocalSession(token: string): LocalAuthSession | null {
+  const row = db
+    .prepare(
+      `SELECT token, user_id, username, is_env_admin, created_at, expires_at
+       FROM local_sessions WHERE token = ?`
+    )
+    .get(token) as SessionRow | undefined;
+  if (!row) return null;
+  return {
+    userId: row.user_id,
+    username: row.username,
+    isEnvAdmin: row.is_env_admin === 1,
+    createdAt: row.created_at,
+    expiresAt: row.expires_at,
+  };
+}
+
+export function upsertLocalSession(token: string, session: LocalAuthSession): void {
+  db.prepare(
+    `INSERT INTO local_sessions (token, user_id, username, is_env_admin, created_at, expires_at)
+     VALUES (?, ?, ?, ?, ?, ?)
+     ON CONFLICT(token) DO UPDATE SET
+       user_id = excluded.user_id,
+       username = excluded.username,
+       is_env_admin = excluded.is_env_admin,
+       created_at = excluded.created_at,
+       expires_at = excluded.expires_at`
+  ).run(
+    token,
+    session.userId,
+    session.username,
+    session.isEnvAdmin ? 1 : 0,
+    session.createdAt,
+    session.expiresAt
+  );
+}
+
+export function deleteLocalSession(token: string): void {
+  db.prepare('DELETE FROM local_sessions WHERE token = ?').run(token);
+}
+
+export function deleteLocalSessionsForUser(userId: string): void {
+  db.prepare('DELETE FROM local_sessions WHERE user_id = ?').run(userId);
+}
+
+export function pruneExpiredLocalSessions(now = Date.now()): void {
+  db.prepare('DELETE FROM local_sessions WHERE expires_at < ?').run(now);
+}
+
+// ---- Workspace Data Queries ----
+
+export function isWorkspaceInitialized(): boolean {
+  const row = db
+    .prepare("SELECT value_json FROM app_settings WHERE key = 'workspace_initialized'")
+    .get() as { value_json: string } | undefined;
+  return row?.value_json === 'true';
+}
+
+export function readWorkspaceFromDb(): DbWorkspaceState {
+  const projectRows = db
+    .prepare(
+      `SELECT id, code, name, client_or_dept, track, status, budget_limit, description,
+              start_date, target_end_date, accent_color, created_at
+       FROM projects ORDER BY sort_order ASC, created_at ASC`
+    )
+    .all() as Array<{
+    id: string;
+    code: string;
+    name: string;
+    client_or_dept: string;
+    track: string;
+    status: string;
+    budget_limit: number;
+    description: string;
+    start_date: string;
+    target_end_date: string;
+    accent_color: string;
+    created_at: string;
+  }>;
+
+  const taskRows = db
+    .prepare(
+      `SELECT id, project_id, title, notes, priority, status, plan_date, deadline_date,
+              google_event_id, google_synced_at, outlook_event_id, outlook_synced_at,
+              created_at, completed_at
+       FROM tasks ORDER BY sort_order ASC, created_at ASC`
+    )
+    .all() as Array<{
+    id: string;
+    project_id: string;
+    title: string;
+    notes: string;
+    priority: string;
+    status: string;
+    plan_date: string;
+    deadline_date: string;
+    google_event_id: string | null;
+    google_synced_at: string | null;
+    outlook_event_id: string | null;
+    outlook_synced_at: string | null;
+    created_at: string;
+    completed_at: string | null;
+  }>;
+
+  const expenseRows = db
+    .prepare(
+      `SELECT id, project_id, title, category, amount, date, notes, linked_visit_id, created_at
+       FROM expenses ORDER BY sort_order ASC, created_at ASC`
+    )
+    .all() as Array<{
+    id: string;
+    project_id: string;
+    title: string;
+    category: string;
+    amount: number;
+    date: string;
+    notes: string;
+    linked_visit_id: string | null;
+    created_at: string;
+  }>;
+
+  const visitRows = db
+    .prepare(
+      `SELECT id, project_id, customer_name, location, visit_date, visit_time, purpose, status,
+              vehicle_type, gas_cost, toll_cost, linked_expense_id,
+              google_event_id, google_synced_at, outlook_event_id, outlook_synced_at, created_at
+       FROM visits ORDER BY sort_order ASC, created_at ASC`
+    )
+    .all() as Array<{
+    id: string;
+    project_id: string;
+    customer_name: string;
+    location: string;
+    visit_date: string;
+    visit_time: string;
+    purpose: string;
+    status: string;
+    vehicle_type: string;
+    gas_cost: number;
+    toll_cost: number;
+    linked_expense_id: string | null;
+    google_event_id: string | null;
+    google_synced_at: string | null;
+    outlook_event_id: string | null;
+    outlook_synced_at: string | null;
+    created_at: string;
+  }>;
+
+  const workLogRows = db
+    .prepare(
+      `SELECT id, project_id, title, status, date, duration_minutes, notes, created_at
+       FROM work_logs ORDER BY sort_order ASC, created_at ASC`
+    )
+    .all() as Array<{
+    id: string;
+    project_id: string | null;
+    title: string;
+    status: string;
+    date: string;
+    duration_minutes: number;
+    notes: string;
+    created_at: string;
+  }>;
+
+  const settingsRow = db
+    .prepare("SELECT value_json FROM app_settings WHERE key = 'notification_settings'")
+    .get() as { value_json: string } | undefined;
+
+  let settings: DbNotificationSettings = { ...DEFAULT_SETTINGS };
+  if (settingsRow) {
+    try {
+      const parsed = JSON.parse(settingsRow.value_json) as Partial<DbNotificationSettings>;
+      settings = { ...DEFAULT_SETTINGS, ...parsed };
+    } catch {
+      settings = { ...DEFAULT_SETTINGS };
+    }
+  }
+
+  const dismissedRow = db
+    .prepare("SELECT value_json FROM app_settings WHERE key = 'dismissed_alert_ids'")
+    .get() as { value_json: string } | undefined;
+
+  let dismissedAlertIds: string[] = [];
+  if (dismissedRow) {
+    try {
+      const parsed = JSON.parse(dismissedRow.value_json);
+      if (Array.isArray(parsed)) {
+        dismissedAlertIds = parsed.filter((x): x is string => typeof x === 'string');
+      }
+    } catch {
+      dismissedAlertIds = [];
+    }
+  }
+
+  return {
+    projects: projectRows.map((r) => ({
+      id: r.id,
+      code: r.code,
+      name: r.name,
+      clientOrDept: r.client_or_dept,
+      track: r.track === 'fulltime' ? 'fulltime' : 'freelance',
+      status:
+        r.status === 'on_hold' || r.status === 'completed' || r.status === 'archived'
+          ? r.status
+          : 'active',
+      budgetLimit: Number(r.budget_limit) || 0,
+      description: r.description || '',
+      startDate: r.start_date,
+      targetEndDate: r.target_end_date,
+      accentColor: r.accent_color || '#2563eb',
+      createdAt: r.created_at,
+    })),
+    tasks: taskRows.map((r) => ({
+      id: r.id,
+      projectId: r.project_id,
+      title: r.title,
+      notes: r.notes || '',
+      priority:
+        r.priority === 'low' ||
+        r.priority === 'medium' ||
+        r.priority === 'high' ||
+        r.priority === 'urgent'
+          ? r.priority
+          : 'medium',
+      status: r.status === 'in_progress' || r.status === 'done' ? r.status : 'todo',
+      planDate: r.plan_date,
+      deadlineDate: r.deadline_date,
+      ...(r.google_event_id ? { googleEventId: r.google_event_id } : {}),
+      ...(r.google_synced_at ? { googleSyncedAt: r.google_synced_at } : {}),
+      ...(r.outlook_event_id ? { outlookEventId: r.outlook_event_id } : {}),
+      ...(r.outlook_synced_at ? { outlookSyncedAt: r.outlook_synced_at } : {}),
+      createdAt: r.created_at,
+      ...(r.completed_at ? { completedAt: r.completed_at } : {}),
+    })),
+    expenses: expenseRows.map((r) => ({
+      id: r.id,
+      projectId: r.project_id,
+      title: r.title,
+      category: sanitizeExpenseCategory(r.category),
+      amount: Number(r.amount) || 0,
+      date: r.date,
+      notes: r.notes || '',
+      ...(r.linked_visit_id ? { linkedVisitId: r.linked_visit_id } : {}),
+      createdAt: r.created_at,
+    })),
+    visits: visitRows.map((r) => ({
+      id: r.id,
+      projectId: r.project_id,
+      customerName: r.customer_name,
+      location: r.location || '',
+      visitDate: r.visit_date,
+      visitTime: r.visit_time || '09:00',
+      purpose: r.purpose || '',
+      status:
+        r.status === 'completed' || r.status === 'cancelled' ? r.status : 'scheduled',
+      vehicleType: r.vehicle_type === 'car' ? 'car' : 'motorcycle',
+      gasCost: Number(r.gas_cost) || 0,
+      tollCost: Number(r.toll_cost) || 0,
+      ...(r.linked_expense_id ? { linkedExpenseId: r.linked_expense_id } : {}),
+      ...(r.google_event_id ? { googleEventId: r.google_event_id } : {}),
+      ...(r.google_synced_at ? { googleSyncedAt: r.google_synced_at } : {}),
+      ...(r.outlook_event_id ? { outlookEventId: r.outlook_event_id } : {}),
+      ...(r.outlook_synced_at ? { outlookSyncedAt: r.outlook_synced_at } : {}),
+      createdAt: r.created_at,
+    })),
+    workLogs: workLogRows.map((r) => ({
+      id: r.id,
+      ...(r.project_id ? { projectId: r.project_id } : {}),
+      title: r.title,
+      status: r.status === 'done' ? 'done' : 'doing',
+      date: r.date,
+      durationMinutes: Number(r.duration_minutes) || 30,
+      notes: r.notes || '',
+      createdAt: r.created_at,
+    })),
+    settings,
+    dismissedAlertIds,
+  };
+}
+
+function sanitizeExpenseCategory(val: unknown): DbExpense['category'] {
+  switch (val) {
+    case 'software':
+    case 'hardware':
+    case 'contractor':
+    case 'travel':
+    case 'marketing':
+    case 'operations':
+    case 'other':
+      return val;
+    default:
+      return 'other';
+  }
+}
+
+function str(val: unknown, fallback = '', maxLen = 2000): string {
+  return typeof val === 'string' ? val.slice(0, maxLen) : fallback;
+}
+
+function num(val: unknown, fallback = 0): number {
+  const n = Number(val);
+  return Number.isFinite(n) ? n : fallback;
+}
+
+export function sanitizeWorkspacePayload(raw: unknown): DbWorkspaceState {
+  const obj = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
+  const nowISO = new Date().toISOString();
+
+  const rawProjects = Array.isArray(obj.projects) ? obj.projects : [];
+  const projects: DbProject[] = [];
+  const seenProjectIds = new Set<string>();
+
+  for (const item of rawProjects) {
+    if (!item || typeof item !== 'object') continue;
+    const p = item as Record<string, unknown>;
+    const id = str(p.id, '', 120).trim();
+    if (!id || seenProjectIds.has(id)) continue;
+    seenProjectIds.add(id);
+    const track = p.track === 'fulltime' ? 'fulltime' : 'freelance';
+    const status =
+      p.status === 'on_hold' || p.status === 'completed' || p.status === 'archived'
+        ? p.status
+        : 'active';
+    projects.push({
+      id,
+      code: str(p.code, `${track === 'fulltime' ? 'FT' : 'FL'}-101`, 32),
+      name: str(p.name, 'Untitled Project', 160),
+      clientOrDept: str(p.clientOrDept, '', 160),
+      track,
+      status,
+      budgetLimit: Math.max(0, num(p.budgetLimit, 0)),
+      description: str(p.description, '', 4000),
+      startDate: str(p.startDate, nowISO.slice(0, 10), 20),
+      targetEndDate: str(p.targetEndDate, nowISO.slice(0, 10), 20),
+      accentColor: str(p.accentColor, '#2563eb', 32),
+      createdAt: str(p.createdAt, nowISO, 64),
+    });
+  }
+
+  const rawTasks = Array.isArray(obj.tasks) ? obj.tasks : [];
+  const tasks: DbTask[] = [];
+  const seenTaskIds = new Set<string>();
+
+  for (const item of rawTasks) {
+    if (!item || typeof item !== 'object') continue;
+    const t = item as Record<string, unknown>;
+    const id = str(t.id, '', 120).trim();
+    const projectId = str(t.projectId, '', 120).trim();
+    if (!id || !projectId || !seenProjectIds.has(projectId) || seenTaskIds.has(id)) continue;
+    seenTaskIds.add(id);
+    const priority =
+      t.priority === 'low' || t.priority === 'medium' || t.priority === 'high' || t.priority === 'urgent'
+        ? t.priority
+        : 'medium';
+    const status =
+      t.status === 'in_progress' || t.status === 'done' ? t.status : 'todo';
+    tasks.push({
+      id,
+      projectId,
+      title: str(t.title, 'Untitled Task', 240),
+      notes: str(t.notes, '', 4000),
+      priority,
+      status,
+      planDate: str(t.planDate, nowISO.slice(0, 10), 20),
+      deadlineDate: str(t.deadlineDate, nowISO.slice(0, 10), 20),
+      googleEventId: typeof t.googleEventId === 'string' ? t.googleEventId.slice(0, 512) : undefined,
+      googleSyncedAt: typeof t.googleSyncedAt === 'string' ? t.googleSyncedAt.slice(0, 64) : undefined,
+      outlookEventId: typeof t.outlookEventId === 'string' ? t.outlookEventId.slice(0, 512) : undefined,
+      outlookSyncedAt: typeof t.outlookSyncedAt === 'string' ? t.outlookSyncedAt.slice(0, 64) : undefined,
+      createdAt: str(t.createdAt, nowISO, 64),
+      completedAt: typeof t.completedAt === 'string' ? t.completedAt.slice(0, 64) : undefined,
+    });
+  }
+
+  const rawExpenses = Array.isArray(obj.expenses) ? obj.expenses : [];
+  const expenses: DbExpense[] = [];
+  const seenExpenseIds = new Set<string>();
+
+  for (const item of rawExpenses) {
+    if (!item || typeof item !== 'object') continue;
+    const e = item as Record<string, unknown>;
+    const id = str(e.id, '', 120).trim();
+    const projectId = str(e.projectId, '', 120).trim();
+    if (!id || !projectId || !seenProjectIds.has(projectId) || seenExpenseIds.has(id)) continue;
+    seenExpenseIds.add(id);
+    expenses.push({
+      id,
+      projectId,
+      title: str(e.title, 'Expense', 240),
+      category: sanitizeExpenseCategory(e.category),
+      amount: Math.max(0, num(e.amount, 0)),
+      date: str(e.date, nowISO.slice(0, 10), 20),
+      notes: str(e.notes, '', 4000),
+      linkedVisitId: typeof e.linkedVisitId === 'string' ? e.linkedVisitId.slice(0, 120) : undefined,
+      createdAt: str(e.createdAt, nowISO, 64),
+    });
+  }
+
+  const rawVisits = Array.isArray(obj.visits) ? obj.visits : [];
+  const visits: DbVisit[] = [];
+  const seenVisitIds = new Set<string>();
+
+  for (const item of rawVisits) {
+    if (!item || typeof item !== 'object') continue;
+    const v = item as Record<string, unknown>;
+    const id = str(v.id, '', 120).trim();
+    const projectId = str(v.projectId, '', 120).trim();
+    if (!id || !projectId || !seenProjectIds.has(projectId) || seenVisitIds.has(id)) continue;
+    seenVisitIds.add(id);
+    const status =
+      v.status === 'completed' || v.status === 'cancelled' ? v.status : 'scheduled';
+    const vehicleType = v.vehicleType === 'car' ? 'car' : 'motorcycle';
+    visits.push({
+      id,
+      projectId,
+      customerName: str(v.customerName, 'Customer', 200),
+      location: str(v.location, '', 300),
+      visitDate: str(v.visitDate, nowISO.slice(0, 10), 20),
+      visitTime: str(v.visitTime, '09:00', 16),
+      purpose: str(v.purpose, '', 2000),
+      status,
+      vehicleType,
+      gasCost: Math.max(0, num(v.gasCost, 0)),
+      tollCost: Math.max(0, num(v.tollCost, 0)),
+      linkedExpenseId: typeof v.linkedExpenseId === 'string' ? v.linkedExpenseId.slice(0, 120) : undefined,
+      googleEventId: typeof v.googleEventId === 'string' ? v.googleEventId.slice(0, 512) : undefined,
+      googleSyncedAt: typeof v.googleSyncedAt === 'string' ? v.googleSyncedAt.slice(0, 64) : undefined,
+      outlookEventId: typeof v.outlookEventId === 'string' ? v.outlookEventId.slice(0, 512) : undefined,
+      outlookSyncedAt: typeof v.outlookSyncedAt === 'string' ? v.outlookSyncedAt.slice(0, 64) : undefined,
+      createdAt: str(v.createdAt, nowISO, 64),
+    });
+  }
+
+  const rawLogs = Array.isArray(obj.workLogs) ? obj.workLogs : [];
+  const workLogs: DbWorkLog[] = [];
+  const seenLogIds = new Set<string>();
+
+  for (const item of rawLogs) {
+    if (!item || typeof item !== 'object') continue;
+    const l = item as Record<string, unknown>;
+    const id = str(l.id, '', 120).trim();
+    if (!id || seenLogIds.has(id)) continue;
+    seenLogIds.add(id);
+    const rawProjectId = typeof l.projectId === 'string' ? l.projectId.trim() : '';
+    const projectId = rawProjectId && seenProjectIds.has(rawProjectId) ? rawProjectId : undefined;
+    workLogs.push({
+      id,
+      ...(projectId ? { projectId } : {}),
+      title: str(l.title, 'Daily entry', 240),
+      status: l.status === 'done' ? 'done' : 'doing',
+      date: str(l.date, nowISO.slice(0, 10), 20),
+      durationMinutes: Math.max(1, Math.round(num(l.durationMinutes, 30))),
+      notes: str(l.notes, '', 4000),
+      createdAt: str(l.createdAt, nowISO, 64),
+    });
+  }
+
+  const rawSettings =
+    obj.settings && typeof obj.settings === 'object'
+      ? (obj.settings as Record<string, unknown>)
+      : {};
+  const settings: DbNotificationSettings = {
+    deadlineLeadDays: Math.max(0, Math.min(30, Math.round(num(rawSettings.deadlineLeadDays, DEFAULT_SETTINGS.deadlineLeadDays)))),
+    budgetWarningPercent: Math.max(10, Math.min(100, Math.round(num(rawSettings.budgetWarningPercent, DEFAULT_SETTINGS.budgetWarningPercent)))),
+    externalCalendarSyncEnabled:
+      typeof rawSettings.externalCalendarSyncEnabled === 'boolean'
+        ? rawSettings.externalCalendarSyncEnabled
+        : DEFAULT_SETTINGS.externalCalendarSyncEnabled,
+    autoSyncGoogleCalendar:
+      typeof rawSettings.autoSyncGoogleCalendar === 'boolean'
+        ? rawSettings.autoSyncGoogleCalendar
+        : DEFAULT_SETTINGS.autoSyncGoogleCalendar,
+    autoSyncOutlookCalendar:
+      typeof rawSettings.autoSyncOutlookCalendar === 'boolean'
+        ? rawSettings.autoSyncOutlookCalendar
+        : DEFAULT_SETTINGS.autoSyncOutlookCalendar,
+    browserNotificationsEnabled:
+      typeof rawSettings.browserNotificationsEnabled === 'boolean'
+        ? rawSettings.browserNotificationsEnabled
+        : DEFAULT_SETTINGS.browserNotificationsEnabled,
+  };
+
+  const dismissedAlertIds = Array.isArray(obj.dismissedAlertIds)
+    ? Array.from(
+        new Set(
+          obj.dismissedAlertIds
+            .filter((x): x is string => typeof x === 'string' && x.length <= 200)
+        )
+      )
+    : [];
+
+  return {
+    projects,
+    tasks,
+    expenses,
+    visits,
+    workLogs,
+    settings,
+    dismissedAlertIds,
+  };
+}
+
+const writeWorkspaceTransaction = db.transaction((state: DbWorkspaceState) => {
+  const nowISO = new Date().toISOString();
+
+  db.prepare('DELETE FROM tasks').run();
+  db.prepare('DELETE FROM expenses').run();
+  db.prepare('DELETE FROM visits').run();
+  db.prepare('DELETE FROM work_logs').run();
+  db.prepare('DELETE FROM projects').run();
+
+  const insertProject = db.prepare(`
+    INSERT INTO projects
+    (id, code, name, client_or_dept, track, status, budget_limit, description, start_date, target_end_date, accent_color, created_at, sort_order)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+
+  state.projects.forEach((p, idx) => {
+    insertProject.run(
+      p.id,
+      p.code,
+      p.name,
+      p.clientOrDept,
+      p.track,
+      p.status,
+      p.budgetLimit,
+      p.description,
+      p.startDate,
+      p.targetEndDate,
+      p.accentColor,
+      p.createdAt,
+      idx
+    );
+  });
+
+  const insertTask = db.prepare(`
+    INSERT INTO tasks
+    (id, project_id, title, notes, priority, status, plan_date, deadline_date,
+     google_event_id, google_synced_at, outlook_event_id, outlook_synced_at, created_at, completed_at, sort_order)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+
+  state.tasks.forEach((t, idx) => {
+    insertTask.run(
+      t.id,
+      t.projectId,
+      t.title,
+      t.notes,
+      t.priority,
+      t.status,
+      t.planDate,
+      t.deadlineDate,
+      t.googleEventId ?? null,
+      t.googleSyncedAt ?? null,
+      t.outlookEventId ?? null,
+      t.outlookSyncedAt ?? null,
+      t.createdAt,
+      t.completedAt ?? null,
+      idx
+    );
+  });
+
+  const insertExpense = db.prepare(`
+    INSERT INTO expenses
+    (id, project_id, title, category, amount, date, notes, linked_visit_id, created_at, sort_order)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+
+  state.expenses.forEach((e, idx) => {
+    insertExpense.run(
+      e.id,
+      e.projectId,
+      e.title,
+      e.category,
+      e.amount,
+      e.date,
+      e.notes,
+      e.linkedVisitId ?? null,
+      e.createdAt,
+      idx
+    );
+  });
+
+  const insertVisit = db.prepare(`
+    INSERT INTO visits
+    (id, project_id, customer_name, location, visit_date, visit_time, purpose, status,
+     vehicle_type, gas_cost, toll_cost, linked_expense_id,
+     google_event_id, google_synced_at, outlook_event_id, outlook_synced_at, created_at, sort_order)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+
+  state.visits.forEach((v, idx) => {
+    insertVisit.run(
+      v.id,
+      v.projectId,
+      v.customerName,
+      v.location,
+      v.visitDate,
+      v.visitTime,
+      v.purpose,
+      v.status,
+      v.vehicleType,
+      v.gasCost,
+      v.tollCost,
+      v.linkedExpenseId ?? null,
+      v.googleEventId ?? null,
+      v.googleSyncedAt ?? null,
+      v.outlookEventId ?? null,
+      v.outlookSyncedAt ?? null,
+      v.createdAt,
+      idx
+    );
+  });
+
+  const insertWorkLog = db.prepare(`
+    INSERT INTO work_logs
+    (id, project_id, title, status, date, duration_minutes, notes, created_at, sort_order)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+
+  state.workLogs.forEach((l, idx) => {
+    insertWorkLog.run(
+      l.id,
+      l.projectId ?? null,
+      l.title,
+      l.status,
+      l.date,
+      l.durationMinutes,
+      l.notes,
+      l.createdAt,
+      idx
+    );
+  });
+
+  const upsertSetting = db.prepare(`
+    INSERT INTO app_settings (key, value_json, updated_at)
+    VALUES (?, ?, ?)
+    ON CONFLICT(key) DO UPDATE SET
+      value_json = excluded.value_json,
+      updated_at = excluded.updated_at
+  `);
+
+  upsertSetting.run('notification_settings', JSON.stringify(state.settings), nowISO);
+  upsertSetting.run('dismissed_alert_ids', JSON.stringify(state.dismissedAlertIds), nowISO);
+  upsertSetting.run('workspace_initialized', 'true', nowISO);
+});
+
+export function writeWorkspaceToDb(rawPayload: unknown): DbWorkspaceState {
+  const clean = sanitizeWorkspacePayload(rawPayload);
+  writeWorkspaceTransaction(clean);
+  return clean;
+}

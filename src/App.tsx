@@ -25,10 +25,15 @@ import {
   WorkspaceSection,
 } from './types';
 import {
-  loadWorkspaceState,
-  saveWorkspaceState,
+  clearLegacyLocalWorkspace,
+  createInitialWorkspaceState,
+  loadLegacyLocalWorkspace,
   WorkspaceState,
 } from './data/seedData';
+import {
+  fetchWorkspaceFromDb,
+  saveWorkspaceToDb,
+} from './services/workspaceDb';
 import {
   createDeadlineCalendarEvent,
   createVisitCalendarEvent,
@@ -95,12 +100,12 @@ const SECTION_TITLES: Record<WorkspaceSection, string> = {
 
 export default function App() {
   const [workspace, setWorkspace] = useState<WorkspaceState>(() =>
-    loadWorkspaceState()
+    createInitialWorkspaceState()
   );
+  const [isWorkspaceLoading, setIsWorkspaceLoading] = useState(false);
+  const [workspaceDbError, setWorkspaceDbError] = useState<string | null>(null);
   const [activeSection, setActiveSection] = useState<WorkspaceSection>('dashboard');
-  const [selectedProjectId, setSelectedProjectId] = useState<string | null>(
-    () => workspace.projects[0]?.id ?? null
-  );
+  const [selectedProjectId, setSelectedProjectId] = useState<string | null>(null);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
 
   // Local Workspace Authentication & Authorization (session persisted in HttpOnly cookie)
@@ -109,6 +114,11 @@ export default function App() {
   const [localUser, setLocalUser] = useState<LocalUser | null>(null);
   const [isCheckingSession, setIsCheckingSession] = useState(true);
   const [authNotice, setAuthNotice] = useState<string | null>(null);
+
+  const dbLoadedForUserIdRef = useRef<string | null>(null);
+  const skipNextDbSaveRef = useRef(false);
+  const saveInFlightRef = useRef(false);
+  const queuedWorkspaceRef = useRef<WorkspaceState | null>(null);
 
   // Google Auth & Calendar state (access token is kept strictly in memory)
   const [user, setUser] = useState<User | null>(null);
@@ -169,11 +179,6 @@ export default function App() {
   const enqueueCalendarConfirm = useCallback((req: CalendarMutationRequest) => {
     setCalendarConfirmQueue((prev) => [...prev, req]);
   }, []);
-
-  // Persist workspace to localStorage whenever state updates
-  useEffect(() => {
-    saveWorkspaceState(workspace);
-  }, [workspace]);
 
   const loadLocalAuthStatus = useCallback(async () => {
     setAuthStatusError(null);
@@ -240,6 +245,9 @@ export default function App() {
   const handleLocalSessionExpired = useCallback(() => {
     setLocalSession(null, null);
     setLocalUser(null);
+    dbLoadedForUserIdRef.current = null;
+    queuedWorkspaceRef.current = null;
+    setWorkspace(createInitialWorkspaceState());
     setAuthNotice('Your local session expired. Please sign in again.');
     void loadLocalAuthStatus();
   }, [loadLocalAuthStatus]);
@@ -249,6 +257,11 @@ export default function App() {
     await signOutOutlook();
     await signOutGoogleCalendar();
     setLocalUser(null);
+    dbLoadedForUserIdRef.current = null;
+    queuedWorkspaceRef.current = null;
+    setWorkspace(createInitialWorkspaceState());
+    setSelectedProjectId(null);
+    setWorkspaceDbError(null);
     setOutlookUser(null);
     setOutlookSessionToken(null);
     setOutlookEvents([]);
@@ -259,6 +272,100 @@ export default function App() {
     setAuthNotice(null);
     void loadLocalAuthStatus();
   }, [loadLocalAuthStatus]);
+
+  // Load workspace data from SQLite whenever user authenticates
+  const loadWorkspaceFromDatabase = useCallback(
+    async (userObj: LocalUser) => {
+      setIsWorkspaceLoading(true);
+      setWorkspaceDbError(null);
+      try {
+        const res = await fetchWorkspaceFromDb();
+        let nextWorkspace: WorkspaceState;
+        if (res.initialized && res.workspace) {
+          nextWorkspace = res.workspace;
+        } else {
+          const legacy = loadLegacyLocalWorkspace();
+          const seedOrLegacy = legacy ?? createInitialWorkspaceState();
+          if (userObj.role !== 'viewer') {
+            nextWorkspace = await saveWorkspaceToDb(seedOrLegacy);
+            if (legacy) clearLegacyLocalWorkspace();
+          } else {
+            nextWorkspace = seedOrLegacy;
+          }
+        }
+        skipNextDbSaveRef.current = true;
+        dbLoadedForUserIdRef.current = userObj.id;
+        setWorkspace(nextWorkspace);
+        setSelectedProjectId((prev) =>
+          prev && nextWorkspace.projects.some((p) => p.id === prev)
+            ? prev
+            : nextWorkspace.projects[0]?.id ?? null
+        );
+      } catch (err: unknown) {
+        const message =
+          err instanceof Error ? err.message : 'Failed to load workspace from database.';
+        if (message === 'LOCAL_AUTH_EXPIRED') {
+          handleLocalSessionExpired();
+          return;
+        }
+        setWorkspaceDbError(message);
+      } finally {
+        setIsWorkspaceLoading(false);
+      }
+    },
+    [handleLocalSessionExpired]
+  );
+
+  useEffect(() => {
+    if (!localUser) return;
+    if (dbLoadedForUserIdRef.current === localUser.id) return;
+    void loadWorkspaceFromDatabase(localUser);
+  }, [localUser, loadWorkspaceFromDatabase]);
+
+  // Serialized save to SQLite on every workspace mutation
+  const flushWorkspaceSave = useCallback(
+    async (snapshot: WorkspaceState) => {
+      if (saveInFlightRef.current) {
+        queuedWorkspaceRef.current = snapshot;
+        return;
+      }
+      saveInFlightRef.current = true;
+      try {
+        let current: WorkspaceState | null = snapshot;
+        while (current) {
+          const toSave = current;
+          queuedWorkspaceRef.current = null;
+          await saveWorkspaceToDb(toSave);
+          setWorkspaceDbError(null);
+          current = queuedWorkspaceRef.current;
+        }
+      } catch (err: unknown) {
+        const message =
+          err instanceof Error ? err.message : 'Failed to persist changes to database.';
+        if (message === 'LOCAL_AUTH_EXPIRED') {
+          handleLocalSessionExpired();
+          return;
+        }
+        setWorkspaceDbError(message);
+      } finally {
+        saveInFlightRef.current = false;
+      }
+    },
+    [handleLocalSessionExpired]
+  );
+
+  useEffect(() => {
+    if (!localUser || localUser.role === 'viewer') return;
+    if (dbLoadedForUserIdRef.current !== localUser.id) return;
+    if (skipNextDbSaveRef.current) {
+      skipNextDbSaveRef.current = false;
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      void flushWorkspaceSave(workspace);
+    }, 120);
+    return () => window.clearTimeout(timer);
+  }, [workspace, localUser, flushWorkspaceSave]);
 
   const fetchGoogleMonthEvents = useCallback(
     async (token: string, startISO?: string, endISO?: string) => {
@@ -1832,6 +1939,19 @@ export default function App() {
     );
   }
 
+  if (isWorkspaceLoading && dbLoadedForUserIdRef.current !== localUser.id) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-slate-50 px-4">
+        <div className="text-center space-y-2">
+          <div className="font-display text-lg font-bold tracking-tight text-slate-900">
+            Freelancy
+          </div>
+          <p className="text-xs text-slate-500">Loading workspace from SQLite database...</p>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="min-h-screen flex bg-slate-50 text-slate-900">
       <Sidebar
@@ -1869,6 +1989,22 @@ export default function App() {
         />
 
         <main className="flex-1 px-4 py-6 sm:px-6 lg:px-8 max-w-[1440px] w-full mx-auto">
+          {workspaceDbError && (
+            <div className="mb-5 flex items-center justify-between gap-3 rounded-lg border border-red-200 bg-red-50 px-4 py-2.5 text-xs text-red-700">
+              <span>
+                <strong className="font-semibold">Database Sync Error:</strong>{' '}
+                {workspaceDbError}
+              </span>
+              <button
+                type="button"
+                onClick={() => void loadWorkspaceFromDatabase(localUser)}
+                className="rounded border border-red-200 bg-white px-2.5 py-1 text-[11px] font-medium text-red-700 hover:bg-red-100 whitespace-nowrap"
+              >
+                Retry
+              </button>
+            </div>
+          )}
+
           {isReadOnly && (
             <div className="mb-5 rounded-lg border border-slate-200 bg-white px-4 py-2.5 text-xs text-slate-600">
               <span className="font-semibold text-slate-900">Read-Only Access:</span>{' '}
