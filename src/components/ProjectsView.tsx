@@ -39,6 +39,7 @@ import {
   formatTimeRange,
   priorityLabel,
   projectStatusLabel,
+  splitAndSortProjects,
   taskStatusLabel,
   trackLabel,
 } from '../utils/format';
@@ -126,7 +127,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
   );
 
   const filteredProjects = useMemo(() => {
-    return projects.filter((p) => {
+    const filtered = projects.filter((p) => {
       if (trackFilter !== 'all' && p.track !== trackFilter) return false;
       if (statusFilter !== 'all') {
         if (p.status !== statusFilter) return false;
@@ -144,6 +145,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
       }
       return true;
     });
+    return splitAndSortProjects(filtered).ordered;
   }, [projects, trackFilter, statusFilter, showArchived, search]);
 
   const activeProject =

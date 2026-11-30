@@ -31,7 +31,7 @@ export const ProjectModal: React.FC<ProjectModalProps> = ({
   const [code, setCode] = useState('');
   const [name, setName] = useState('');
   const [clientOrDept, setClientOrDept] = useState('');
-  const [track, setTrack] = useState<WorkTrack>('freelance');
+  const [track, setTrack] = useState<WorkTrack>('fulltime');
   const [status, setStatus] = useState<ProjectStatus>('active');
   const [budgetLimit, setBudgetLimit] = useState<number | ''>(defaultBudgetLimit);
   const [startDate, setStartDate] = useState(getTodayISO());
@@ -57,10 +57,10 @@ export const ProjectModal: React.FC<ProjectModalProps> = ({
       setAccentColor(editingProject.accentColor);
     } else {
       const today = getTodayISO();
-      setCode('FL-101');
+      setCode('FT-101');
       setName('');
       setClientOrDept('');
-      setTrack('freelance');
+      setTrack('fulltime');
       setStatus('active');
       setBudgetLimit(defaultBudgetLimit);
       setStartDate(today);
