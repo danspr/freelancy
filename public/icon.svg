@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="Freelancy">
+  <rect width="512" height="512" rx="96" fill="#1356D9" />
+  <path
+    d="M124 128 H206 L248 174 H186 V252 H298 V308 H186 V406 H124 Z"
+    fill="#FFFFFF"
+  />
+  <path
+    d="M218 128 H258 L304 176 L372 104 H416 L304 222 Z"
+    fill="#FFFFFF"
+  />
+</svg>

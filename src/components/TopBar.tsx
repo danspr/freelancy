@@ -1,6 +1,7 @@
 import React from 'react';
 import { Bell, CheckSquare, Menu, Plus } from 'lucide-react';
 import { LocalUser } from '../types';
+import { PWAInstallButton } from './PWAInstallButton';
 
 interface TopBarProps {
   breadcrumb: string;
@@ -63,6 +64,8 @@ export const TopBar: React.FC<TopBarProps> = ({
             </button>
           </>
         )}
+
+        <PWAInstallButton variant="header" />
 
         <button
           type="button"

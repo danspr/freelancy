@@ -15,6 +15,7 @@ import {
   X,
 } from 'lucide-react';
 import { LocalUser, WorkspaceSection } from '../types';
+import { PWAInstallButton } from './PWAInstallButton';
 
 interface SidebarProps {
   activeSection: WorkspaceSection;
@@ -101,9 +102,15 @@ export const Sidebar: React.FC<SidebarProps> = ({
               const home = visibleNavItems[0]?.id ?? 'dashboard';
               handleNav(home);
             }}
-            className="font-display text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 rounded"
+            className="inline-flex items-center gap-2.5 font-display text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 rounded"
           >
-            Freelancy
+            <img
+              src="/src/assets/images/freelancy_app_icon_1796069454425.jpg"
+              alt="Freelancy"
+              referrerPolicy="no-referrer"
+              className="h-7 w-7 rounded-md shrink-0 object-cover"
+            />
+            <span>Freelancy</span>
           </button>
           <button
             type="button"
@@ -169,6 +176,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 </button>
               </>
             )}
+
+            <PWAInstallButton variant="sidebar" />
 
             <button
               type="button"

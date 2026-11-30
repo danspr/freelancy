@@ -91,6 +91,7 @@ import {
   ConfirmDeleteModal,
   DeleteConfirmationRequest,
 } from './components/ConfirmDeleteModal';
+import { OfflineIndicator } from './components/OfflineIndicator';
 
 const SECTION_TITLES: Record<WorkspaceSection, string> = {
   dashboard: 'Dashboard',
@@ -2105,35 +2106,52 @@ export default function App() {
     if (isCheckingSession) {
       return (
         <div className="h-full overflow-y-auto flex items-center justify-center bg-slate-50 px-4">
-          <div className="text-center space-y-2">
+          <div className="text-center space-y-2.5">
+            <img
+              src="/src/assets/images/freelancy_app_icon_1796069454425.jpg"
+              alt="Freelancy"
+              referrerPolicy="no-referrer"
+              className="mx-auto h-11 w-11 rounded-xl object-cover"
+            />
             <div className="font-display text-lg font-bold tracking-tight text-slate-900">
               Freelancy
             </div>
             <p className="text-xs text-slate-500">Restoring your workspace session...</p>
           </div>
+          <OfflineIndicator />
         </div>
       );
     }
     return (
-      <AuthGateView
-        authStatus={authStatus}
-        statusError={authStatusError}
-        sessionNotice={authNotice}
-        onAuthenticated={handleLocalAuthenticated}
-        onRetryStatus={() => void loadLocalAuthStatus()}
-      />
+      <>
+        <AuthGateView
+          authStatus={authStatus}
+          statusError={authStatusError}
+          sessionNotice={authNotice}
+          onAuthenticated={handleLocalAuthenticated}
+          onRetryStatus={() => void loadLocalAuthStatus()}
+        />
+        <OfflineIndicator />
+      </>
     );
   }
 
   if (isWorkspaceLoading && dbLoadedForUserIdRef.current !== localUser.id) {
     return (
       <div className="h-full overflow-y-auto flex items-center justify-center bg-slate-50 px-4">
-        <div className="text-center space-y-2">
+        <div className="text-center space-y-2.5">
+          <img
+            src="/src/assets/images/freelancy_app_icon_1796069454425.jpg"
+            alt="Freelancy"
+            referrerPolicy="no-referrer"
+            className="mx-auto h-11 w-11 rounded-xl object-cover"
+          />
           <div className="font-display text-lg font-bold tracking-tight text-slate-900">
             Freelancy
           </div>
           <p className="text-xs text-slate-500">Loading workspace from SQLite database...</p>
         </div>
+        <OfflineIndicator />
       </div>
     );
   }
@@ -2505,6 +2523,8 @@ export default function App() {
         request={deleteConfirmRequest}
         onClose={() => setDeleteConfirmRequest(null)}
       />
+
+      <OfflineIndicator />
     </div>
   );
 }

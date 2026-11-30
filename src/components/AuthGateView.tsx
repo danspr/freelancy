@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Eye, EyeOff, KeyRound, Lock, ShieldCheck, UserPlus } from 'lucide-react';
 import { AuthStatusResponse, LocalUser } from '../types';
 import { loginLocalUser, setupFirstAdmin } from '../services/localAuth';
+import { PWAInstallButton } from './PWAInstallButton';
 
 interface AuthGateViewProps {
   authStatus: AuthStatusResponse | null;
@@ -86,10 +87,18 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
         {/* Left context panel */}
         <div className="lg:col-span-5 bg-slate-900 text-white p-6 sm:p-8 flex flex-col justify-between">
           <div>
-            <div className="font-display text-xl font-bold tracking-tight text-white">
-              Freelancy
+            <div className="flex items-center gap-2.5">
+              <img
+                src="/src/assets/images/freelancy_app_icon_1796069454425.jpg"
+                alt="Freelancy"
+                referrerPolicy="no-referrer"
+                className="h-8 w-8 rounded-lg shrink-0 object-cover"
+              />
+              <div className="font-display text-xl font-bold tracking-tight text-white">
+                Freelancy
+              </div>
             </div>
-            <p className="mt-1 text-xs text-slate-400">
+            <p className="mt-1.5 text-xs text-slate-400">
               Full-Time & Freelance Productivity Workspace
             </p>
 
@@ -141,15 +150,18 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
             </div>
           ) : (
             <form onSubmit={handleSubmit} className="space-y-5">
-              <div>
-                <h2 className="font-display text-lg font-semibold text-slate-900">
-                  {isFirstRunSetup ? 'Create Administrator Account' : 'Account Sign In'}
-                </h2>
-                <p className="mt-1 text-xs text-slate-500">
-                  {isFirstRunSetup
-                    ? 'First-run setup runs once. You can add additional users and configure permissions afterward in Access & Users.'
-                    : 'Use your assigned workspace username and password.'}
-                </p>
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <h2 className="font-display text-lg font-semibold text-slate-900">
+                    {isFirstRunSetup ? 'Create Administrator Account' : 'Account Sign In'}
+                  </h2>
+                  <p className="mt-1 text-xs text-slate-500">
+                    {isFirstRunSetup
+                      ? 'First-run setup runs once. You can add additional users and configure permissions afterward in Access & Users.'
+                      : 'Use your assigned workspace username and password.'}
+                  </p>
+                </div>
+                <PWAInstallButton variant="header" />
               </div>
 
               {sessionNotice && (

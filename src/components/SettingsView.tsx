@@ -20,6 +20,7 @@ import { changeOwnPassword } from '../services/localAuth';
 import { FormattedNumberInput } from './FormattedNumberInput';
 import { GoogleSignInButton } from './GoogleSignInButton';
 import { MicrosoftSignInButton } from './MicrosoftSignInButton';
+import { PWAInstallButton } from './PWAInstallButton';
 
 interface SettingsViewProps {
   currentUser: LocalUser;
@@ -208,6 +209,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           <span>Sign Out (@{currentUser.username})</span>
         </button>
       </div>
+
+      <PWAInstallButton variant="card" />
 
       {settings.externalCalendarSyncEnabled && calendarStatusMessage && (
         <div className="rounded-lg border border-blue-200 bg-blue-50 px-4 py-3 text-xs font-medium text-blue-900">
