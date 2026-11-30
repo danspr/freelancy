@@ -1,7 +1,7 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { X } from 'lucide-react';
 import { Expense, ExpenseCategory, Project } from '../types';
-import { getTodayISO } from '../utils/format';
+import { getTodayISO, splitAndSortProjects } from '../utils/format';
 import { useBodyScrollLock } from '../utils/useBodyScrollLock';
 import { FormattedNumberInput } from './FormattedNumberInput';
 
@@ -42,18 +42,23 @@ export const ExpenseModal: React.FC<ExpenseModalProps> = ({
   const [notes, setNotes] = useState('');
   const [error, setError] = useState('');
 
+  const groupedProjects = useMemo(
+    () => splitAndSortProjects(projects),
+    [projects]
+  );
+
   useBodyScrollLock(open);
 
   useEffect(() => {
     if (!open) return;
-    setProjectId(defaultProjectId || projects[0]?.id || '');
+    setProjectId(defaultProjectId || groupedProjects.ordered[0]?.id || '');
     setTitle('');
     setCategory('software');
     setAmount(defaultAmount > 0 ? defaultAmount : '');
     setDate(getTodayISO());
     setNotes('');
     setError('');
-  }, [open, defaultProjectId, defaultAmount, projects]);
+  }, [open, defaultProjectId, defaultAmount, groupedProjects]);
 
   if (!open) return null;
 
@@ -122,11 +127,24 @@ export const ExpenseModal: React.FC<ExpenseModalProps> = ({
               className="mt-1.5 w-full rounded-md border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
               required
             >
-              {projects.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.code} · {p.name}
-                </option>
-              ))}
+              {groupedProjects.fulltime.length > 0 && (
+                <optgroup label="Full-time Projects">
+                  {groupedProjects.fulltime.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.code} · {p.name}
+                    </option>
+                  ))}
+                </optgroup>
+              )}
+              {groupedProjects.freelance.length > 0 && (
+                <optgroup label="Freelance Projects">
+                  {groupedProjects.freelance.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.code} · {p.name}
+                    </option>
+                  ))}
+                </optgroup>
+              )}
             </select>
           </label>
 

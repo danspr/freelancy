@@ -21,6 +21,8 @@ export type VehicleType = 'car' | 'motorcycle';
 
 export type VisitStatus = 'scheduled' | 'completed' | 'cancelled';
 
+export type MeetingStatus = 'scheduled' | 'completed' | 'cancelled';
+
 export interface Project {
   id: string;
   code: string;
@@ -88,6 +90,26 @@ export interface CustomerVisit {
   gasCost: number;
   tollCost: number;
   linkedExpenseId?: string;
+  googleEventId?: string;
+  googleSyncedAt?: string;
+  outlookEventId?: string;
+  outlookSyncedAt?: string;
+  createdAt: string;
+}
+
+export interface Meeting {
+  id: string;
+  projectId?: string;
+  maintenanceProjectId?: string;
+  title: string;
+  meetingDate: string; // YYYY-MM-DD
+  startTime: string; // HH:mm
+  endTime?: string; // HH:mm
+  durationMinutes: number;
+  location: string;
+  attendees: string;
+  notes: string;
+  status: MeetingStatus;
   googleEventId?: string;
   googleSyncedAt?: string;
   outlookEventId?: string;

@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Calendar, X } from 'lucide-react';
 import {
   MaintenanceProject,
@@ -7,7 +7,12 @@ import {
   Task,
   TaskStatus,
 } from '../types';
-import { addDaysISO, getTodayISO } from '../utils/format';
+import {
+  addDaysISO,
+  getTodayISO,
+  sortMaintenanceProjects,
+  splitAndSortProjects,
+} from '../utils/format';
 import { useBodyScrollLock } from '../utils/useBodyScrollLock';
 
 const MAINTENANCE_OPTION_VALUE = '__maintenance__';
@@ -60,6 +65,16 @@ export const TaskModal: React.FC<TaskModalProps> = ({
   const [syncToOutlook, setSyncToOutlook] = useState(true);
   const [error, setError] = useState('');
 
+  const sortedMaintenanceProjects = useMemo(
+    () => sortMaintenanceProjects(maintenanceProjects),
+    [maintenanceProjects]
+  );
+
+  const groupedProjects = useMemo(
+    () => splitAndSortProjects(projects),
+    [projects]
+  );
+
   useEffect(() => {
     if (!open) return;
     if (editingTask) {
@@ -68,7 +83,7 @@ export const TaskModal: React.FC<TaskModalProps> = ({
         setMaintenanceProjectId(editingTask.maintenanceProjectId);
       } else {
         setProjectSelection(editingTask.projectId);
-        setMaintenanceProjectId(maintenanceProjects[0]?.id ?? '');
+        setMaintenanceProjectId(sortedMaintenanceProjects[0]?.id ?? '');
       }
       setTitle(editingTask.title);
       setPriority(editingTask.priority);
@@ -82,17 +97,17 @@ export const TaskModal: React.FC<TaskModalProps> = ({
       const today = defaultPlanDate || getTodayISO();
       const defaultIsMaintenance =
         defaultProjectId &&
-        maintenanceProjects.some((m) => m.id === defaultProjectId);
+        sortedMaintenanceProjects.some((m) => m.id === defaultProjectId);
       if (defaultIsMaintenance) {
         setProjectSelection(MAINTENANCE_OPTION_VALUE);
         setMaintenanceProjectId(defaultProjectId);
       } else {
         setProjectSelection(
           defaultProjectId ||
-            projects[0]?.id ||
-            (maintenanceProjects.length > 0 ? MAINTENANCE_OPTION_VALUE : '')
+            groupedProjects.ordered[0]?.id ||
+            (sortedMaintenanceProjects.length > 0 ? MAINTENANCE_OPTION_VALUE : '')
         );
-        setMaintenanceProjectId(maintenanceProjects[0]?.id ?? '');
+        setMaintenanceProjectId(sortedMaintenanceProjects[0]?.id ?? '');
       }
       setTitle('');
       setPriority('medium');
@@ -109,8 +124,8 @@ export const TaskModal: React.FC<TaskModalProps> = ({
     editingTask,
     defaultProjectId,
     defaultPlanDate,
-    projects,
-    maintenanceProjects,
+    groupedProjects,
+    sortedMaintenanceProjects,
     autoSyncDefault,
     autoSyncOutlookDefault,
   ]);
@@ -207,7 +222,7 @@ export const TaskModal: React.FC<TaskModalProps> = ({
                 const val = e.target.value;
                 setProjectSelection(val);
                 if (val === MAINTENANCE_OPTION_VALUE && !maintenanceProjectId) {
-                  setMaintenanceProjectId(maintenanceProjects[0]?.id ?? '');
+                  setMaintenanceProjectId(sortedMaintenanceProjects[0]?.id ?? '');
                 }
               }}
               className="mt-1.5 w-full rounded-md border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
@@ -217,11 +232,24 @@ export const TaskModal: React.FC<TaskModalProps> = ({
                 <option value="">Select a project or maintenance project</option>
               )}
               <option value={MAINTENANCE_OPTION_VALUE}>Maintenance Project</option>
-              {projects.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.code} · {p.name} ({p.track === 'fulltime' ? 'Full-time' : 'Freelance'})
-                </option>
-              ))}
+              {groupedProjects.fulltime.length > 0 && (
+                <optgroup label="Full-time Projects">
+                  {groupedProjects.fulltime.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.code} · {p.name}
+                    </option>
+                  ))}
+                </optgroup>
+              )}
+              {groupedProjects.freelance.length > 0 && (
+                <optgroup label="Freelance Projects">
+                  {groupedProjects.freelance.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.code} · {p.name}
+                    </option>
+                  ))}
+                </optgroup>
+              )}
             </select>
           </label>
 
@@ -244,7 +272,7 @@ export const TaskModal: React.FC<TaskModalProps> = ({
                   </button>
                 )}
               </div>
-              {maintenanceProjects.length === 0 ? (
+              {sortedMaintenanceProjects.length === 0 ? (
                 <p className="text-xs text-amber-800">
                   No maintenance projects configured yet. Add one in the Settings menu.
                 </p>
@@ -255,7 +283,7 @@ export const TaskModal: React.FC<TaskModalProps> = ({
                   className="w-full rounded-md border border-amber-200 bg-white px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
                   required
                 >
-                  {maintenanceProjects.map((m) => (
+                  {sortedMaintenanceProjects.map((m) => (
                     <option key={m.id} value={m.id}>
                       {m.code} · {m.name}
                       {m.clientOrSite ? ` (${m.clientOrSite})` : ''}

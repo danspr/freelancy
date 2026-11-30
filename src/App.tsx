@@ -14,6 +14,7 @@ import {
   GoogleCalendarEvent,
   LocalUser,
   MaintenanceProject,
+  Meeting,
   NotificationSettings,
   OutlookCalendarEvent,
   OutlookUser,
@@ -36,8 +37,10 @@ import {
 } from './services/workspaceDb';
 import {
   createDeadlineCalendarEvent,
+  createMeetingCalendarEvent,
   createVisitCalendarEvent,
   deleteDeadlineCalendarEvent,
+  deleteMeetingCalendarEvent,
   deleteVisitCalendarEvent,
   getAccessToken,
   initGoogleAuth,
@@ -45,10 +48,12 @@ import {
   signInWithGoogleCalendar,
   signOutGoogleCalendar,
   updateDeadlineCalendarEvent,
+  updateMeetingCalendarEvent,
   updateVisitCalendarEvent,
 } from './services/googleCalendar';
 import {
   createDeadlineOutlookEvent,
+  createMeetingOutlookEvent,
   createVisitOutlookEvent,
   deleteOutlookEvent,
   fetchOutlookAuthUrl,
@@ -58,6 +63,7 @@ import {
   setOutlookSession,
   signOutOutlook,
   updateDeadlineOutlookEvent,
+  updateMeetingOutlookEvent,
   updateVisitOutlookEvent,
 } from './services/outlookCalendar';
 import {
@@ -86,6 +92,7 @@ import { TaskModal } from './components/TaskModal';
 import { ExpenseModal } from './components/ExpenseModal';
 import { DailyEntryModal } from './components/DailyEntryModal';
 import { VisitModal } from './components/VisitModal';
+import { MeetingModal } from './components/MeetingModal';
 import { NotificationsDrawer } from './components/NotificationsDrawer';
 import { ConfirmCalendarModal } from './components/ConfirmCalendarModal';
 import {
@@ -175,6 +182,15 @@ export default function App() {
     string | undefined
   >(undefined);
   const [visitDefaultDate, setVisitDefaultDate] = useState<string | undefined>(
+    undefined
+  );
+
+  const [meetingModalOpen, setMeetingModalOpen] = useState(false);
+  const [editingMeeting, setEditingMeeting] = useState<Meeting | null>(null);
+  const [meetingDefaultProjectId, setMeetingDefaultProjectId] = useState<
+    string | undefined
+  >(undefined);
+  const [meetingDefaultDate, setMeetingDefaultDate] = useState<string | undefined>(
     undefined
   );
 
@@ -721,6 +737,9 @@ export default function App() {
           workLogs: prev.workLogs.map((l) =>
             l.projectId === project.id ? { ...l, projectId: undefined } : l
           ),
+          meetings: prev.meetings.map((m) =>
+            m.projectId === project.id ? { ...m, projectId: undefined } : m
+          ),
         }));
         if (selectedProjectId === project.id) {
           setSelectedProjectId(null);
@@ -781,6 +800,11 @@ export default function App() {
             l.maintenanceProjectId === mnt.id
               ? { ...l, maintenanceProjectId: undefined }
               : l
+          ),
+          meetings: prev.meetings.map((m) =>
+            m.maintenanceProjectId === mnt.id
+              ? { ...m, maintenanceProjectId: undefined }
+              : m
           ),
         }));
       },
@@ -1417,8 +1441,10 @@ export default function App() {
     let syncedCount = 0;
     const googleTaskUpdates = new Map<string, string>();
     const googleVisitUpdates = new Map<string, string>();
+    const googleMeetingUpdates = new Map<string, string>();
     const outlookTaskUpdates = new Map<string, string>();
     const outlookVisitUpdates = new Map<string, string>();
+    const outlookMeetingUpdates = new Map<string, string>();
 
     try {
       if (googleAccess) {
@@ -1427,6 +1453,9 @@ export default function App() {
         );
         const unsyncedGoogleVisits = workspace.visits.filter(
           (v) => v.status !== 'cancelled' && !v.googleEventId
+        );
+        const unsyncedGoogleMeetings = workspace.meetings.filter(
+          (m) => m.status !== 'cancelled' && !m.googleEventId
         );
 
         for (const task of unsyncedGoogleTasks) {
@@ -1451,6 +1480,24 @@ export default function App() {
           googleVisitUpdates.set(visit.id, created.id);
           syncedCount += 1;
         }
+        for (const meeting of unsyncedGoogleMeetings) {
+          const proj = meeting.projectId
+            ? workspace.projects.find((p) => p.id === meeting.projectId)
+            : undefined;
+          const mnt = meeting.maintenanceProjectId
+            ? workspace.maintenanceProjects.find(
+                (m) => m.id === meeting.maintenanceProjectId
+              )
+            : undefined;
+          const created = await createMeetingCalendarEvent(
+            googleAccess,
+            meeting,
+            proj,
+            mnt
+          );
+          googleMeetingUpdates.set(meeting.id, created.id);
+          syncedCount += 1;
+        }
       }
 
       if (outlookToken) {
@@ -1459,6 +1506,9 @@ export default function App() {
         );
         const unsyncedOutlookVisits = workspace.visits.filter(
           (v) => v.status !== 'cancelled' && !v.outlookEventId
+        );
+        const unsyncedOutlookMeetings = workspace.meetings.filter(
+          (m) => m.status !== 'cancelled' && !m.outlookEventId
         );
 
         for (const task of unsyncedOutlookTasks) {
@@ -1481,6 +1531,24 @@ export default function App() {
           const proj = workspace.projects.find((p) => p.id === visit.projectId);
           const created = await createVisitOutlookEvent(outlookToken, visit, proj);
           outlookVisitUpdates.set(visit.id, created.id);
+          syncedCount += 1;
+        }
+        for (const meeting of unsyncedOutlookMeetings) {
+          const proj = meeting.projectId
+            ? workspace.projects.find((p) => p.id === meeting.projectId)
+            : undefined;
+          const mnt = meeting.maintenanceProjectId
+            ? workspace.maintenanceProjects.find(
+                (m) => m.id === meeting.maintenanceProjectId
+              )
+            : undefined;
+          const created = await createMeetingOutlookEvent(
+            outlookToken,
+            meeting,
+            proj,
+            mnt
+          );
+          outlookMeetingUpdates.set(meeting.id, created.id);
           syncedCount += 1;
         }
       }
@@ -1507,6 +1575,15 @@ export default function App() {
               ? { outlookEventId: outlookVisitUpdates.get(v.id), outlookSyncedAt: nowISO }
               : {}),
           })),
+          meetings: prev.meetings.map((m) => ({
+            ...m,
+            ...(googleMeetingUpdates.has(m.id)
+              ? { googleEventId: googleMeetingUpdates.get(m.id), googleSyncedAt: nowISO }
+              : {}),
+            ...(outlookMeetingUpdates.has(m.id)
+              ? { outlookEventId: outlookMeetingUpdates.get(m.id), outlookSyncedAt: nowISO }
+              : {}),
+          })),
         }));
       }
 
@@ -1519,7 +1596,7 @@ export default function App() {
 
       setCalendarStatusMessage(
         syncedCount === 0
-          ? `All pending deadlines and scheduled visits are already synced to ${targets}.`
+          ? `All pending deadlines, visits, and meetings are already synced to ${targets}.`
           : `Synced ${syncedCount} pending event${syncedCount === 1 ? '' : 's'} to ${targets}.`
       );
 
@@ -2129,6 +2206,517 @@ export default function App() {
     }
   };
 
+  // Meetings CRUD + Google & Outlook Calendar Sync
+  const syncCreateMeetingToGoogle = async (meeting: Meeting) => {
+    if (!workspace.settings.externalCalendarSyncEnabled) return;
+    const token = getAccessToken();
+    if (!token || meeting.status === 'cancelled') return;
+    const project = meeting.projectId
+      ? workspace.projects.find((p) => p.id === meeting.projectId)
+      : undefined;
+    const maintenanceProject = meeting.maintenanceProjectId
+      ? workspace.maintenanceProjects.find((m) => m.id === meeting.maintenanceProjectId)
+      : undefined;
+    try {
+      const created = await createMeetingCalendarEvent(
+        token,
+        meeting,
+        project,
+        maintenanceProject
+      );
+      setWorkspace((prev) => ({
+        ...prev,
+        meetings: prev.meetings.map((m) =>
+          m.id === meeting.id
+            ? {
+                ...m,
+                googleEventId: created.id,
+                googleSyncedAt: new Date().toISOString(),
+              }
+            : m
+        ),
+      }));
+      setCalendarStatusMessage(
+        `Synced meeting "${meeting.title}" (${meeting.meetingDate} ${meeting.startTime}) to Google Calendar.`
+      );
+      await fetchGoogleMonthEvents(token);
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Calendar create failed';
+      if (msg === 'GOOGLE_AUTH_EXPIRED') {
+        setGoogleToken(null);
+        setCalendarStatusMessage('Google Calendar session expired. Please sign in again.');
+      } else {
+        setCalendarStatusMessage(`Could not sync meeting "${meeting.title}": ${msg}`);
+      }
+    }
+  };
+
+  const syncCreateMeetingToOutlook = async (meeting: Meeting) => {
+    if (!workspace.settings.externalCalendarSyncEnabled) return;
+    const sessionToken = getOutlookSessionToken();
+    if (!sessionToken || meeting.status === 'cancelled') return;
+    const project = meeting.projectId
+      ? workspace.projects.find((p) => p.id === meeting.projectId)
+      : undefined;
+    const maintenanceProject = meeting.maintenanceProjectId
+      ? workspace.maintenanceProjects.find((m) => m.id === meeting.maintenanceProjectId)
+      : undefined;
+    try {
+      const created = await createMeetingOutlookEvent(
+        sessionToken,
+        meeting,
+        project,
+        maintenanceProject
+      );
+      setWorkspace((prev) => ({
+        ...prev,
+        meetings: prev.meetings.map((m) =>
+          m.id === meeting.id
+            ? {
+                ...m,
+                outlookEventId: created.id,
+                outlookSyncedAt: new Date().toISOString(),
+              }
+            : m
+        ),
+      }));
+      setCalendarStatusMessage(
+        `Synced meeting "${meeting.title}" (${meeting.meetingDate} ${meeting.startTime}) to Outlook Calendar.`
+      );
+      await fetchOutlookMonthEvents(sessionToken);
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Outlook create failed';
+      if (msg === 'OUTLOOK_AUTH_EXPIRED') {
+        setOutlookSession(null, null);
+        setOutlookSessionToken(null);
+        setOutlookUser(null);
+        setCalendarStatusMessage('Outlook session expired. Please sign in again.');
+      } else {
+        setCalendarStatusMessage(
+          `Could not sync meeting "${meeting.title}" to Outlook: ${msg}`
+        );
+      }
+    }
+  };
+
+  const handleSaveMeeting = (
+    data: Omit<Meeting, 'id' | 'createdAt'>,
+    options: {
+      existingMeeting?: Meeting;
+      syncToGoogle: boolean;
+      syncToOutlook: boolean;
+    }
+  ) => {
+    const existingMeeting = options.existingMeeting;
+    const project = data.projectId
+      ? workspace.projects.find((p) => p.id === data.projectId)
+      : undefined;
+    const maintenanceProject = data.maintenanceProjectId
+      ? workspace.maintenanceProjects.find((m) => m.id === data.maintenanceProjectId)
+      : undefined;
+    const projectLabel = project
+      ? project.name
+      : maintenanceProject
+        ? `${maintenanceProject.code} · ${maintenanceProject.name}`
+        : 'Standalone';
+
+    const builtMeeting: Meeting = {
+      ...data,
+      id: existingMeeting?.id || createId('mtg'),
+      googleEventId: existingMeeting?.googleEventId,
+      googleSyncedAt: existingMeeting?.googleSyncedAt,
+      outlookEventId: existingMeeting?.outlookEventId,
+      outlookSyncedAt: existingMeeting?.outlookSyncedAt,
+      createdAt: existingMeeting?.createdAt || new Date().toISOString(),
+    };
+
+    setWorkspace((prev) => ({
+      ...prev,
+      meetings: existingMeeting
+        ? prev.meetings.map((m) => (m.id === builtMeeting.id ? builtMeeting : m))
+        : [builtMeeting, ...prev.meetings],
+    }));
+
+    if (!workspace.settings.externalCalendarSyncEnabled) return;
+
+    const googleAccess = getAccessToken();
+    if (googleAccess) {
+      if (existingMeeting) {
+        if (builtMeeting.googleEventId && builtMeeting.status === 'cancelled') {
+          const eventId = builtMeeting.googleEventId;
+          enqueueCalendarConfirm({
+            type: 'delete',
+            provider: 'google',
+            taskTitle: `Meeting: ${builtMeeting.title}`,
+            eventId,
+            description: `This meeting was cancelled. Confirming will also remove the linked meeting event (${builtMeeting.meetingDate}) from your Google Calendar.`,
+            onConfirm: async () => {
+              try {
+                await deleteMeetingCalendarEvent(googleAccess, eventId);
+                setWorkspace((prev) => ({
+                  ...prev,
+                  meetings: prev.meetings.map((m) =>
+                    m.id === builtMeeting.id
+                      ? { ...m, googleEventId: undefined, googleSyncedAt: undefined }
+                      : m
+                  ),
+                }));
+                setCalendarStatusMessage(
+                  `Removed cancelled meeting "${builtMeeting.title}" from Google Calendar.`
+                );
+                await fetchGoogleMonthEvents(googleAccess);
+              } catch (err: unknown) {
+                const msg = err instanceof Error ? err.message : 'Delete failed';
+                if (msg === 'GOOGLE_AUTH_EXPIRED') setGoogleToken(null);
+                setCalendarStatusMessage(`Google Calendar delete error: ${msg}`);
+              }
+            },
+          });
+        } else if (options.syncToGoogle && builtMeeting.status !== 'cancelled') {
+          if (builtMeeting.googleEventId) {
+            const eventId = builtMeeting.googleEventId;
+            enqueueCalendarConfirm({
+              type: 'update',
+              provider: 'google',
+              taskTitle: `Meeting: ${builtMeeting.title}`,
+              eventId,
+              description: `Update the existing Google Calendar meeting to ${builtMeeting.meetingDate} ${builtMeeting.startTime} for "${builtMeeting.title}" (${projectLabel}).`,
+              onConfirm: async () => {
+                try {
+                  await updateMeetingCalendarEvent(
+                    googleAccess,
+                    eventId,
+                    builtMeeting,
+                    project,
+                    maintenanceProject
+                  );
+                  setWorkspace((prev) => ({
+                    ...prev,
+                    meetings: prev.meetings.map((m) =>
+                      m.id === builtMeeting.id
+                        ? { ...m, googleSyncedAt: new Date().toISOString() }
+                        : m
+                    ),
+                  }));
+                  setCalendarStatusMessage(
+                    `Updated Google Calendar event for meeting "${builtMeeting.title}".`
+                  );
+                  await fetchGoogleMonthEvents(googleAccess);
+                } catch (err: unknown) {
+                  const msg = err instanceof Error ? err.message : 'Update failed';
+                  if (msg === 'GOOGLE_AUTH_EXPIRED') setGoogleToken(null);
+                  setCalendarStatusMessage(`Google Calendar update error: ${msg}`);
+                }
+              },
+            });
+          } else {
+            void syncCreateMeetingToGoogle(builtMeeting);
+          }
+        }
+      } else if (options.syncToGoogle && builtMeeting.status !== 'cancelled') {
+        void syncCreateMeetingToGoogle(builtMeeting);
+      }
+    }
+
+    const outlookToken = getOutlookSessionToken();
+    if (outlookToken) {
+      if (existingMeeting) {
+        if (builtMeeting.outlookEventId && builtMeeting.status === 'cancelled') {
+          const eventId = builtMeeting.outlookEventId;
+          enqueueCalendarConfirm({
+            type: 'delete',
+            provider: 'outlook',
+            taskTitle: `Meeting: ${builtMeeting.title}`,
+            eventId,
+            description: `This meeting was cancelled. Confirming will also remove the linked meeting event (${builtMeeting.meetingDate}) from your Outlook Calendar.`,
+            onConfirm: async () => {
+              try {
+                await deleteOutlookEvent(outlookToken, eventId);
+                setWorkspace((prev) => ({
+                  ...prev,
+                  meetings: prev.meetings.map((m) =>
+                    m.id === builtMeeting.id
+                      ? { ...m, outlookEventId: undefined, outlookSyncedAt: undefined }
+                      : m
+                  ),
+                }));
+                setCalendarStatusMessage(
+                  `Removed cancelled meeting "${builtMeeting.title}" from Outlook Calendar.`
+                );
+                await fetchOutlookMonthEvents(outlookToken);
+              } catch (err: unknown) {
+                const msg = err instanceof Error ? err.message : 'Outlook delete failed';
+                if (msg === 'OUTLOOK_AUTH_EXPIRED') {
+                  setOutlookSession(null, null);
+                  setOutlookSessionToken(null);
+                  setOutlookUser(null);
+                }
+                setCalendarStatusMessage(`Outlook Calendar delete error: ${msg}`);
+              }
+            },
+          });
+        } else if (options.syncToOutlook && builtMeeting.status !== 'cancelled') {
+          if (builtMeeting.outlookEventId) {
+            const eventId = builtMeeting.outlookEventId;
+            enqueueCalendarConfirm({
+              type: 'update',
+              provider: 'outlook',
+              taskTitle: `Meeting: ${builtMeeting.title}`,
+              eventId,
+              description: `Update the existing Outlook Calendar meeting to ${builtMeeting.meetingDate} ${builtMeeting.startTime} for "${builtMeeting.title}" (${projectLabel}).`,
+              onConfirm: async () => {
+                try {
+                  await updateMeetingOutlookEvent(
+                    outlookToken,
+                    eventId,
+                    builtMeeting,
+                    project,
+                    maintenanceProject
+                  );
+                  setWorkspace((prev) => ({
+                    ...prev,
+                    meetings: prev.meetings.map((m) =>
+                      m.id === builtMeeting.id
+                        ? { ...m, outlookSyncedAt: new Date().toISOString() }
+                        : m
+                    ),
+                  }));
+                  setCalendarStatusMessage(
+                    `Updated Outlook Calendar event for meeting "${builtMeeting.title}".`
+                  );
+                  await fetchOutlookMonthEvents(outlookToken);
+                } catch (err: unknown) {
+                  const msg = err instanceof Error ? err.message : 'Outlook update failed';
+                  if (msg === 'OUTLOOK_AUTH_EXPIRED') {
+                    setOutlookSession(null, null);
+                    setOutlookSessionToken(null);
+                    setOutlookUser(null);
+                  }
+                  setCalendarStatusMessage(`Outlook Calendar update error: ${msg}`);
+                }
+              },
+            });
+          } else {
+            void syncCreateMeetingToOutlook(builtMeeting);
+          }
+        }
+      } else if (options.syncToOutlook && builtMeeting.status !== 'cancelled') {
+        void syncCreateMeetingToOutlook(builtMeeting);
+      }
+    }
+  };
+
+  const handleSyncSingleMeeting = (meeting: Meeting) => {
+    if (isReadOnly || !workspace.settings.externalCalendarSyncEnabled) return;
+    const token = getAccessToken();
+    if (!token) {
+      setCalendarStatusMessage(
+        'Connect Google Calendar in Settings first to sync meetings.'
+      );
+      if (canOpenSettings) setActiveSection('settings');
+      return;
+    }
+    const project = meeting.projectId
+      ? workspace.projects.find((p) => p.id === meeting.projectId)
+      : undefined;
+    const maintenanceProject = meeting.maintenanceProjectId
+      ? workspace.maintenanceProjects.find((m) => m.id === meeting.maintenanceProjectId)
+      : undefined;
+    if (meeting.googleEventId) {
+      const eventId = meeting.googleEventId;
+      enqueueCalendarConfirm({
+        type: 'update',
+        provider: 'google',
+        taskTitle: `Meeting: ${meeting.title}`,
+        eventId,
+        description: `Update the linked Google Calendar event to ${meeting.meetingDate} ${meeting.startTime} for "${meeting.title}".`,
+        onConfirm: async () => {
+          try {
+            await updateMeetingCalendarEvent(
+              token,
+              eventId,
+              meeting,
+              project,
+              maintenanceProject
+            );
+            setWorkspace((prev) => ({
+              ...prev,
+              meetings: prev.meetings.map((m) =>
+                m.id === meeting.id
+                  ? { ...m, googleSyncedAt: new Date().toISOString() }
+                  : m
+              ),
+            }));
+            setCalendarStatusMessage(
+              `Updated Google Calendar event for meeting "${meeting.title}".`
+            );
+            await fetchGoogleMonthEvents(token);
+          } catch (err: unknown) {
+            const msg = err instanceof Error ? err.message : 'Update failed';
+            if (msg === 'GOOGLE_AUTH_EXPIRED') setGoogleToken(null);
+            setCalendarStatusMessage(`Google Calendar update error: ${msg}`);
+          }
+        },
+      });
+    } else {
+      void syncCreateMeetingToGoogle(meeting);
+    }
+  };
+
+  const handleSyncSingleMeetingOutlook = (meeting: Meeting) => {
+    if (isReadOnly || !workspace.settings.externalCalendarSyncEnabled) return;
+    const sessionToken = getOutlookSessionToken();
+    if (!sessionToken) {
+      setCalendarStatusMessage(
+        'Connect Outlook in Settings first to sync meetings.'
+      );
+      if (canOpenSettings) setActiveSection('settings');
+      return;
+    }
+    const project = meeting.projectId
+      ? workspace.projects.find((p) => p.id === meeting.projectId)
+      : undefined;
+    const maintenanceProject = meeting.maintenanceProjectId
+      ? workspace.maintenanceProjects.find((m) => m.id === meeting.maintenanceProjectId)
+      : undefined;
+    if (meeting.outlookEventId) {
+      const eventId = meeting.outlookEventId;
+      enqueueCalendarConfirm({
+        type: 'update',
+        provider: 'outlook',
+        taskTitle: `Meeting: ${meeting.title}`,
+        eventId,
+        description: `Update the linked Outlook Calendar event to ${meeting.meetingDate} ${meeting.startTime} for "${meeting.title}".`,
+        onConfirm: async () => {
+          try {
+            await updateMeetingOutlookEvent(
+              sessionToken,
+              eventId,
+              meeting,
+              project,
+              maintenanceProject
+            );
+            setWorkspace((prev) => ({
+              ...prev,
+              meetings: prev.meetings.map((m) =>
+                m.id === meeting.id
+                  ? { ...m, outlookSyncedAt: new Date().toISOString() }
+                  : m
+              ),
+            }));
+            setCalendarStatusMessage(
+              `Updated Outlook Calendar event for meeting "${meeting.title}".`
+            );
+            await fetchOutlookMonthEvents(sessionToken);
+          } catch (err: unknown) {
+            const msg = err instanceof Error ? err.message : 'Outlook update failed';
+            if (msg === 'OUTLOOK_AUTH_EXPIRED') {
+              setOutlookSession(null, null);
+              setOutlookSessionToken(null);
+              setOutlookUser(null);
+            }
+            setCalendarStatusMessage(`Outlook Calendar update error: ${msg}`);
+          }
+        },
+      });
+    } else {
+      void syncCreateMeetingToOutlook(meeting);
+    }
+  };
+
+  const handleDeleteMeeting = (meeting: Meeting) => {
+    const googleAccess = workspace.settings.externalCalendarSyncEnabled
+      ? getAccessToken()
+      : null;
+    const outlookToken = workspace.settings.externalCalendarSyncEnabled
+      ? getOutlookSessionToken()
+      : null;
+    const hasGoogle = Boolean(meeting.googleEventId && googleAccess);
+    const hasOutlook = Boolean(meeting.outlookEventId && outlookToken);
+
+    if (!hasGoogle && !hasOutlook) {
+      setDeleteConfirmRequest({
+        title: 'Delete Meeting?',
+        itemName: `${meeting.title} (${meeting.meetingDate} ${meeting.startTime})`,
+        description: 'This will permanently delete the scheduled meeting entry.',
+        confirmLabel: 'Delete Meeting',
+        onConfirm: () => {
+          setWorkspace((prev) => ({
+            ...prev,
+            meetings: prev.meetings.filter((m) => m.id !== meeting.id),
+          }));
+        },
+      });
+      return;
+    }
+
+    if (hasGoogle && googleAccess && meeting.googleEventId) {
+      const eventId = meeting.googleEventId;
+      enqueueCalendarConfirm({
+        type: 'delete',
+        provider: 'google',
+        taskTitle: `Meeting: ${meeting.title}`,
+        eventId,
+        description: `This meeting is linked to a Google Calendar event (${meeting.meetingDate} ${meeting.startTime}). Confirming will delete the Google Calendar event${hasOutlook ? '' : ' and remove the meeting'}.`,
+        onConfirm: async () => {
+          try {
+            await deleteMeetingCalendarEvent(googleAccess, eventId);
+            setWorkspace((prev) => ({
+              ...prev,
+              meetings: hasOutlook
+                ? prev.meetings.map((m) =>
+                    m.id === meeting.id
+                      ? { ...m, googleEventId: undefined, googleSyncedAt: undefined }
+                      : m
+                  )
+                : prev.meetings.filter((m) => m.id !== meeting.id),
+            }));
+            setCalendarStatusMessage(
+              `Removed "${meeting.title}" from Google Calendar.`
+            );
+            await fetchGoogleMonthEvents(googleAccess);
+          } catch (err: unknown) {
+            const msg = err instanceof Error ? err.message : 'Delete failed';
+            if (msg === 'GOOGLE_AUTH_EXPIRED') setGoogleToken(null);
+            setCalendarStatusMessage(`Google Calendar delete error: ${msg}`);
+          }
+        },
+      });
+    }
+
+    if (hasOutlook && outlookToken && meeting.outlookEventId) {
+      const eventId = meeting.outlookEventId;
+      enqueueCalendarConfirm({
+        type: 'delete',
+        provider: 'outlook',
+        taskTitle: `Meeting: ${meeting.title}`,
+        eventId,
+        description: `This meeting is linked to an Outlook Calendar event (${meeting.meetingDate} ${meeting.startTime}). Confirming will remove the meeting and delete the Outlook Calendar event.`,
+        onConfirm: async () => {
+          try {
+            await deleteOutlookEvent(outlookToken, eventId);
+            setWorkspace((prev) => ({
+              ...prev,
+              meetings: prev.meetings.filter((m) => m.id !== meeting.id),
+            }));
+            setCalendarStatusMessage(
+              `Deleted meeting and removed "${meeting.title}" from Outlook Calendar.`
+            );
+            await fetchOutlookMonthEvents(outlookToken);
+          } catch (err: unknown) {
+            const msg = err instanceof Error ? err.message : 'Outlook delete failed';
+            if (msg === 'OUTLOOK_AUTH_EXPIRED') {
+              setOutlookSession(null, null);
+              setOutlookSessionToken(null);
+              setOutlookUser(null);
+            }
+            setCalendarStatusMessage(`Outlook Calendar delete error: ${msg}`);
+          }
+        },
+      });
+    }
+  };
+
   // Work Logs
   const handleAddWorkLog = (entry: Omit<WorkLog, 'id' | 'createdAt'>) => {
     const newLog: WorkLog = {
@@ -2263,6 +2851,22 @@ export default function App() {
     setVisitDefaultProjectId(undefined);
     setVisitDefaultDate(undefined);
     setVisitModalOpen(true);
+  };
+
+  const openNewMeeting = (projectId?: string, dateISO?: string) => {
+    if (isReadOnly) return;
+    setEditingMeeting(null);
+    setMeetingDefaultProjectId(projectId);
+    setMeetingDefaultDate(dateISO);
+    setMeetingModalOpen(true);
+  };
+
+  const openEditMeeting = (meeting: Meeting) => {
+    if (isReadOnly) return;
+    setEditingMeeting(meeting);
+    setMeetingDefaultProjectId(undefined);
+    setMeetingDefaultDate(undefined);
+    setMeetingModalOpen(true);
   };
 
   if (!localUser) {
@@ -2476,6 +3080,8 @@ export default function App() {
               maintenanceProjects={workspace.maintenanceProjects}
               tasks={workspace.tasks}
               visits={workspace.visits}
+              meetings={workspace.meetings}
+              isReadOnly={isReadOnly}
               externalCalendarSyncEnabled={externalSyncEnabled}
               googleConnected={googleConnected}
               googleEvents={googleEvents}
@@ -2505,6 +3111,13 @@ export default function App() {
               onCreateVisitOnDate={(dateISO) => openNewVisit(undefined, dateISO)}
               onSyncSingleVisit={handleSyncSingleVisit}
               onSyncSingleVisitOutlook={handleSyncSingleVisitOutlook}
+              onCreateMeetingOnDate={(dateISO) => openNewMeeting(undefined, dateISO)}
+              onEditMeeting={openEditMeeting}
+              onDeleteMeeting={(m) => {
+                if (!isReadOnly) handleDeleteMeeting(m);
+              }}
+              onSyncSingleMeeting={handleSyncSingleMeeting}
+              onSyncSingleMeetingOutlook={handleSyncSingleMeetingOutlook}
             />
           )}
 
@@ -2544,6 +3157,9 @@ export default function App() {
             <WorkLogReportsView
               projects={workspace.projects}
               maintenanceProjects={workspace.maintenanceProjects}
+              tasks={workspace.tasks}
+              meetings={workspace.meetings}
+              visits={workspace.visits}
               workLogs={workspace.workLogs}
               onAddWorkLog={(entry) => {
                 if (!isReadOnly) handleAddWorkLog(entry);
@@ -2667,6 +3283,10 @@ export default function App() {
         open={dailyEntryModalOpen}
         projects={workspace.projects}
         maintenanceProjects={workspace.maintenanceProjects}
+        tasks={workspace.tasks}
+        meetings={workspace.meetings}
+        visits={workspace.visits}
+        workLogs={workspace.workLogs}
         onClose={() => setDailyEntryModalOpen(false)}
         onSave={handleAddWorkLog}
         onOpenMaintenanceSettings={
@@ -2690,6 +3310,28 @@ export default function App() {
         autoSyncOutlookDefault={workspace.settings.autoSyncOutlookCalendar}
         onClose={() => setVisitModalOpen(false)}
         onSave={handleSaveVisit}
+      />
+
+      <MeetingModal
+        open={meetingModalOpen}
+        projects={workspace.projects}
+        maintenanceProjects={workspace.maintenanceProjects}
+        editingMeeting={editingMeeting}
+        defaultDate={meetingDefaultDate}
+        defaultProjectId={meetingDefaultProjectId}
+        externalCalendarSyncEnabled={externalSyncEnabled}
+        googleConnected={googleConnected}
+        autoSyncDefault={workspace.settings.autoSyncGoogleCalendar}
+        outlookConnected={outlookConnected}
+        autoSyncOutlookDefault={workspace.settings.autoSyncOutlookCalendar}
+        onClose={() => setMeetingModalOpen(false)}
+        onSave={handleSaveMeeting}
+        onDelete={(m) => {
+          if (!isReadOnly) handleDeleteMeeting(m);
+        }}
+        onOpenMaintenanceSettings={
+          canOpenSettings ? () => setActiveSection('settings') : undefined
+        }
       />
 
       <NotificationsDrawer

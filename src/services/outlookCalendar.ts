@@ -1,6 +1,7 @@
 import {
   CustomerVisit,
   MaintenanceProject,
+  Meeting,
   OutlookCalendarEvent,
   OutlookUser,
   Project,
@@ -277,6 +278,93 @@ export async function updateVisitOutlookEvent(
     {
       method: 'PATCH',
       body: JSON.stringify(buildOutlookVisitPayload(visit, project)),
+    }
+  );
+  return data.event;
+}
+
+function buildOutlookMeetingPayload(
+  meeting: Meeting,
+  project?: Project,
+  maintenanceProject?: MaintenanceProject
+) {
+  const projectLabel = project
+    ? `${project.code} · ${project.name} (${trackLabel(project.track)})`
+    : maintenanceProject
+      ? `${maintenanceProject.code} · ${maintenanceProject.name} (Maintenance)`
+      : 'Standalone Meeting';
+  const suffix = project
+    ? ` — ${project.name}`
+    : maintenanceProject
+      ? ` — ${maintenanceProject.name}`
+      : '';
+  const subject = `[Meeting] ${meeting.title}${suffix}`;
+  const lines = [
+    `Project: ${projectLabel}`,
+    meeting.attendees ? `Attendees: ${meeting.attendees}` : '',
+    meeting.notes ? `Agenda / Notes: ${meeting.notes}` : '',
+    'Synced from Freelancy Productivity Workspace',
+  ].filter(Boolean);
+
+  const timeStr =
+    meeting.startTime && /^\d{2}:\d{2}$/.test(meeting.startTime)
+      ? meeting.startTime
+      : '09:00';
+  const startDateObj = new Date(`${meeting.meetingDate}T${timeStr}:00`);
+  const durationMs = Math.max(5, meeting.durationMinutes || 60) * 60 * 1000;
+  const endDateObj = new Date(startDateObj.getTime() + durationMs);
+
+  return {
+    subject,
+    location: meeting.location ? { displayName: meeting.location } : undefined,
+    body: {
+      contentType: 'text',
+      content: lines.join('\n'),
+    },
+    isAllDay: false,
+    start: {
+      dateTime: startDateObj.toISOString(),
+      timeZone: 'UTC',
+    },
+    end: {
+      dateTime: endDateObj.toISOString(),
+      timeZone: 'UTC',
+    },
+    isReminderOn: true,
+    reminderMinutesBeforeStart: 15,
+  };
+}
+
+export async function createMeetingOutlookEvent(
+  sessionToken: string,
+  meeting: Meeting,
+  project?: Project,
+  maintenanceProject?: MaintenanceProject
+): Promise<OutlookCalendarEvent> {
+  const data = await outlookApiFetch<{ event: OutlookCalendarEvent }>(
+    '/api/outlook/events',
+    sessionToken,
+    {
+      method: 'POST',
+      body: JSON.stringify(buildOutlookMeetingPayload(meeting, project, maintenanceProject)),
+    }
+  );
+  return data.event;
+}
+
+export async function updateMeetingOutlookEvent(
+  sessionToken: string,
+  eventId: string,
+  meeting: Meeting,
+  project?: Project,
+  maintenanceProject?: MaintenanceProject
+): Promise<OutlookCalendarEvent> {
+  const data = await outlookApiFetch<{ event: OutlookCalendarEvent }>(
+    `/api/outlook/events/${encodeURIComponent(eventId)}`,
+    sessionToken,
+    {
+      method: 'PATCH',
+      body: JSON.stringify(buildOutlookMeetingPayload(meeting, project, maintenanceProject)),
     }
   );
   return data.event;

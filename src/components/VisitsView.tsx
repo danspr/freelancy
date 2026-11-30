@@ -23,6 +23,7 @@ import {
   formatFullDate,
   formatShortDate,
   getTodayISO,
+  splitAndSortProjects,
 } from '../utils/format';
 
 interface VisitsViewProps {
@@ -98,6 +99,11 @@ export const VisitsView: React.FC<VisitsViewProps> = ({
 
   const projectMap = useMemo(
     () => new Map(projects.map((p) => [p.id, p])),
+    [projects]
+  );
+
+  const groupedProjects = useMemo(
+    () => splitAndSortProjects(projects),
     [projects]
   );
 
@@ -384,11 +390,24 @@ export const VisitsView: React.FC<VisitsViewProps> = ({
               aria-label="Filter visits by project"
             >
               <option value="all">All Projects</option>
-              {projects.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.code} · {p.name}
-                </option>
-              ))}
+              {groupedProjects.fulltime.length > 0 && (
+                <optgroup label="Full-time Projects">
+                  {groupedProjects.fulltime.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.code} · {p.name}
+                    </option>
+                  ))}
+                </optgroup>
+              )}
+              {groupedProjects.freelance.length > 0 && (
+                <optgroup label="Freelance Projects">
+                  {groupedProjects.freelance.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.code} · {p.name}
+                    </option>
+                  ))}
+                </optgroup>
+              )}
             </select>
 
             <div className="relative col-span-2 sm:w-44">

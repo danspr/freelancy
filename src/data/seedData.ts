@@ -2,6 +2,7 @@ import {
   CustomerVisit,
   Expense,
   MaintenanceProject,
+  Meeting,
   NotificationSettings,
   Project,
   Task,
@@ -15,6 +16,7 @@ export interface WorkspaceState {
   tasks: Task[];
   expenses: Expense[];
   visits: CustomerVisit[];
+  meetings: Meeting[];
   workLogs: WorkLog[];
   settings: NotificationSettings;
   dismissedAlertIds: string[];
@@ -267,6 +269,23 @@ export function createInitialWorkspaceState(): WorkspaceState {
     },
   ];
 
+  const meetings: Meeting[] = [
+    {
+      id: 'mtg_1',
+      projectId: 'proj_ft_platform',
+      title: 'Billing Migration Architecture Sync',
+      meetingDate: today,
+      startTime: '11:00',
+      endTime: '12:00',
+      durationMinutes: 60,
+      location: 'Google Meet',
+      attendees: 'Platform Engineering, Ops Lead',
+      notes: 'Review webhook idempotency test results and rollout checklist.',
+      status: 'scheduled',
+      createdAt: new Date().toISOString(),
+    },
+  ];
+
   const workLogs: WorkLog[] = [
     {
       id: 'log_1',
@@ -311,6 +330,7 @@ export function createInitialWorkspaceState(): WorkspaceState {
     tasks,
     expenses,
     visits,
+    meetings,
     workLogs,
     settings: {
       deadlineLeadDays: 3,
@@ -352,6 +372,7 @@ export function loadLegacyLocalWorkspace(): WorkspaceState | null {
       tasks: Array.isArray(parsed.tasks) ? parsed.tasks : fallback.tasks,
       expenses: Array.isArray(parsed.expenses) ? parsed.expenses : fallback.expenses,
       visits: Array.isArray(parsed.visits) ? parsed.visits : fallback.visits,
+      meetings: Array.isArray(parsed.meetings) ? parsed.meetings : fallback.meetings,
       workLogs: Array.isArray(parsed.workLogs) ? parsed.workLogs : fallback.workLogs,
       settings: {
         ...fallback.settings,

@@ -180,3 +180,42 @@ export function createId(prefix: string): string {
   }
   return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
 }
+
+export function compareProjectCode(aCode: string, bCode: string): number {
+  return aCode.localeCompare(bCode, undefined, {
+    numeric: true,
+    sensitivity: 'base',
+  });
+}
+
+export function sortMaintenanceProjects<T extends { code: string; name: string }>(
+  items: T[]
+): T[] {
+  return [...items].sort((a, b) => {
+    const byCode = compareProjectCode(a.code, b.code);
+    return byCode !== 0 ? byCode : a.name.localeCompare(b.name);
+  });
+}
+
+export function splitAndSortProjects<
+  T extends { track: WorkTrack; code: string; name: string },
+>(
+  projects: T[]
+): {
+  fulltime: T[];
+  freelance: T[];
+  ordered: T[];
+} {
+  const byCodeThenName = (a: T, b: T) => {
+    const byCode = compareProjectCode(a.code, b.code);
+    return byCode !== 0 ? byCode : a.name.localeCompare(b.name);
+  };
+  const fulltime = projects.filter((p) => p.track === 'fulltime').sort(byCodeThenName);
+  const freelance = projects.filter((p) => p.track === 'freelance').sort(byCodeThenName);
+  return {
+    fulltime,
+    freelance,
+    ordered: [...fulltime, ...freelance],
+  };
+}
+

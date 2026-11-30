@@ -1,7 +1,12 @@
 import React, { useMemo, useState } from 'react';
 import { Plus, Search, Trash2 } from 'lucide-react';
 import { Expense, ExpenseCategory, Project } from '../types';
-import { formatCurrency, formatShortDate, trackLabel } from '../utils/format';
+import {
+  formatCurrency,
+  formatShortDate,
+  splitAndSortProjects,
+  trackLabel,
+} from '../utils/format';
 
 interface BudgetsViewProps {
   projects: Project[];
@@ -24,6 +29,11 @@ export const BudgetsView: React.FC<BudgetsViewProps> = ({
 
   const projectMap = useMemo(
     () => new Map(projects.map((p) => [p.id, p])),
+    [projects]
+  );
+
+  const groupedProjects = useMemo(
+    () => splitAndSortProjects(projects),
     [projects]
   );
 
@@ -241,11 +251,24 @@ export const BudgetsView: React.FC<BudgetsViewProps> = ({
               aria-label="Filter expenses by project"
             >
               <option value="all">All Projects</option>
-              {projects.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.code} · {p.name}
-                </option>
-              ))}
+              {groupedProjects.fulltime.length > 0 && (
+                <optgroup label="Full-time Projects">
+                  {groupedProjects.fulltime.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.code} · {p.name}
+                    </option>
+                  ))}
+                </optgroup>
+              )}
+              {groupedProjects.freelance.length > 0 && (
+                <optgroup label="Freelance Projects">
+                  {groupedProjects.freelance.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.code} · {p.name}
+                    </option>
+                  ))}
+                </optgroup>
+              )}
             </select>
 
             <select

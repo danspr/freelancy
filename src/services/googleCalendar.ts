@@ -11,6 +11,7 @@ import {
   CustomerVisit,
   GoogleCalendarEvent,
   MaintenanceProject,
+  Meeting,
   Project,
   Task,
 } from '../types';
@@ -293,6 +294,96 @@ export async function updateVisitCalendarEvent(
 }
 
 export async function deleteVisitCalendarEvent(
+  accessToken: string,
+  eventId: string
+): Promise<void> {
+  return deleteDeadlineCalendarEvent(accessToken, eventId);
+}
+
+function buildMeetingCalendarEventBody(
+  meeting: Meeting,
+  project?: Project,
+  maintenanceProject?: MaintenanceProject
+) {
+  const projectLabel = project
+    ? `${project.code} · ${project.name} (${trackLabel(project.track)})`
+    : maintenanceProject
+      ? `${maintenanceProject.code} · ${maintenanceProject.name} (Maintenance)`
+      : 'Standalone Meeting';
+  const suffix = project
+    ? ` — ${project.name}`
+    : maintenanceProject
+      ? ` — ${maintenanceProject.name}`
+      : '';
+  const summary = `[Meeting] ${meeting.title}${suffix}`;
+  const descriptionLines = [
+    `Project: ${projectLabel}`,
+    meeting.attendees ? `Attendees: ${meeting.attendees}` : '',
+    meeting.notes ? `Agenda / Notes: ${meeting.notes}` : '',
+    'Synced from Freelancy Productivity Workspace',
+  ].filter(Boolean);
+
+  const timeStr =
+    meeting.startTime && /^\d{2}:\d{2}$/.test(meeting.startTime)
+      ? meeting.startTime
+      : '09:00';
+  const startDateObj = new Date(`${meeting.meetingDate}T${timeStr}:00`);
+  const durationMs = Math.max(5, meeting.durationMinutes || 60) * 60 * 1000;
+  const endDateObj = new Date(startDateObj.getTime() + durationMs);
+
+  return {
+    summary,
+    location: meeting.location || undefined,
+    description: descriptionLines.join('\n'),
+    start: {
+      dateTime: startDateObj.toISOString(),
+    },
+    end: {
+      dateTime: endDateObj.toISOString(),
+    },
+    reminders: {
+      useDefault: false,
+      overrides: [{ method: 'popup', minutes: 15 }],
+    },
+  };
+}
+
+export async function createMeetingCalendarEvent(
+  accessToken: string,
+  meeting: Meeting,
+  project?: Project,
+  maintenanceProject?: MaintenanceProject
+): Promise<GoogleCalendarEvent> {
+  const body = buildMeetingCalendarEventBody(meeting, project, maintenanceProject);
+  return calendarFetch<GoogleCalendarEvent>(
+    'https://www.googleapis.com/calendar/v3/calendars/primary/events',
+    accessToken,
+    {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }
+  );
+}
+
+export async function updateMeetingCalendarEvent(
+  accessToken: string,
+  eventId: string,
+  meeting: Meeting,
+  project?: Project,
+  maintenanceProject?: MaintenanceProject
+): Promise<GoogleCalendarEvent> {
+  const body = buildMeetingCalendarEventBody(meeting, project, maintenanceProject);
+  return calendarFetch<GoogleCalendarEvent>(
+    `https://www.googleapis.com/calendar/v3/calendars/primary/events/${encodeURIComponent(eventId)}`,
+    accessToken,
+    {
+      method: 'PATCH',
+      body: JSON.stringify(body),
+    }
+  );
+}
+
+export async function deleteMeetingCalendarEvent(
   accessToken: string,
   eventId: string
 ): Promise<void> {

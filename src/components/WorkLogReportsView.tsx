@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import {
+  CalendarCheck2,
   Check,
   Clock,
   Download,
@@ -8,8 +9,11 @@ import {
   Trash2,
 } from 'lucide-react';
 import {
+  CustomerVisit,
   MaintenanceProject,
+  Meeting,
   Project,
+  Task,
   WorkLog,
   WorkLogStatus,
   WorkTrack,
@@ -23,18 +27,27 @@ import {
   formatTimeRange,
   getCurrentTimeHHMM,
   getTodayISO,
+  sortMaintenanceProjects,
+  splitAndSortProjects,
   trackLabel,
 } from '../utils/format';
 import {
   exportPeriodReportCSV,
   exportPeriodReportJSON,
 } from '../utils/exportReports';
+import {
+  getPlannedActivitiesForDate,
+  PlannedActivitySuggestion,
+} from '../utils/plannedSuggestions';
 
 const MAINTENANCE_OPTION_VALUE = '__maintenance__';
 
 interface WorkLogReportsViewProps {
   projects: Project[];
   maintenanceProjects: MaintenanceProject[];
+  tasks: Task[];
+  meetings: Meeting[];
+  visits: CustomerVisit[];
   workLogs: WorkLog[];
   onAddWorkLog: (entry: Omit<WorkLog, 'id' | 'createdAt'>) => void;
   onToggleWorkLogStatus: (logId: string) => void;
@@ -45,6 +58,9 @@ interface WorkLogReportsViewProps {
 export const WorkLogReportsView: React.FC<WorkLogReportsViewProps> = ({
   projects,
   maintenanceProjects,
+  tasks,
+  meetings,
+  visits,
   workLogs,
   onAddWorkLog,
   onToggleWorkLogStatus,
@@ -64,6 +80,7 @@ export const WorkLogReportsView: React.FC<WorkLogReportsViewProps> = ({
   const [startTime, setStartTime] = useState(() => getCurrentTimeHHMM());
   const [durationMinutes, setDurationMinutes] = useState('60');
   const [notes, setNotes] = useState('');
+  const [selectedSuggestionId, setSelectedSuggestionId] = useState<string | null>(null);
   const [formError, setFormError] = useState('');
 
   // Report generator state
@@ -84,10 +101,20 @@ export const WorkLogReportsView: React.FC<WorkLogReportsViewProps> = ({
     [maintenanceProjects]
   );
 
+  const sortedMaintenanceProjects = useMemo(
+    () => sortMaintenanceProjects(maintenanceProjects),
+    [maintenanceProjects]
+  );
+
+  const groupedProjects = useMemo(
+    () => splitAndSortProjects(projects),
+    [projects]
+  );
+
   const resolvedMaintenanceId =
     maintenanceProjectId && maintenanceMap.has(maintenanceProjectId)
       ? maintenanceProjectId
-      : maintenanceProjects[0]?.id ?? '';
+      : sortedMaintenanceProjects[0]?.id ?? '';
 
   const isMaintenanceSelected = projectSelection === MAINTENANCE_OPTION_VALUE;
   const parsedDuration = Math.max(5, Number(durationMinutes) || 60);
@@ -96,18 +123,25 @@ export const WorkLogReportsView: React.FC<WorkLogReportsViewProps> = ({
     parsedDuration
   );
 
-  const reportSelectableRegularProjects = useMemo(() => {
-    if (reportTrackFilter === 'maintenance') return [];
-    if (reportTrackFilter === 'all') return projects;
-    return projects.filter((p) => p.track === reportTrackFilter);
-  }, [projects, reportTrackFilter]);
+  const groupedReportRegularProjects = useMemo(() => {
+    if (reportTrackFilter === 'maintenance') {
+      return { fulltime: [], freelance: [], ordered: [] };
+    }
+    if (reportTrackFilter === 'fulltime') {
+      return { fulltime: groupedProjects.fulltime, freelance: [], ordered: groupedProjects.fulltime };
+    }
+    if (reportTrackFilter === 'freelance') {
+      return { fulltime: [], freelance: groupedProjects.freelance, ordered: groupedProjects.freelance };
+    }
+    return groupedProjects;
+  }, [groupedProjects, reportTrackFilter]);
 
   const reportSelectableMaintenanceProjects = useMemo(() => {
     if (reportTrackFilter === 'fulltime' || reportTrackFilter === 'freelance') {
       return [];
     }
-    return maintenanceProjects;
-  }, [maintenanceProjects, reportTrackFilter]);
+    return sortedMaintenanceProjects;
+  }, [sortedMaintenanceProjects, reportTrackFilter]);
 
   const allowedReportProjectIds = useMemo(() => {
     if (reportTrackFilter === 'maintenance') return new Set<string>();
@@ -171,6 +205,43 @@ export const WorkLogReportsView: React.FC<WorkLogReportsViewProps> = ({
   const completedLogsCount = reportLogs.filter((l) => l.status === 'done').length;
   const doingLogsCount = reportLogs.length - completedLogsCount;
 
+  const plannedSuggestions = useMemo(
+    () =>
+      getPlannedActivitiesForDate({
+        date,
+        tasks,
+        meetings,
+        visits,
+        projects,
+        maintenanceProjects,
+        workLogs,
+      }),
+    [date, tasks, meetings, visits, projects, maintenanceProjects, workLogs]
+  );
+
+  const handleApplySuggestion = (item: PlannedActivitySuggestion) => {
+    setSelectedSuggestionId(item.id);
+    setTitle(item.fillTitle);
+    if (item.maintenanceProjectId) {
+      setProjectSelection(MAINTENANCE_OPTION_VALUE);
+      setMaintenanceProjectId(item.maintenanceProjectId);
+    } else if (item.projectId) {
+      setProjectSelection(item.projectId);
+    } else {
+      setProjectSelection('');
+    }
+    if (item.startTime) {
+      setStartTime(item.startTime);
+    }
+    if (typeof item.durationMinutes === 'number' && item.durationMinutes > 0) {
+      setDurationMinutes(String(item.durationMinutes));
+    }
+    if (item.notes) {
+      setNotes(item.notes);
+    }
+    setFormError('');
+  };
+
   const handleLogSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     setFormError('');
@@ -197,6 +268,7 @@ export const WorkLogReportsView: React.FC<WorkLogReportsViewProps> = ({
     });
     setTitle('');
     setNotes('');
+    setSelectedSuggestionId(null);
     if (calculated.endTime) {
       setStartTime(calculated.endTime);
     }
@@ -244,19 +316,21 @@ export const WorkLogReportsView: React.FC<WorkLogReportsViewProps> = ({
                 </div>
               )}
 
-              <label className="block text-xs font-medium text-slate-700">
-                What are you doing or have done?
-                <input
-                  type="text"
-                  value={title}
-                  onChange={(e) => setTitle(e.target.value)}
-                  placeholder="e.g. Sent weekly client progress update"
-                  className="mt-1.5 w-full rounded-md border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
-                  required
-                />
-              </label>
-
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <label className="block text-xs font-medium text-slate-700">
+                  Date
+                  <input
+                    type="date"
+                    value={date}
+                    onChange={(e) => {
+                      setDate(e.target.value);
+                      setSelectedSuggestionId(null);
+                    }}
+                    className="mt-1.5 w-full min-h-[38px] sm:min-h-0 rounded-md border border-slate-200 bg-white px-2.5 py-2 font-mono text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
+                    required
+                  />
+                </label>
+
                 <label className="block text-xs font-medium text-slate-700">
                   Project (Optional)
                   <select
@@ -265,30 +339,32 @@ export const WorkLogReportsView: React.FC<WorkLogReportsViewProps> = ({
                       const val = e.target.value;
                       setProjectSelection(val);
                       if (val === MAINTENANCE_OPTION_VALUE && !resolvedMaintenanceId) {
-                        setMaintenanceProjectId(maintenanceProjects[0]?.id ?? '');
+                        setMaintenanceProjectId(sortedMaintenanceProjects[0]?.id ?? '');
                       }
                     }}
                     className="mt-1.5 w-full min-h-[38px] sm:min-h-0 rounded-md border border-slate-200 bg-white px-2.5 py-2 text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
                   >
                     <option value="">Standalone Custom Task</option>
                     <option value={MAINTENANCE_OPTION_VALUE}>Maintenance Project</option>
-                    {projects.map((p) => (
-                      <option key={p.id} value={p.id}>
-                        {p.code} · {p.name}
-                      </option>
-                    ))}
+                    {groupedProjects.fulltime.length > 0 && (
+                      <optgroup label="Full-time Projects">
+                        {groupedProjects.fulltime.map((p) => (
+                          <option key={p.id} value={p.id}>
+                            {p.code} · {p.name}
+                          </option>
+                        ))}
+                      </optgroup>
+                    )}
+                    {groupedProjects.freelance.length > 0 && (
+                      <optgroup label="Freelance Projects">
+                        {groupedProjects.freelance.map((p) => (
+                          <option key={p.id} value={p.id}>
+                            {p.code} · {p.name}
+                          </option>
+                        ))}
+                      </optgroup>
+                    )}
                   </select>
-                </label>
-
-                <label className="block text-xs font-medium text-slate-700">
-                  Date
-                  <input
-                    type="date"
-                    value={date}
-                    onChange={(e) => setDate(e.target.value)}
-                    className="mt-1.5 w-full min-h-[38px] sm:min-h-0 rounded-md border border-slate-200 bg-white px-2.5 py-2 font-mono text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
-                    required
-                  />
                 </label>
               </div>
 
@@ -308,7 +384,7 @@ export const WorkLogReportsView: React.FC<WorkLogReportsViewProps> = ({
                       </button>
                     )}
                   </div>
-                  {maintenanceProjects.length === 0 ? (
+                  {sortedMaintenanceProjects.length === 0 ? (
                     <p className="text-xs text-amber-800">
                       No maintenance projects configured. Add one in Settings first.
                     </p>
@@ -319,7 +395,7 @@ export const WorkLogReportsView: React.FC<WorkLogReportsViewProps> = ({
                       className="w-full min-h-[38px] sm:min-h-0 rounded-md border border-amber-200 bg-white px-2.5 py-2 text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
                       required
                     >
-                      {maintenanceProjects.map((m) => (
+                      {sortedMaintenanceProjects.map((m) => (
                         <option key={m.id} value={m.id}>
                           {m.code} · {m.name}
                           {m.clientOrSite ? ` (${m.clientOrSite})` : ''}
@@ -329,6 +405,102 @@ export const WorkLogReportsView: React.FC<WorkLogReportsViewProps> = ({
                   )}
                 </div>
               )}
+
+              {/* Planned Activity Suggestions for Selected Date */}
+              <div className="rounded-lg border border-slate-200 bg-slate-50/60 p-3 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-800">
+                    <CalendarCheck2 className="h-3.5 w-3.5 text-blue-600" />
+                    <span>
+                      Planned on {formatShortDate(date)} ({plannedSuggestions.length})
+                    </span>
+                  </span>
+                  {plannedSuggestions.length > 0 && (
+                    <span className="text-[11px] text-slate-500">Click to fill</span>
+                  )}
+                </div>
+
+                {plannedSuggestions.length === 0 ? (
+                  <p className="text-xs text-slate-500">
+                    No planned tasks, meetings, or visits on {formatShortDate(date)}.
+                  </p>
+                ) : (
+                  <div className="max-h-36 overflow-y-auto divide-y divide-slate-200 rounded-md border border-slate-200 bg-white">
+                    {plannedSuggestions.map((item) => {
+                      const isSelected = selectedSuggestionId === item.id;
+                      return (
+                        <button
+                          key={item.id}
+                          type="button"
+                          onClick={() => handleApplySuggestion(item)}
+                          className={`w-full px-2.5 py-2 text-left transition-colors ${
+                            isSelected ? 'bg-blue-50/70' : 'hover:bg-slate-50'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-xs font-semibold text-slate-900 truncate">
+                              {item.title}
+                            </span>
+                            <span
+                              className={`text-[11px] font-semibold shrink-0 ${
+                                isSelected ? 'text-blue-700' : 'text-blue-600'
+                              }`}
+                            >
+                              {isSelected ? 'Selected' : 'Use'}
+                            </span>
+                          </div>
+                          <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] text-slate-500">
+                            <span
+                              className={
+                                item.kind === 'meeting'
+                                  ? 'font-medium text-indigo-700'
+                                  : item.kind === 'visit'
+                                    ? 'font-medium text-amber-700'
+                                    : item.kind === 'task_due'
+                                      ? 'font-medium text-red-700'
+                                      : 'font-medium text-blue-700'
+                              }
+                            >
+                              {item.kindLabel}
+                            </span>
+                            {item.timeRange && (
+                              <>
+                                <span aria-hidden="true">·</span>
+                                <span className="font-mono tabular-nums text-slate-700">
+                                  {item.timeRange}
+                                </span>
+                              </>
+                            )}
+                            <span aria-hidden="true">·</span>
+                            <span className="truncate max-w-[150px]">{item.projectLabel}</span>
+                            {item.alreadyLogged && (
+                              <>
+                                <span aria-hidden="true">·</span>
+                                <span className="font-medium text-emerald-700">Logged</span>
+                              </>
+                            )}
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
+              <label className="block text-xs font-medium text-slate-700">
+                What are you doing or have done?
+                <input
+                  type="text"
+                  value={title}
+                  onChange={(e) => {
+                    setTitle(e.target.value);
+                    if (selectedSuggestionId) setSelectedSuggestionId(null);
+                  }}
+                  placeholder="e.g. Sent weekly client progress update"
+                  className="mt-1.5 w-full rounded-md border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+                  required
+                />
+              </label>
 
               <div className="grid grid-cols-3 gap-2.5">
                 <label className="block text-xs font-medium text-slate-700">
@@ -526,16 +698,29 @@ export const WorkLogReportsView: React.FC<WorkLogReportsViewProps> = ({
                           ? 'All Maintenance Projects'
                           : `All ${trackLabel(reportTrackFilter)} Projects`}
                     </option>
-                    {reportSelectableRegularProjects.map((p) => (
-                      <option key={p.id} value={p.id}>
-                        {p.code} · {p.name}
-                      </option>
-                    ))}
                     {reportSelectableMaintenanceProjects.length > 0 && (
                       <optgroup label="Maintenance Projects">
                         {reportSelectableMaintenanceProjects.map((m) => (
                           <option key={m.id} value={m.id}>
                             {m.code} · {m.name}
+                          </option>
+                        ))}
+                      </optgroup>
+                    )}
+                    {groupedReportRegularProjects.fulltime.length > 0 && (
+                      <optgroup label="Full-time Projects">
+                        {groupedReportRegularProjects.fulltime.map((p) => (
+                          <option key={p.id} value={p.id}>
+                            {p.code} · {p.name}
+                          </option>
+                        ))}
+                      </optgroup>
+                    )}
+                    {groupedReportRegularProjects.freelance.length > 0 && (
+                      <optgroup label="Freelance Projects">
+                        {groupedReportRegularProjects.freelance.map((p) => (
+                          <option key={p.id} value={p.id}>
+                            {p.code} · {p.name}
                           </option>
                         ))}
                       </optgroup>

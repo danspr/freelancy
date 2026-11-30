@@ -28,6 +28,8 @@ import {
   formatShortDate,
   getTodayISO,
   priorityLabel,
+  sortMaintenanceProjects,
+  splitAndSortProjects,
   taskStatusLabel,
   trackLabel,
 } from '../utils/format';
@@ -83,9 +85,19 @@ export const TasksView: React.FC<TasksViewProps> = ({
     [maintenanceProjects]
   );
 
-  const activeProjects = useMemo(
-    () => projects.filter((p) => p.status !== 'archived'),
+  const sortedMaintenanceProjects = useMemo(
+    () => sortMaintenanceProjects(maintenanceProjects),
+    [maintenanceProjects]
+  );
+
+  const groupedAllProjects = useMemo(
+    () => splitAndSortProjects(projects),
     [projects]
+  );
+
+  const activeProjects = useMemo(
+    () => groupedAllProjects.ordered.filter((p) => p.status !== 'archived'),
+    [groupedAllProjects]
   );
 
   // Filters & sorting
@@ -99,6 +111,14 @@ export const TasksView: React.FC<TasksViewProps> = ({
   const [search, setSearch] = useState('');
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
   const [expandedMobileTaskId, setExpandedMobileTaskId] = useState<string | null>(null);
+
+  const groupedFilterProjects = useMemo(
+    () =>
+      splitAndSortProjects(
+        projects.filter((p) => includeArchivedProjects || p.status !== 'archived')
+      ),
+    [projects, includeArchivedProjects]
+  );
 
   // Quick Add inline bar
   const [quickAddOpen, setQuickAddOpen] = useState(false);
@@ -120,13 +140,13 @@ export const TasksView: React.FC<TasksViewProps> = ({
       : (projectFilter !== 'all'
           ? projectFilter
           : activeProjects[0]?.id ||
-            projects[0]?.id ||
-            (maintenanceProjects.length > 0 ? '__maintenance__' : '')) ?? '';
+            groupedAllProjects.ordered[0]?.id ||
+            (sortedMaintenanceProjects.length > 0 ? '__maintenance__' : '')) ?? '';
     setQaProjectId(defaultProj);
     setQaMaintenanceProjectId(
       isFilteringMaintenance
         ? projectFilter
-        : maintenanceProjects[0]?.id ?? ''
+        : sortedMaintenanceProjects[0]?.id ?? ''
     );
     setQaTitle('');
     setQaPlanDate(todayISO);
@@ -437,18 +457,31 @@ export const TasksView: React.FC<TasksViewProps> = ({
                     const val = e.target.value;
                     setQaProjectId(val);
                     if (val === '__maintenance__' && !qaMaintenanceProjectId) {
-                      setQaMaintenanceProjectId(maintenanceProjects[0]?.id ?? '');
+                      setQaMaintenanceProjectId(sortedMaintenanceProjects[0]?.id ?? '');
                     }
                   }}
                   required
                   className="mt-1 w-full min-h-[40px] sm:min-h-0 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
                 >
-                  {projects.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.code} · {p.name}
-                    </option>
-                  ))}
                   <option value="__maintenance__">Maintenance Project</option>
+                  {groupedAllProjects.fulltime.length > 0 && (
+                    <optgroup label="Full-time Projects">
+                      {groupedAllProjects.fulltime.map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.code} · {p.name}
+                        </option>
+                      ))}
+                    </optgroup>
+                  )}
+                  {groupedAllProjects.freelance.length > 0 && (
+                    <optgroup label="Freelance Projects">
+                      {groupedAllProjects.freelance.map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.code} · {p.name}
+                        </option>
+                      ))}
+                    </optgroup>
+                  )}
                 </select>
               </label>
 
@@ -461,10 +494,10 @@ export const TasksView: React.FC<TasksViewProps> = ({
                     required
                     className="mt-1 w-full min-h-[40px] sm:min-h-0 rounded-md border border-amber-200 bg-amber-50/50 px-2.5 py-1.5 text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
                   >
-                    {maintenanceProjects.length === 0 ? (
+                    {sortedMaintenanceProjects.length === 0 ? (
                       <option value="">No maintenance projects (configure in Settings)</option>
                     ) : (
-                      maintenanceProjects.map((m) => (
+                      sortedMaintenanceProjects.map((m) => (
                         <option key={m.id} value={m.id}>
                           {m.code} · {m.name}
                         </option>
@@ -744,20 +777,29 @@ export const TasksView: React.FC<TasksViewProps> = ({
             className="col-span-2 sm:col-span-1 md:max-w-[220px] min-h-[40px] md:min-h-0 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 focus:border-blue-600 focus:outline-none"
           >
             <option value="all">All Projects</option>
-            <optgroup label="Regular Projects">
-              {projects
-                .filter((p) => includeArchivedProjects || p.status !== 'archived')
-                .map((p) => (
+            {sortedMaintenanceProjects.length > 0 && (
+              <optgroup label="Maintenance Projects">
+                {sortedMaintenanceProjects.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.code} · {m.name}
+                  </option>
+                ))}
+              </optgroup>
+            )}
+            {groupedFilterProjects.fulltime.length > 0 && (
+              <optgroup label="Full-time Projects">
+                {groupedFilterProjects.fulltime.map((p) => (
                   <option key={p.id} value={p.id}>
                     {p.code} · {p.name}
                   </option>
                 ))}
-            </optgroup>
-            {maintenanceProjects.length > 0 && (
-              <optgroup label="Maintenance Projects">
-                {maintenanceProjects.map((m) => (
-                  <option key={m.id} value={m.id}>
-                    {m.code} · {m.name}
+              </optgroup>
+            )}
+            {groupedFilterProjects.freelance.length > 0 && (
+              <optgroup label="Freelance Projects">
+                {groupedFilterProjects.freelance.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.code} · {p.name}
                   </option>
                 ))}
               </optgroup>

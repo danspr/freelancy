@@ -1,7 +1,11 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Car, Bike, X } from 'lucide-react';
 import { CustomerVisit, Project, VehicleType, VisitStatus } from '../types';
-import { formatCurrency, getTodayISO } from '../utils/format';
+import {
+  formatCurrency,
+  getTodayISO,
+  splitAndSortProjects,
+} from '../utils/format';
 import { useBodyScrollLock } from '../utils/useBodyScrollLock';
 import { FormattedNumberInput } from './FormattedNumberInput';
 
@@ -47,7 +51,14 @@ export const VisitModal: React.FC<VisitModalProps> = ({
   onClose,
   onSave,
 }) => {
-  const activeProjects = projects.filter((p) => p.status !== 'archived');
+  const groupedProjects = useMemo(
+    () => splitAndSortProjects(projects),
+    [projects]
+  );
+  const activeProjects = useMemo(
+    () => groupedProjects.ordered.filter((p) => p.status !== 'archived'),
+    [groupedProjects]
+  );
 
   const [projectId, setProjectId] = useState('');
   const [customerName, setCustomerName] = useState('');
@@ -88,7 +99,11 @@ export const VisitModal: React.FC<VisitModalProps> = ({
           (outlookConnected && autoSyncOutlookDefault)
       );
     } else {
-      const initialProjId = defaultProjectId || activeProjects[0]?.id || projects[0]?.id || '';
+      const initialProjId =
+        defaultProjectId ||
+        activeProjects[0]?.id ||
+        groupedProjects.ordered[0]?.id ||
+        '';
       const initialProj = projects.find((p) => p.id === initialProjId);
       setProjectId(initialProjId);
       setCustomerName(initialProj?.clientOrDept || '');
@@ -216,11 +231,24 @@ export const VisitModal: React.FC<VisitModalProps> = ({
               className="mt-1.5 w-full rounded-md border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
               required
             >
-              {projects.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.code} · {p.name}
-                </option>
-              ))}
+              {groupedProjects.fulltime.length > 0 && (
+                <optgroup label="Full-time Projects">
+                  {groupedProjects.fulltime.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.code} · {p.name}
+                    </option>
+                  ))}
+                </optgroup>
+              )}
+              {groupedProjects.freelance.length > 0 && (
+                <optgroup label="Freelance Projects">
+                  {groupedProjects.freelance.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.code} · {p.name}
+                    </option>
+                  ))}
+                </optgroup>
+              )}
             </select>
           </label>
 

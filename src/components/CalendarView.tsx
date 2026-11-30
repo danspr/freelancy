@@ -7,11 +7,13 @@ import {
   ExternalLink,
   Plus,
   RefreshCw,
+  Trash2,
 } from 'lucide-react';
 import {
   CustomerVisit,
   GoogleCalendarEvent,
   MaintenanceProject,
+  Meeting,
   OutlookCalendarEvent,
   OutlookUser,
   Project,
@@ -20,10 +22,14 @@ import {
 import {
   addDaysISO,
   formatCurrency,
+  formatDuration,
   formatFullDate,
   formatShortDate,
+  formatTimeRange,
   getTodayISO,
   priorityLabel,
+  sortMaintenanceProjects,
+  splitAndSortProjects,
   taskStatusLabel,
 } from '../utils/format';
 import { exportDeadlinesICS } from '../utils/exportReports';
@@ -33,6 +39,8 @@ interface CalendarViewProps {
   maintenanceProjects?: MaintenanceProject[];
   tasks: Task[];
   visits: CustomerVisit[];
+  meetings: Meeting[];
+  isReadOnly?: boolean;
   externalCalendarSyncEnabled: boolean;
   googleConnected: boolean;
   googleEvents: GoogleCalendarEvent[];
@@ -56,6 +64,11 @@ interface CalendarViewProps {
   onCreateVisitOnDate: (dateISO: string) => void;
   onSyncSingleVisit: (visit: CustomerVisit) => void;
   onSyncSingleVisitOutlook: (visit: CustomerVisit) => void;
+  onCreateMeetingOnDate: (dateISO: string) => void;
+  onEditMeeting: (meeting: Meeting) => void;
+  onDeleteMeeting: (meeting: Meeting) => void;
+  onSyncSingleMeeting: (meeting: Meeting) => void;
+  onSyncSingleMeetingOutlook: (meeting: Meeting) => void;
 }
 
 function toISODate(year: number, monthIndex: number, day: number): string {
@@ -67,6 +80,8 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
   maintenanceProjects = [],
   tasks,
   visits,
+  meetings,
+  isReadOnly = false,
   externalCalendarSyncEnabled,
   googleConnected,
   googleEvents,
@@ -90,6 +105,11 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
   onCreateVisitOnDate,
   onSyncSingleVisit,
   onSyncSingleVisitOutlook,
+  onCreateMeetingOnDate,
+  onEditMeeting,
+  onDeleteMeeting,
+  onSyncSingleMeeting,
+  onSyncSingleMeetingOutlook,
 }) => {
   const today = getTodayISO();
   const [todayYear, todayMonth] = today.split('-').map(Number);
@@ -101,6 +121,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
   const [showPlanned, setShowPlanned] = useState(true);
   const [showDeadlines, setShowDeadlines] = useState(true);
   const [showVisits, setShowVisits] = useState(true);
+  const [showMeetings, setShowMeetings] = useState(true);
 
   const projectMap = useMemo(
     () => new Map(projects.map((p) => [p.id, p])),
@@ -109,6 +130,14 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
   const maintenanceMap = useMemo(
     () => new Map(maintenanceProjects.map((m) => [m.id, m])),
     [maintenanceProjects]
+  );
+  const sortedMaintenanceProjects = useMemo(
+    () => sortMaintenanceProjects(maintenanceProjects),
+    [maintenanceProjects]
+  );
+  const groupedProjects = useMemo(
+    () => splitAndSortProjects(projects),
+    [projects]
   );
 
   const filteredTasks = useMemo(() => {
@@ -127,26 +156,41 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
     );
   }, [visits, projectFilter]);
 
+  const filteredMeetings = useMemo(() => {
+    return meetings
+      .filter((m) =>
+        projectFilter === 'all'
+          ? true
+          : m.projectId === projectFilter || m.maintenanceProjectId === projectFilter
+      )
+      .slice()
+      .sort((a, b) => a.startTime.localeCompare(b.startTime));
+  }, [meetings, projectFilter]);
+
   const unsyncedCount = useMemo(() => {
     const activeTasks = tasks.filter((t) => t.status !== 'done');
     const activeVisits = visits.filter((v) => v.status !== 'cancelled');
+    const activeMeetings = meetings.filter((m) => m.status !== 'cancelled');
     if (googleConnected && outlookConnected) {
       return (
         activeTasks.filter((t) => !t.googleEventId || !t.outlookEventId).length +
-        activeVisits.filter((v) => !v.googleEventId || !v.outlookEventId).length
+        activeVisits.filter((v) => !v.googleEventId || !v.outlookEventId).length +
+        activeMeetings.filter((m) => !m.googleEventId || !m.outlookEventId).length
       );
     }
     if (outlookConnected && !googleConnected) {
       return (
         activeTasks.filter((t) => !t.outlookEventId).length +
-        activeVisits.filter((v) => !v.outlookEventId).length
+        activeVisits.filter((v) => !v.outlookEventId).length +
+        activeMeetings.filter((m) => !m.outlookEventId).length
       );
     }
     return (
       activeTasks.filter((t) => !t.googleEventId).length +
-      activeVisits.filter((v) => !v.googleEventId).length
+      activeVisits.filter((v) => !v.googleEventId).length +
+      activeMeetings.filter((m) => !m.googleEventId).length
     );
-  }, [tasks, visits, googleConnected, outlookConnected]);
+  }, [tasks, visits, meetings, googleConnected, outlookConnected]);
 
   // Build 42-day grid for the visible month
   const calendarDays = useMemo(() => {
@@ -200,7 +244,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
     setSelectedDate(getTodayISO());
   };
 
-  // Group tasks, visits, Google events, and Outlook events by ISO date
+  // Group tasks, visits, meetings, Google events, and Outlook events by ISO date
   const dayDataMap = useMemo(() => {
     const map = new Map<
       string,
@@ -208,6 +252,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
         planned: Task[];
         deadlines: Task[];
         visits: CustomerVisit[];
+        meetings: Meeting[];
         google: GoogleCalendarEvent[];
         outlook: OutlookCalendarEvent[];
       }
@@ -216,7 +261,14 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
     const ensure = (iso: string) => {
       let item = map.get(iso);
       if (!item) {
-        item = { planned: [], deadlines: [], visits: [], google: [], outlook: [] };
+        item = {
+          planned: [],
+          deadlines: [],
+          visits: [],
+          meetings: [],
+          google: [],
+          outlook: [],
+        };
         map.set(iso, item);
       }
       return item;
@@ -235,6 +287,14 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
       for (const v of filteredVisits) {
         if (v.visitDate) {
           ensure(v.visitDate).visits.push(v);
+        }
+      }
+    }
+
+    if (showMeetings) {
+      for (const m of filteredMeetings) {
+        if (m.meetingDate) {
+          ensure(m.meetingDate).meetings.push(m);
         }
       }
     }
@@ -260,17 +320,20 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
     externalCalendarSyncEnabled,
     filteredTasks,
     filteredVisits,
+    filteredMeetings,
     googleEvents,
     outlookEvents,
     showPlanned,
     showDeadlines,
     showVisits,
+    showMeetings,
   ]);
 
   const selectedDayData = dayDataMap.get(selectedDate) ?? {
     planned: [],
     deadlines: [],
     visits: [],
+    meetings: [],
     google: [],
     outlook: [],
   };
@@ -285,8 +348,8 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
           </h1>
           <p className="mt-1 text-sm text-slate-600">
             {externalCalendarSyncEnabled
-              ? 'Track planned work dates, task deadlines, customer visits, and live Google or Outlook Calendar events.'
-              : 'Track planned work dates, task deadlines, and scheduled customer visits.'}
+              ? 'Track planned work dates, task deadlines, meetings, customer visits, and live Google or Outlook Calendar events.'
+              : 'Track planned work dates, task deadlines, meetings, and scheduled customer visits.'}
           </p>
         </div>
 
@@ -353,13 +416,30 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
             </button>
           )}
 
+          {!isReadOnly && (
+            <button
+              type="button"
+              onClick={() => onCreateMeetingOnDate(selectedDate)}
+              className="inline-flex min-h-[40px] sm:min-h-0 items-center gap-1.5 rounded-md bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-indigo-700 whitespace-nowrap"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              <span>Add Meeting</span>
+            </button>
+          )}
+
           <button
             type="button"
             onClick={() =>
-              exportDeadlinesICS(projects, tasks, visits, maintenanceProjects)
+              exportDeadlinesICS(
+                projects,
+                tasks,
+                visits,
+                maintenanceProjects,
+                meetings
+              )
             }
             className="inline-flex min-h-[40px] sm:min-h-0 items-center gap-1.5 rounded-md border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap"
-            title="Download .ics calendar file with deadlines and customer visits"
+            title="Download .ics calendar file with deadlines, meetings, and customer visits"
           >
             <Download className="h-3.5 w-3.5" />
             <span>Export .ICS</span>
@@ -440,6 +520,15 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
             />
             <span>Visits</span>
           </label>
+          <label className="inline-flex items-center gap-1.5 py-1 sm:py-0 text-xs text-slate-700 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={showMeetings}
+              onChange={(e) => setShowMeetings(e.target.checked)}
+              className="h-4 w-4 sm:h-3.5 sm:w-3.5 rounded border-slate-300 text-indigo-600 focus:ring-indigo-600"
+            />
+            <span>Meetings</span>
+          </label>
           <select
             value={projectFilter}
             onChange={(e) => setProjectFilter(e.target.value)}
@@ -447,18 +536,29 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
             aria-label="Filter calendar by project"
           >
             <option value="all">All Projects</option>
-            <optgroup label="Regular Projects">
-              {projects.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.code} · {p.name}
-                </option>
-              ))}
-            </optgroup>
-            {maintenanceProjects.length > 0 && (
+            {sortedMaintenanceProjects.length > 0 && (
               <optgroup label="Maintenance Projects">
-                {maintenanceProjects.map((m) => (
+                {sortedMaintenanceProjects.map((m) => (
                   <option key={m.id} value={m.id}>
                     {m.code} · {m.name}
+                  </option>
+                ))}
+              </optgroup>
+            )}
+            {groupedProjects.fulltime.length > 0 && (
+              <optgroup label="Full-time Projects">
+                {groupedProjects.fulltime.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.code} · {p.name}
+                  </option>
+                ))}
+              </optgroup>
+            )}
+            {groupedProjects.freelance.length > 0 && (
+              <optgroup label="Freelance Projects">
+                {groupedProjects.freelance.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.code} · {p.name}
                   </option>
                 ))}
               </optgroup>
@@ -486,6 +586,9 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
               const plannedList = data?.planned ?? [];
               const deadlineList = data?.deadlines ?? [];
               const visitList = data?.visits ?? [];
+              const meetingList = (data?.meetings ?? []).filter(
+                (m) => m.status !== 'cancelled'
+              );
               const gList = data?.google ?? [];
               const oList = data?.outlook ?? [];
 
@@ -493,6 +596,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                 plannedList.length +
                 deadlineList.length +
                 visitList.length +
+                meetingList.length +
                 gList.length +
                 oList.length;
 
@@ -528,6 +632,9 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                       className="sm:hidden mt-1.5 flex flex-wrap items-center gap-1"
                       aria-hidden="true"
                     >
+                      {meetingList.length > 0 && (
+                        <span className="h-1.5 w-1.5 rounded-full bg-indigo-600" />
+                      )}
                       {visitList.length > 0 && (
                         <span className="h-1.5 w-1.5 rounded-full bg-amber-500" />
                       )}
@@ -547,6 +654,16 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                   )}
 
                   <div className="hidden sm:block mt-1.5 space-y-1 w-full overflow-hidden">
+                    {meetingList.slice(0, 2).map((meeting) => (
+                      <div
+                        key={`mtg_${meeting.id}`}
+                        className={`truncate rounded bg-indigo-50 px-1.5 py-0.5 text-[10px] font-medium text-indigo-800 ${
+                          meeting.status === 'completed' ? 'opacity-75' : ''
+                        }`}
+                      >
+                        {meeting.startTime} · {meeting.title}
+                      </div>
+                    ))}
                     {visitList.slice(0, 2).map((visit) => (
                       <div
                         key={`visit_${visit.id}`}
@@ -612,27 +729,155 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                 {formatFullDate(selectedDate)}
               </h3>
             </div>
-            <div className="flex items-center gap-1.5 shrink-0">
-              <button
-                type="button"
-                onClick={() => onCreateVisitOnDate(selectedDate)}
-                className="inline-flex min-h-[38px] sm:min-h-0 items-center gap-1 rounded-md border border-slate-200 bg-white px-3 sm:px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap"
-              >
-                <Plus className="h-3.5 w-3.5" />
-                <span>Visit</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => onCreateTaskOnDate(selectedDate)}
-                className="inline-flex min-h-[38px] sm:min-h-0 items-center gap-1 rounded-md bg-blue-600 px-3 sm:px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-blue-700 whitespace-nowrap"
-              >
-                <Plus className="h-3.5 w-3.5" />
-                <span>Task</span>
-              </button>
+            <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+              {!isReadOnly && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => onCreateMeetingOnDate(selectedDate)}
+                    className="inline-flex min-h-[38px] sm:min-h-0 items-center gap-1 rounded-md border border-indigo-200 bg-indigo-50 px-2.5 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-100 whitespace-nowrap"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    <span>Meeting</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onCreateVisitOnDate(selectedDate)}
+                    className="inline-flex min-h-[38px] sm:min-h-0 items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    <span>Visit</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onCreateTaskOnDate(selectedDate)}
+                    className="inline-flex min-h-[38px] sm:min-h-0 items-center gap-1 rounded-md bg-blue-600 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-blue-700 whitespace-nowrap"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    <span>Task</span>
+                  </button>
+                </>
+              )}
             </div>
           </div>
 
           <div className="mt-4 space-y-5 flex-1 overflow-y-auto">
+            {/* Meetings on selected day */}
+            <div>
+              <h4 className="text-xs font-semibold uppercase tracking-wider text-indigo-700">
+                Meetings ({selectedDayData.meetings.length})
+              </h4>
+              {selectedDayData.meetings.length === 0 ? (
+                <p className="mt-1.5 text-xs text-slate-500">No meetings scheduled on this date.</p>
+              ) : (
+                <div className="mt-2 space-y-2">
+                  {selectedDayData.meetings.map((m) => {
+                    const proj = m.projectId ? projectMap.get(m.projectId) : undefined;
+                    const mnt = m.maintenanceProjectId
+                      ? maintenanceMap.get(m.maintenanceProjectId)
+                      : undefined;
+                    const scopeLabel = proj
+                      ? `${proj.code} · ${proj.name}`
+                      : mnt
+                        ? `${mnt.code} · ${mnt.name} (Maintenance)`
+                        : 'Standalone Meeting';
+                    const timeRange = formatTimeRange(
+                      m.startTime,
+                      m.durationMinutes,
+                      m.endTime
+                    );
+                    const statusText =
+                      m.status === 'completed'
+                        ? 'Completed'
+                        : m.status === 'cancelled'
+                          ? 'Cancelled'
+                          : 'Scheduled';
+                    return (
+                      <div
+                        key={m.id}
+                        className={`rounded-md border p-3 space-y-1.5 ${
+                          m.status === 'cancelled'
+                            ? 'border-slate-200 bg-slate-50 opacity-75'
+                            : 'border-indigo-200 bg-indigo-50/40'
+                        }`}
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <button
+                            type="button"
+                            onClick={() => onEditMeeting(m)}
+                            className={`text-left text-xs font-semibold text-slate-900 hover:text-indigo-700 ${
+                              m.status === 'cancelled' ? 'line-through text-slate-500' : ''
+                            }`}
+                          >
+                            {m.title}
+                          </button>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            <span className="font-mono text-[11px] font-medium text-slate-700 tabular-nums">
+                              {timeRange}
+                            </span>
+                            {!isReadOnly && (
+                              <button
+                                type="button"
+                                onClick={() => onDeleteMeeting(m)}
+                                className="rounded p-0.5 text-slate-400 hover:bg-red-50 hover:text-red-600"
+                                aria-label={`Delete meeting ${m.title}`}
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                        <div className="text-[11px] text-slate-600">
+                          {scopeLabel} · {formatDuration(m.durationMinutes)} · {statusText}
+                          {m.location ? ` · ${m.location}` : ''}
+                        </div>
+                        {m.attendees && (
+                          <div className="text-[11px] text-slate-500">
+                            Attendees: {m.attendees}
+                          </div>
+                        )}
+                        {m.notes && (
+                          <div className="text-[11px] text-slate-500 line-clamp-2">
+                            {m.notes}
+                          </div>
+                        )}
+                        {externalCalendarSyncEnabled && m.status !== 'cancelled' && (
+                          <div className="pt-1 flex flex-wrap items-center justify-between gap-2">
+                            <span className="text-[11px] text-slate-500">
+                              {m.googleEventId || m.outlookEventId
+                                ? [
+                                    m.googleEventId ? 'Google' : null,
+                                    m.outlookEventId ? 'Outlook' : null,
+                                  ]
+                                    .filter(Boolean)
+                                    .join(' · ') + ' synced'
+                                : 'Not synced'}
+                            </span>
+                            <div className="flex items-center gap-2">
+                              <button
+                                type="button"
+                                onClick={() => onSyncSingleMeeting(m)}
+                                className="text-[11px] font-semibold text-blue-600 hover:text-blue-800"
+                              >
+                                {m.googleEventId ? 'Update Google' : 'Sync Google'}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => onSyncSingleMeetingOutlook(m)}
+                                className="text-[11px] font-semibold text-sky-700 hover:text-sky-900"
+                              >
+                                {m.outlookEventId ? 'Update Outlook' : 'Sync Outlook'}
+                              </button>
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
             {/* Customer visits on selected day */}
             <div>
               <h4 className="text-xs font-semibold uppercase tracking-wider text-amber-700">

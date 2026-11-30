@@ -1,6 +1,7 @@
 import {
   CustomerVisit,
   MaintenanceProject,
+  Meeting,
   Project,
   Task,
   WorkLog,
@@ -207,7 +208,8 @@ export function exportDeadlinesICS(
   projects: Project[],
   tasks: Task[],
   visits: CustomerVisit[] = [],
-  maintenanceProjects: MaintenanceProject[] = []
+  maintenanceProjects: MaintenanceProject[] = [],
+  meetings: Meeting[] = []
 ) {
   const projectMap = new Map(projects.map((p) => [p.id, p]));
   const maintenanceMap = new Map(maintenanceProjects.map((m) => [m.id, m]));
@@ -268,6 +270,49 @@ export function exportDeadlinesICS(
       lines.push(`LOCATION:${visit.location.replace(/[\r\n]+/g, ' ')}`);
     }
     lines.push(`DESCRIPTION:${desc.replace(/[\r\n]+/g, ' ')}`);
+    lines.push('END:VEVENT');
+  }
+
+  for (const meeting of meetings) {
+    if (meeting.status === 'cancelled') continue;
+    const proj = meeting.projectId ? projectMap.get(meeting.projectId) : undefined;
+    const mnt = meeting.maintenanceProjectId
+      ? maintenanceMap.get(meeting.maintenanceProjectId)
+      : undefined;
+    const datePart = meeting.meetingDate.replace(/-/g, '');
+    const [hh = '09', mm = '00'] = (meeting.startTime || '09:00').split(':');
+    const calc = calculateEndTimeHHMM(
+      `${hh.padStart(2, '0')}:${mm.padStart(2, '0')}`,
+      meeting.durationMinutes || 60
+    );
+    const endDatePart = calc.nextDay
+      ? addDaysISO(meeting.meetingDate, 1).replace(/-/g, '')
+      : datePart;
+    const [endH = '10', endM = '00'] = (calc.endTime || '10:00').split(':');
+    const dtStart = `${datePart}T${hh.padStart(2, '0')}${mm.padStart(2, '0')}00`;
+    const dtEnd = `${endDatePart}T${endH.padStart(2, '0')}${endM.padStart(2, '0')}00`;
+    const projectLabel = proj
+      ? `${proj.code} ${proj.name}`
+      : mnt
+        ? `${mnt.code} ${mnt.name} (Maintenance)`
+        : '';
+    const summary = `[Meeting] ${meeting.title}${projectLabel ? ` (${projectLabel})` : ''}`;
+    const descParts = [
+      meeting.attendees ? `Attendees: ${meeting.attendees}` : '',
+      meeting.notes || '',
+    ].filter(Boolean);
+
+    lines.push('BEGIN:VEVENT');
+    lines.push(`UID:${meeting.id}@freelancy.app`);
+    lines.push(`DTSTART:${dtStart}`);
+    lines.push(`DTEND:${dtEnd}`);
+    lines.push(`SUMMARY:${summary.replace(/[\r\n]+/g, ' ')}`);
+    if (meeting.location) {
+      lines.push(`LOCATION:${meeting.location.replace(/[\r\n]+/g, ' ')}`);
+    }
+    if (descParts.length > 0) {
+      lines.push(`DESCRIPTION:${descParts.join(' | ').replace(/[\r\n]+/g, ' ')}`);
+    }
     lines.push('END:VEVENT');
   }
 
