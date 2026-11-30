@@ -250,16 +250,6 @@ export const AuthGateView: React.FC<AuthGateViewProps> = ({
                   </>
                 )}
               </button>
-
-              {!isFirstRunSetup && authStatus.envAdminConfigured && (
-                <p className="text-[11px] text-slate-500">
-                  Environment administrator account (
-                  <span className="font-mono text-slate-700">
-                    {authStatus.envAdminUsername}
-                  </span>
-                  ) is enabled via server configuration.
-                </p>
-              )}
             </form>
           )}
         </div>
