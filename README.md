@@ -143,7 +143,7 @@ Freelancy includes a multi-stage `Dockerfile`, `.dockerignore`, and `docker-comp
 
 ### Option A: Deploy with Docker Compose (Recommended)
 
-1. *(Optional)* Copy `.env.example` to `.env` if you want to customize the port, set `APP_URL`, configure Outlook OAuth, or preset `LOCAL_ADMIN_USERNAME` / `LOCAL_ADMIN_PASSWORD`:
+1. *(Optional)* Copy `.env.example` to `.env` if you want to customize `PORT` (both the published host port and container port follow `PORT`, defaulting to `3000`), set `APP_URL`, configure Outlook OAuth, or preset `LOCAL_ADMIN_USERNAME` / `LOCAL_ADMIN_PASSWORD`:
    ```bash
    cp .env.example .env
    ```
@@ -160,7 +160,7 @@ Freelancy includes a multi-stage `Dockerfile`, `.dockerignore`, and `docker-comp
    docker compose logs -f freelancy
    ```
 
-4. Open your browser to `http://localhost:3000` (or the `PORT` / `APP_URL` you configured).
+4. Open your browser to `http://localhost:3000` (or `http://localhost:<PORT>` / `APP_URL` if customized in `.env`).
 
 5. Common Docker Compose maintenance commands:
    - **Stop container (keeps SQLite data volume):** `docker compose down`
@@ -177,15 +177,15 @@ Freelancy includes a multi-stage `Dockerfile`, `.dockerignore`, and `docker-comp
    docker build -t freelancy:latest .
    ```
 
-2. **Run the container with a persistent volume for SQLite:**
+2. **Run the container with a persistent volume for SQLite** (adjust `3000` / `PORT` if you want a custom port):
    - **macOS / Linux:**
      ```bash
      docker run -d \
        --name freelancy \
        --restart unless-stopped \
        -p 3000:3000 \
+       -e PORT=3000 \
        -v freelancy_data:/app/.data \
-       -e APP_URL="http://localhost:3000" \
        freelancy:latest
      ```
    - **Windows PowerShell:**
@@ -194,11 +194,11 @@ Freelancy includes a multi-stage `Dockerfile`, `.dockerignore`, and `docker-comp
        --name freelancy `
        --restart unless-stopped `
        -p 3000:3000 `
+       -e PORT=3000 `
        -v freelancy_data:/app/.data `
-       -e APP_URL="http://localhost:3000" `
        freelancy:latest
      ```
-   - *(Optional)* Pass an `.env` file instead of individual `-e` flags by adding `--env-file .env` (note: keep `SQLITE_DB_PATH=/app/.data/freelancy.db` so data stays inside the mounted volume).
+   - *(Optional)* Pass an `.env` file instead of individual `-e` flags by adding `--env-file .env` and matching `-p <PORT>:<PORT>` to the `PORT` in `.env` (keep `SQLITE_DB_PATH=/app/.data/freelancy.db` so data stays inside the mounted volume).
 
 3. Verify health status:
    ```bash
