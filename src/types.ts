@@ -103,6 +103,11 @@ export interface NotificationSettings {
   autoSyncGoogleCalendar: boolean;
   autoSyncOutlookCalendar: boolean;
   browserNotificationsEnabled: boolean;
+  defaultProjectBudget: number;
+  defaultExpenseAmount: number;
+  defaultVisitCarGasCost: number;
+  defaultVisitMotorcycleGasCost: number;
+  defaultVisitTollCost: number;
 }
 
 export type AlertSeverity = 'critical' | 'warning' | 'info';

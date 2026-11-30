@@ -129,6 +129,11 @@ export interface DbNotificationSettings {
   autoSyncGoogleCalendar: boolean;
   autoSyncOutlookCalendar: boolean;
   browserNotificationsEnabled: boolean;
+  defaultProjectBudget: number;
+  defaultExpenseAmount: number;
+  defaultVisitCarGasCost: number;
+  defaultVisitMotorcycleGasCost: number;
+  defaultVisitTollCost: number;
 }
 
 export interface DbWorkspaceState {
@@ -148,6 +153,11 @@ const DEFAULT_SETTINGS: DbNotificationSettings = {
   autoSyncGoogleCalendar: true,
   autoSyncOutlookCalendar: true,
   browserNotificationsEnabled: false,
+  defaultProjectBudget: 10000000,
+  defaultExpenseAmount: 0,
+  defaultVisitCarGasCost: 50000,
+  defaultVisitMotorcycleGasCost: 20000,
+  defaultVisitTollCost: 0,
 };
 
 function resolveDbPath(): string {
@@ -951,8 +961,25 @@ export function readWorkspaceFromDb(): DbWorkspaceState {
   let settings: DbNotificationSettings = { ...DEFAULT_SETTINGS };
   if (settingsRow) {
     try {
-      const parsed = JSON.parse(settingsRow.value_json) as Partial<DbNotificationSettings>;
-      settings = { ...DEFAULT_SETTINGS, ...parsed };
+      const parsed = JSON.parse(settingsRow.value_json) as Partial<
+        DbNotificationSettings & { defaultVisitGasCost?: number }
+      >;
+      const legacyGas =
+        typeof parsed.defaultVisitGasCost === 'number'
+          ? parsed.defaultVisitGasCost
+          : undefined;
+      settings = {
+        ...DEFAULT_SETTINGS,
+        ...parsed,
+        defaultVisitCarGasCost:
+          typeof parsed.defaultVisitCarGasCost === 'number'
+            ? parsed.defaultVisitCarGasCost
+            : legacyGas ?? DEFAULT_SETTINGS.defaultVisitCarGasCost,
+        defaultVisitMotorcycleGasCost:
+          typeof parsed.defaultVisitMotorcycleGasCost === 'number'
+            ? parsed.defaultVisitMotorcycleGasCost
+            : DEFAULT_SETTINGS.defaultVisitMotorcycleGasCost,
+      };
     } catch {
       settings = { ...DEFAULT_SETTINGS };
     }
@@ -1260,6 +1287,36 @@ export function sanitizeWorkspacePayload(raw: unknown): DbWorkspaceState {
       typeof rawSettings.browserNotificationsEnabled === 'boolean'
         ? rawSettings.browserNotificationsEnabled
         : DEFAULT_SETTINGS.browserNotificationsEnabled,
+    defaultProjectBudget: Math.max(
+      0,
+      Math.round(num(rawSettings.defaultProjectBudget, DEFAULT_SETTINGS.defaultProjectBudget))
+    ),
+    defaultExpenseAmount: Math.max(
+      0,
+      Math.round(num(rawSettings.defaultExpenseAmount, DEFAULT_SETTINGS.defaultExpenseAmount))
+    ),
+    defaultVisitCarGasCost: Math.max(
+      0,
+      Math.round(
+        num(
+          rawSettings.defaultVisitCarGasCost ?? rawSettings.defaultVisitGasCost,
+          DEFAULT_SETTINGS.defaultVisitCarGasCost
+        )
+      )
+    ),
+    defaultVisitMotorcycleGasCost: Math.max(
+      0,
+      Math.round(
+        num(
+          rawSettings.defaultVisitMotorcycleGasCost,
+          DEFAULT_SETTINGS.defaultVisitMotorcycleGasCost
+        )
+      )
+    ),
+    defaultVisitTollCost: Math.max(
+      0,
+      Math.round(num(rawSettings.defaultVisitTollCost, DEFAULT_SETTINGS.defaultVisitTollCost))
+    ),
   };
 
   const dismissedAlertIds = Array.isArray(obj.dismissedAlertIds)

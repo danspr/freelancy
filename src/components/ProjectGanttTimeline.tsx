@@ -10,6 +10,11 @@ import {
   taskStatusLabel,
   trackLabel,
 } from '../utils/format';
+import {
+  formatDayTick,
+  GANTT_ZOOM_CONFIG,
+  GanttZoomLevel,
+} from '../utils/ganttZoom';
 
 interface ProjectGanttTimelineProps {
   project: Project;
@@ -18,6 +23,7 @@ interface ProjectGanttTimelineProps {
   onOpenNewTask?: (projectId: string) => void;
   showProjectHeader?: boolean;
   isFiltered?: boolean;
+  zoom?: GanttZoomLevel;
 }
 
 function isISODate(value: string | undefined): value is string {
@@ -31,6 +37,7 @@ export const ProjectGanttTimeline: React.FC<ProjectGanttTimelineProps> = ({
   onOpenNewTask,
   showProjectHeader = false,
   isFiltered = false,
+  zoom = 'week',
 }) => {
   const todayISO = getTodayISO();
 
@@ -72,7 +79,8 @@ export const ProjectGanttTimeline: React.FC<ProjectGanttTimelineProps> = ({
     }
 
     const totalDays = Math.max(14, diffDaysFromToday(rangeEnd, rangeStart) + 1);
-    const step = totalDays <= 21 ? 2 : totalDays <= 45 ? 4 : 7;
+    const zoomConfig = GANTT_ZOOM_CONFIG[zoom];
+    const step = zoomConfig.tickStep;
 
     const ticks: { offset: number; iso: string }[] = [];
     for (let i = 0; i < totalDays; i += step) {
@@ -103,10 +111,12 @@ export const ProjectGanttTimeline: React.FC<ProjectGanttTimelineProps> = ({
       projectWindowLeftPct,
       projectWindowWidthPct,
     };
-  }, [project.startDate, project.targetEndDate, sequencedTasks, todayISO]);
+  }, [project.startDate, project.targetEndDate, sequencedTasks, todayISO, zoom]);
 
   const doneCount = sequencedTasks.filter((t) => t.status === 'done').length;
-  const trackMinWidth = Math.max(620, timelineData.totalDays * 28);
+  const zoomConfig = GANTT_ZOOM_CONFIG[zoom];
+  const isDayZoom = zoom === 'day';
+  const trackMinWidth = Math.max(560, timelineData.totalDays * zoomConfig.dayWidth);
 
   return (
     <div className="rounded-lg border border-slate-200 bg-white overflow-hidden">
@@ -209,12 +219,12 @@ export const ProjectGanttTimeline: React.FC<ProjectGanttTimelineProps> = ({
                 <span className="font-mono tabular-nums">{sequencedTasks.length}</span>
               </div>
 
-              <div className="relative flex-1 h-9">
+              <div className={`relative flex-1 ${isDayZoom ? 'h-11' : 'h-9'}`}>
                 {/* Project start->target window indicator */}
                 {timelineData.projectWindowLeftPct !== null &&
                   timelineData.projectWindowWidthPct !== null && (
                     <div
-                      className="absolute top-0 h-1 opacity-75"
+                      className="absolute top-0 h-1 opacity-75 z-20"
                       style={{
                         left: `${timelineData.projectWindowLeftPct}%`,
                         width: `${timelineData.projectWindowWidthPct}%`,
@@ -227,6 +237,41 @@ export const ProjectGanttTimeline: React.FC<ProjectGanttTimelineProps> = ({
                 {/* Date ticks */}
                 {timelineData.ticks.map((tick) => {
                   const leftPct = (tick.offset / timelineData.totalDays) * 100;
+                  if (isDayZoom) {
+                    const dayMeta = formatDayTick(tick.iso);
+                    const isTodayCell = tick.iso === todayISO;
+                    return (
+                      <div
+                        key={tick.iso}
+                        className={`absolute top-0 bottom-0 border-l border-slate-200/80 px-1.5 py-1 flex flex-col justify-center overflow-hidden ${
+                          isTodayCell
+                            ? 'bg-blue-50/80 text-blue-700'
+                            : dayMeta.isWeekend
+                              ? 'bg-slate-100/80 text-slate-500'
+                              : 'text-slate-600'
+                        }`}
+                        style={{
+                          left: `${leftPct}%`,
+                          width: `${(1 / timelineData.totalDays) * 100}%`,
+                        }}
+                      >
+                        <div className="flex items-center justify-between gap-1">
+                          <span className="text-[9px] font-semibold uppercase tracking-wide leading-tight">
+                            {dayMeta.weekday}
+                          </span>
+                          {isTodayCell && (
+                            <span className="rounded-xs bg-blue-600 px-1 py-0.5 font-mono text-[8px] font-semibold uppercase leading-none text-white">
+                              Today
+                            </span>
+                          )}
+                        </div>
+                        <span className="font-mono text-[10px] font-medium tabular-nums whitespace-nowrap leading-tight">
+                          {dayMeta.shortDate}
+                        </span>
+                      </div>
+                    );
+                  }
+
                   return (
                     <div
                       key={tick.iso}
@@ -243,12 +288,18 @@ export const ProjectGanttTimeline: React.FC<ProjectGanttTimelineProps> = ({
                   <div
                     className="absolute top-0 bottom-0 border-l-2 border-blue-600 z-10 pointer-events-none"
                     style={{
-                      left: `${((timelineData.todayOffset + 0.5) / timelineData.totalDays) * 100}%`,
+                      left: `${
+                        isDayZoom
+                          ? (timelineData.todayOffset / timelineData.totalDays) * 100
+                          : ((timelineData.todayOffset + 0.5) / timelineData.totalDays) * 100
+                      }%`,
                     }}
                   >
-                    <span className="ml-1 inline-block rounded-xs bg-blue-600 px-1 py-0.5 font-mono text-[9px] font-semibold uppercase leading-none text-white">
-                      Today
-                    </span>
+                    {!isDayZoom && (
+                      <span className="ml-1 inline-block rounded-xs bg-blue-600 px-1 py-0.5 font-mono text-[9px] font-semibold uppercase leading-none text-white">
+                        Today
+                      </span>
+                    )}
                   </div>
                 )}
               </div>
@@ -326,20 +377,40 @@ export const ProjectGanttTimeline: React.FC<ProjectGanttTimelineProps> = ({
                     {/* Timeline Bar Track */}
                     <div className="relative flex-1 min-h-[48px] flex items-center">
                       {/* Vertical tick grid lines */}
-                      {timelineData.ticks.map((tick) => (
-                        <div
-                          key={tick.iso}
-                          className="absolute top-0 bottom-0 border-l border-slate-100 pointer-events-none"
-                          style={{ left: `${(tick.offset / timelineData.totalDays) * 100}%` }}
-                        />
-                      ))}
+                      {timelineData.ticks.map((tick) => {
+                        const dayMeta = isDayZoom ? formatDayTick(tick.iso) : null;
+                        const isTodayCell = isDayZoom && tick.iso === todayISO;
+                        return (
+                          <div
+                            key={tick.iso}
+                            className={`absolute top-0 bottom-0 border-l border-slate-100 pointer-events-none ${
+                              isTodayCell
+                                ? 'bg-blue-50/40'
+                                : dayMeta?.isWeekend
+                                  ? 'bg-slate-50/80'
+                                  : ''
+                            }`}
+                            style={{
+                              left: `${(tick.offset / timelineData.totalDays) * 100}%`,
+                              ...(isDayZoom
+                                ? { width: `${(1 / timelineData.totalDays) * 100}%` }
+                                : {}),
+                            }}
+                          />
+                        );
+                      })}
 
                       {/* Today vertical line */}
                       {timelineData.hasToday && (
                         <div
                           className="absolute top-0 bottom-0 border-l-2 border-blue-600/60 pointer-events-none z-10"
                           style={{
-                            left: `${((timelineData.todayOffset + 0.5) / timelineData.totalDays) * 100}%`,
+                            left: `${
+                              isDayZoom
+                                ? (timelineData.todayOffset / timelineData.totalDays) * 100
+                                : ((timelineData.todayOffset + 0.5) / timelineData.totalDays) *
+                                  100
+                            }%`,
                           }}
                         />
                       )}

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { User } from 'firebase/auth';
 import {
   Bell,
@@ -6,7 +6,9 @@ import {
   KeyRound,
   LogOut,
   RefreshCw,
+  RotateCcw,
   Shield,
+  Wallet,
 } from 'lucide-react';
 import {
   LocalUser,
@@ -15,6 +17,7 @@ import {
   WorkspaceSection,
 } from '../types';
 import { changeOwnPassword } from '../services/localAuth';
+import { FormattedNumberInput } from './FormattedNumberInput';
 import { GoogleSignInButton } from './GoogleSignInButton';
 import { MicrosoftSignInButton } from './MicrosoftSignInButton';
 
@@ -85,7 +88,54 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   } | null>(null);
   const [savingPassword, setSavingPassword] = useState(false);
 
+  const [draftProjectBudget, setDraftProjectBudget] = useState<number | ''>(
+    settings.defaultProjectBudget
+  );
+  const [draftExpenseAmount, setDraftExpenseAmount] = useState<number | ''>(
+    settings.defaultExpenseAmount
+  );
+  const [draftVisitCarGasCost, setDraftVisitCarGasCost] = useState<number | ''>(
+    settings.defaultVisitCarGasCost
+  );
+  const [draftVisitMotorcycleGasCost, setDraftVisitMotorcycleGasCost] = useState<
+    number | ''
+  >(settings.defaultVisitMotorcycleGasCost);
+  const [draftVisitTollCost, setDraftVisitTollCost] = useState<number | ''>(
+    settings.defaultVisitTollCost
+  );
+
+  useEffect(() => {
+    setDraftProjectBudget(settings.defaultProjectBudget);
+  }, [settings.defaultProjectBudget]);
+
+  useEffect(() => {
+    setDraftExpenseAmount(settings.defaultExpenseAmount);
+  }, [settings.defaultExpenseAmount]);
+
+  useEffect(() => {
+    setDraftVisitCarGasCost(settings.defaultVisitCarGasCost);
+  }, [settings.defaultVisitCarGasCost]);
+
+  useEffect(() => {
+    setDraftVisitMotorcycleGasCost(settings.defaultVisitMotorcycleGasCost);
+  }, [settings.defaultVisitMotorcycleGasCost]);
+
+  useEffect(() => {
+    setDraftVisitTollCost(settings.defaultVisitTollCost);
+  }, [settings.defaultVisitTollCost]);
+
   const isViewer = currentUser.role === 'viewer';
+
+  const handleResetCostDefaults = () => {
+    if (isViewer) return;
+    onUpdateSettings({
+      defaultProjectBudget: 10000000,
+      defaultExpenseAmount: 0,
+      defaultVisitCarGasCost: 50000,
+      defaultVisitMotorcycleGasCost: 20000,
+      defaultVisitTollCost: 0,
+    });
+  };
 
   const handleToggleBrowserAlerts = async () => {
     if (!settings.browserNotificationsEnabled && typeof Notification !== 'undefined') {
@@ -345,6 +395,175 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             External calendar integrations are turned off. Enable the toggle above whenever you want to connect or sync tasks and visits with external calendars.
           </div>
         )}
+      </section>
+
+      {/* Default Cost & Budget Setup */}
+      <section className="rounded-lg border border-slate-200 bg-white">
+        <div className="border-b border-slate-200 px-6 py-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex items-center gap-2.5">
+            <Wallet className="h-4 w-4 text-slate-500 shrink-0" />
+            <div>
+              <h2 className="font-display text-base font-semibold text-slate-900">
+                Default Cost & Budget Setup
+              </h2>
+              <p className="text-xs text-slate-500">
+                Pre-filled cost defaults when creating new projects, logging expenses, or scheduling customer visits.
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            disabled={isViewer}
+            onClick={handleResetCostDefaults}
+            className="inline-flex items-center gap-1.5 self-start sm:self-auto rounded-md border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap shrink-0"
+          >
+            <RotateCcw className="h-3.5 w-3.5 text-slate-500" />
+            <span>Reset Defaults</span>
+          </button>
+        </div>
+
+        <div className="p-6 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
+          <label className="block text-xs text-slate-700">
+            <span className="font-medium">Default Project Budget</span>
+            <div className="mt-1.5">
+              <FormattedNumberInput
+                min={0}
+                value={draftProjectBudget}
+                disabled={isViewer}
+                onChange={(val) => {
+                  setDraftProjectBudget(val);
+                  if (val !== '') {
+                    onUpdateSettings({ defaultProjectBudget: val });
+                  }
+                }}
+                onBlur={() => {
+                  if (draftProjectBudget === '') {
+                    setDraftProjectBudget(0);
+                    onUpdateSettings({ defaultProjectBudget: 0 });
+                  }
+                }}
+                placeholder="10.000.000"
+                aria-label="Default project budget"
+              />
+            </div>
+            <span className="mt-1.5 block text-[11px] text-slate-500">
+              Applied to new projects.
+            </span>
+          </label>
+
+          <label className="block text-xs text-slate-700">
+            <span className="font-medium">Default Expense Amount</span>
+            <div className="mt-1.5">
+              <FormattedNumberInput
+                min={0}
+                value={draftExpenseAmount}
+                disabled={isViewer}
+                onChange={(val) => {
+                  setDraftExpenseAmount(val);
+                  if (val !== '') {
+                    onUpdateSettings({ defaultExpenseAmount: val });
+                  }
+                }}
+                onBlur={() => {
+                  if (draftExpenseAmount === '') {
+                    setDraftExpenseAmount(0);
+                    onUpdateSettings({ defaultExpenseAmount: 0 });
+                  }
+                }}
+                placeholder="0"
+                aria-label="Default expense amount"
+              />
+            </div>
+            <span className="mt-1.5 block text-[11px] text-slate-500">
+              Set 0 to leave new expense amounts blank.
+            </span>
+          </label>
+
+          <label className="block text-xs text-slate-700">
+            <span className="font-medium">Car Gas / Oil Cost</span>
+            <div className="mt-1.5">
+              <FormattedNumberInput
+                min={0}
+                value={draftVisitCarGasCost}
+                disabled={isViewer}
+                onChange={(val) => {
+                  setDraftVisitCarGasCost(val);
+                  if (val !== '') {
+                    onUpdateSettings({ defaultVisitCarGasCost: val });
+                  }
+                }}
+                onBlur={() => {
+                  if (draftVisitCarGasCost === '') {
+                    setDraftVisitCarGasCost(0);
+                    onUpdateSettings({ defaultVisitCarGasCost: 0 });
+                  }
+                }}
+                placeholder="50.000"
+                aria-label="Default car gas or oil cost"
+              />
+            </div>
+            <span className="mt-1.5 block text-[11px] text-slate-500">
+              Pre-filled when Car is selected.
+            </span>
+          </label>
+
+          <label className="block text-xs text-slate-700">
+            <span className="font-medium">Motorcycle Gas / Oil Cost</span>
+            <div className="mt-1.5">
+              <FormattedNumberInput
+                min={0}
+                value={draftVisitMotorcycleGasCost}
+                disabled={isViewer}
+                onChange={(val) => {
+                  setDraftVisitMotorcycleGasCost(val);
+                  if (val !== '') {
+                    onUpdateSettings({ defaultVisitMotorcycleGasCost: val });
+                  }
+                }}
+                onBlur={() => {
+                  if (draftVisitMotorcycleGasCost === '') {
+                    setDraftVisitMotorcycleGasCost(0);
+                    onUpdateSettings({ defaultVisitMotorcycleGasCost: 0 });
+                  }
+                }}
+                placeholder="20.000"
+                aria-label="Default motorcycle gas or oil cost"
+              />
+            </div>
+            <span className="mt-1.5 block text-[11px] text-slate-500">
+              Pre-filled when Motorcycle is selected.
+            </span>
+          </label>
+
+          <label className="block text-xs text-slate-700">
+            <span className="font-medium">Default Visit Toll Cost</span>
+            <div className="mt-1.5">
+              <FormattedNumberInput
+                min={0}
+                value={draftVisitTollCost}
+                disabled={isViewer}
+                onChange={(val) => {
+                  setDraftVisitTollCost(val);
+                  if (val !== '') {
+                    onUpdateSettings({ defaultVisitTollCost: val });
+                  }
+                }}
+                onBlur={() => {
+                  if (draftVisitTollCost === '') {
+                    setDraftVisitTollCost(0);
+                    onUpdateSettings({ defaultVisitTollCost: 0 });
+                  }
+                }}
+                placeholder="0"
+                aria-label="Default visit toll cost"
+              />
+            </div>
+            <span className="mt-1.5 block text-[11px] text-slate-500">
+              Pre-filled toll fee on new visits.
+            </span>
+          </label>
+        </div>
       </section>
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">

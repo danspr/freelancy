@@ -1,18 +1,22 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Archive,
   ArchiveRestore,
   Calendar,
   CalendarRange,
+  ChartGantt,
   Check,
+  ChevronDown,
   Edit2,
   Filter,
   FolderPlus,
+  MoreHorizontal,
   Plus,
   Search,
   Trash2,
   X,
 } from 'lucide-react';
+import { GlobalProjectsGanttModal } from './GlobalProjectsGanttModal';
 import { ProjectsGanttModal } from './ProjectsGanttModal';
 import {
   CustomerVisit,
@@ -86,10 +90,18 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
   const [statusFilter, setStatusFilter] = useState<'all' | ProjectStatus>('all');
   const [showArchived, setShowArchived] = useState(false);
   const [search, setSearch] = useState('');
-  const [isGanttOpen, setIsGanttOpen] = useState(false);
+  const [ganttProject, setGanttProject] = useState<Project | null>(null);
+  const [isGlobalGanttOpen, setIsGlobalGanttOpen] = useState(false);
+  const [projectActionsOpen, setProjectActionsOpen] = useState(false);
+  const projectActionsRef = useRef<HTMLDivElement>(null);
   const [detailTab, setDetailTab] = useState<'tasks' | 'budget' | 'visits' | 'logs'>('tasks');
   const [taskStatusFilter, setTaskStatusFilter] = useState<'all' | TaskStatus>('all');
   const [taskPriorityFilter, setTaskPriorityFilter] = useState<'all' | PriorityLevel>('all');
+
+  const activeProjectsTotal = useMemo(
+    () => projects.filter((p) => p.status === 'active').length,
+    [projects]
+  );
 
   const archivedCount = useMemo(
     () => projects.filter((p) => p.status === 'archived').length,
@@ -121,6 +133,33 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
     filteredProjects.find((p) => p.id === selectedProjectId) ||
     filteredProjects[0] ||
     null;
+
+  useEffect(() => {
+    setProjectActionsOpen(false);
+  }, [activeProject?.id]);
+
+  useEffect(() => {
+    if (!projectActionsOpen) return;
+    const handlePointerDown = (event: MouseEvent) => {
+      if (
+        projectActionsRef.current &&
+        !projectActionsRef.current.contains(event.target as Node)
+      ) {
+        setProjectActionsOpen(false);
+      }
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setProjectActionsOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handlePointerDown);
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown);
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [projectActionsOpen]);
 
   const projectTasks = useMemo(() => {
     if (!activeProject) return [];
@@ -233,11 +272,11 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
         <div className="flex flex-wrap items-center gap-2 shrink-0 self-start md:self-auto">
           <button
             type="button"
-            onClick={() => setIsGanttOpen(true)}
+            onClick={() => setIsGlobalGanttOpen(true)}
             className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap"
           >
-            <CalendarRange className="h-4 w-4 text-blue-600" />
-            <span>Gantt Chart ({projects.length})</span>
+            <ChartGantt className="h-4 w-4 text-emerald-600" />
+            <span>Global Gantt ({activeProjectsTotal})</span>
           </button>
 
           <button
@@ -482,40 +521,102 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-2 shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => onToggleArchiveProject(activeProject)}
-                      className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    <div
+                      className="inline-flex items-center rounded-md border border-slate-200 bg-white divide-x divide-slate-200"
+                      role="group"
+                      aria-label="Project timeline and management actions"
                     >
-                      {activeProject.status === 'archived' ? (
-                        <>
-                          <ArchiveRestore className="h-3.5 w-3.5" />
-                          <span>Restore</span>
-                        </>
-                      ) : (
-                        <>
-                          <Archive className="h-3.5 w-3.5" />
-                          <span>Archive</span>
-                        </>
-                      )}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onEditProject(activeProject)}
-                      className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
-                    >
-                      <Edit2 className="h-3.5 w-3.5" />
-                      <span>Edit</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onDeleteProject(activeProject)}
-                      className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-red-600 hover:bg-red-50"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                      <span>Delete</span>
-                    </button>
+                      <button
+                        type="button"
+                        onClick={() => setGanttProject(activeProject)}
+                        className="inline-flex items-center gap-1.5 rounded-l-md px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap"
+                      >
+                        <CalendarRange className="h-3.5 w-3.5 text-blue-600" />
+                        <span>Gantt Chart</span>
+                      </button>
+
+                      <div className="relative" ref={projectActionsRef}>
+                        <button
+                          type="button"
+                          onClick={() => setProjectActionsOpen((v) => !v)}
+                          aria-haspopup="menu"
+                          aria-expanded={projectActionsOpen}
+                          aria-label="Project actions"
+                          className={`inline-flex items-center gap-1.5 rounded-r-md px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
+                            projectActionsOpen
+                              ? 'bg-slate-100 text-slate-900'
+                              : 'text-slate-700 hover:bg-slate-50'
+                          }`}
+                        >
+                          <MoreHorizontal className="h-3.5 w-3.5 text-slate-500" />
+                          <span>Actions</span>
+                          <ChevronDown
+                            className={`h-3.5 w-3.5 text-slate-400 transition-transform ${
+                              projectActionsOpen ? 'rotate-180' : ''
+                            }`}
+                          />
+                        </button>
+
+                        {projectActionsOpen && (
+                          <div
+                            role="menu"
+                            aria-label={`Actions for ${activeProject.name}`}
+                            className="absolute right-0 z-30 mt-1.5 w-48 rounded-lg border border-slate-200 bg-white py-1 shadow-lg"
+                          >
+                            <button
+                              type="button"
+                              role="menuitem"
+                              onClick={() => {
+                                setProjectActionsOpen(false);
+                                onEditProject(activeProject);
+                              }}
+                              className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs font-medium text-slate-700 hover:bg-slate-50"
+                            >
+                              <Edit2 className="h-3.5 w-3.5 text-slate-500" />
+                              <span>Edit Project</span>
+                            </button>
+
+                            <button
+                              type="button"
+                              role="menuitem"
+                              onClick={() => {
+                                setProjectActionsOpen(false);
+                                onToggleArchiveProject(activeProject);
+                              }}
+                              className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs font-medium text-slate-700 hover:bg-slate-50"
+                            >
+                              {activeProject.status === 'archived' ? (
+                                <>
+                                  <ArchiveRestore className="h-3.5 w-3.5 text-slate-500" />
+                                  <span>Restore Project</span>
+                                </>
+                              ) : (
+                                <>
+                                  <Archive className="h-3.5 w-3.5 text-slate-500" />
+                                  <span>Archive Project</span>
+                                </>
+                              )}
+                            </button>
+
+                            <div className="my-1 border-t border-slate-100" />
+
+                            <button
+                              type="button"
+                              role="menuitem"
+                              onClick={() => {
+                                setProjectActionsOpen(false);
+                                onDeleteProject(activeProject);
+                              }}
+                              className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs font-medium text-red-600 hover:bg-red-50"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                              <span>Delete Project</span>
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    </div>
                   </div>
                 </div>
 
@@ -961,12 +1062,18 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
       )}
 
       <ProjectsGanttModal
-        isOpen={isGanttOpen}
-        onClose={() => setIsGanttOpen(false)}
-        projects={projects}
+        project={ganttProject}
+        onClose={() => setGanttProject(null)}
         tasks={tasks}
         onEditTask={onEditTask}
         onOpenNewTask={onOpenNewTask}
+      />
+
+      <GlobalProjectsGanttModal
+        isOpen={isGlobalGanttOpen}
+        onClose={() => setIsGlobalGanttOpen(false)}
+        projects={projects}
+        tasks={tasks}
       />
     </div>
   );

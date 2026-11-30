@@ -2,6 +2,8 @@ import React, { useEffect, useState } from 'react';
 import { Car, Bike, X } from 'lucide-react';
 import { CustomerVisit, Project, VehicleType, VisitStatus } from '../types';
 import { formatCurrency, getTodayISO } from '../utils/format';
+import { useBodyScrollLock } from '../utils/useBodyScrollLock';
+import { FormattedNumberInput } from './FormattedNumberInput';
 
 interface VisitModalProps {
   open: boolean;
@@ -9,6 +11,9 @@ interface VisitModalProps {
   editingVisit: CustomerVisit | null;
   defaultProjectId?: string;
   defaultDate?: string;
+  defaultCarGasCost?: number;
+  defaultMotorcycleGasCost?: number;
+  defaultTollCost?: number;
   externalCalendarSyncEnabled: boolean;
   googleConnected: boolean;
   autoSyncDefault: boolean;
@@ -31,6 +36,9 @@ export const VisitModal: React.FC<VisitModalProps> = ({
   editingVisit,
   defaultProjectId,
   defaultDate,
+  defaultCarGasCost = 50000,
+  defaultMotorcycleGasCost = 20000,
+  defaultTollCost = 0,
   externalCalendarSyncEnabled,
   googleConnected,
   autoSyncDefault,
@@ -49,11 +57,14 @@ export const VisitModal: React.FC<VisitModalProps> = ({
   const [purpose, setPurpose] = useState('');
   const [status, setStatus] = useState<VisitStatus>('scheduled');
   const [vehicleType, setVehicleType] = useState<VehicleType>('car');
-  const [gasCost, setGasCost] = useState('50000');
-  const [tollCost, setTollCost] = useState('0');
+  const [gasCost, setGasCost] = useState<number | ''>(defaultCarGasCost);
+  const [gasCostManuallyEdited, setGasCostManuallyEdited] = useState(false);
+  const [tollCost, setTollCost] = useState<number | ''>(defaultTollCost);
   const [syncToGoogle, setSyncToGoogle] = useState(true);
   const [syncToOutlook, setSyncToOutlook] = useState(true);
   const [error, setError] = useState('');
+
+  useBodyScrollLock(open);
 
   useEffect(() => {
     if (!open) return;
@@ -66,8 +77,9 @@ export const VisitModal: React.FC<VisitModalProps> = ({
       setPurpose(editingVisit.purpose);
       setStatus(editingVisit.status);
       setVehicleType(editingVisit.vehicleType);
-      setGasCost(String(editingVisit.gasCost));
-      setTollCost(String(editingVisit.tollCost));
+      setGasCost(editingVisit.gasCost);
+      setGasCostManuallyEdited(true);
+      setTollCost(editingVisit.tollCost);
       setSyncToGoogle(
         Boolean(editingVisit.googleEventId) || (googleConnected && autoSyncDefault)
       );
@@ -86,8 +98,9 @@ export const VisitModal: React.FC<VisitModalProps> = ({
       setPurpose('');
       setStatus('scheduled');
       setVehicleType('car');
-      setGasCost('50000');
-      setTollCost('0');
+      setGasCost(defaultCarGasCost);
+      setGasCostManuallyEdited(false);
+      setTollCost(defaultTollCost);
       setSyncToGoogle(googleConnected && autoSyncDefault);
       setSyncToOutlook(outlookConnected && autoSyncOutlookDefault);
     }
@@ -97,6 +110,9 @@ export const VisitModal: React.FC<VisitModalProps> = ({
     editingVisit,
     defaultProjectId,
     defaultDate,
+    defaultCarGasCost,
+    defaultMotorcycleGasCost,
+    defaultTollCost,
     projects,
     googleConnected,
     autoSyncDefault,
@@ -106,9 +122,16 @@ export const VisitModal: React.FC<VisitModalProps> = ({
 
   if (!open) return null;
 
-  const parsedGas = Math.max(0, Number(gasCost) || 0);
-  const parsedToll = Math.max(0, Number(tollCost) || 0);
+  const parsedGas = Math.max(0, Number(gasCost === '' ? 0 : gasCost) || 0);
+  const parsedToll = Math.max(0, Number(tollCost === '' ? 0 : tollCost) || 0);
   const totalTripCost = parsedGas + parsedToll;
+
+  const handleVehicleTypeChange = (nextVehicle: VehicleType) => {
+    setVehicleType(nextVehicle);
+    if (!editingVisit && !gasCostManuallyEdited) {
+      setGasCost(nextVehicle === 'car' ? defaultCarGasCost : defaultMotorcycleGasCost);
+    }
+  };
 
   const handleProjectChange = (nextProjectId: string) => {
     setProjectId(nextProjectId);
@@ -288,7 +311,7 @@ export const VisitModal: React.FC<VisitModalProps> = ({
               <div className="mt-1.5 grid grid-cols-2 gap-2">
                 <button
                   type="button"
-                  onClick={() => setVehicleType('car')}
+                  onClick={() => handleVehicleTypeChange('car')}
                   className={`flex items-center justify-center gap-2 rounded-md border py-2 text-xs font-medium transition-colors ${
                     vehicleType === 'car'
                       ? 'border-blue-600 bg-white text-blue-700'
@@ -300,7 +323,7 @@ export const VisitModal: React.FC<VisitModalProps> = ({
                 </button>
                 <button
                   type="button"
-                  onClick={() => setVehicleType('motorcycle')}
+                  onClick={() => handleVehicleTypeChange('motorcycle')}
                   className={`flex items-center justify-center gap-2 rounded-md border py-2 text-xs font-medium transition-colors ${
                     vehicleType === 'motorcycle'
                       ? 'border-blue-600 bg-white text-blue-700'
@@ -315,27 +338,32 @@ export const VisitModal: React.FC<VisitModalProps> = ({
 
             <div className="grid grid-cols-2 gap-3">
               <label className="block text-xs font-medium text-slate-700">
-                Gas / Oil Cost (Rp)
-                <input
-                  type="number"
-                  min={0}
-                  step="1000"
-                  value={gasCost}
-                  onChange={(e) => setGasCost(e.target.value)}
-                  className="mt-1.5 w-full rounded-md border border-slate-200 bg-white px-3 py-2 font-mono text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
-                />
+                Gas / Oil Cost
+                <div className="mt-1.5">
+                  <FormattedNumberInput
+                    min={0}
+                    value={gasCost}
+                    onChange={(val) => {
+                      setGasCostManuallyEdited(true);
+                      setGasCost(val);
+                    }}
+                    placeholder="50.000"
+                    aria-label="Gas or oil cost"
+                  />
+                </div>
               </label>
 
               <label className="block text-xs font-medium text-slate-700">
-                Toll Cost (Rp)
-                <input
-                  type="number"
-                  min={0}
-                  step="1000"
-                  value={tollCost}
-                  onChange={(e) => setTollCost(e.target.value)}
-                  className="mt-1.5 w-full rounded-md border border-slate-200 bg-white px-3 py-2 font-mono text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
-                />
+                Toll Cost
+                <div className="mt-1.5">
+                  <FormattedNumberInput
+                    min={0}
+                    value={tollCost}
+                    onChange={setTollCost}
+                    placeholder="0"
+                    aria-label="Toll cost"
+                  />
+                </div>
               </label>
             </div>
 

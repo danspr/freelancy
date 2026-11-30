@@ -291,6 +291,11 @@ export function createInitialWorkspaceState(): WorkspaceState {
       autoSyncGoogleCalendar: true,
       autoSyncOutlookCalendar: true,
       browserNotificationsEnabled: false,
+      defaultProjectBudget: 10000000,
+      defaultExpenseAmount: 0,
+      defaultVisitCarGasCost: 50000,
+      defaultVisitMotorcycleGasCost: 20000,
+      defaultVisitTollCost: 0,
     },
     dismissedAlertIds: [],
   };

@@ -1,6 +1,7 @@
 import React from 'react';
 import { AlertTriangle, Bell, CheckCircle2, Clock, X } from 'lucide-react';
-import { AppAlert, NotificationSettings } from '../types';
+import { AppAlert } from '../types';
+import { useBodyScrollLock } from '../utils/useBodyScrollLock';
 
 interface NotificationsDrawerProps {
   open: boolean;
@@ -9,8 +10,6 @@ interface NotificationsDrawerProps {
   dismissedIds: string[];
   onDismissAlert: (id: string) => void;
   onClearDismissed: () => void;
-  settings: NotificationSettings;
-  onUpdateSettings: (next: Partial<NotificationSettings>) => void;
   onNavigateAlert: (alert: AppAlert) => void;
 }
 
@@ -21,155 +20,42 @@ export const NotificationsDrawer: React.FC<NotificationsDrawerProps> = ({
   dismissedIds,
   onDismissAlert,
   onClearDismissed,
-  settings,
-  onUpdateSettings,
   onNavigateAlert,
 }) => {
+  useBodyScrollLock(open);
+
   if (!open) return null;
 
   const activeAlerts = alerts.filter((a) => !dismissedIds.includes(a.id));
 
-  const handleToggleBrowserAlerts = async () => {
-    if (!settings.browserNotificationsEnabled && typeof Notification !== 'undefined') {
-      const perm = await Notification.requestPermission();
-      onUpdateSettings({ browserNotificationsEnabled: perm === 'granted' });
-    } else {
-      onUpdateSettings({
-        browserNotificationsEnabled: !settings.browserNotificationsEnabled,
-      });
-    }
-  };
-
   return (
-    <div className="fixed inset-0 z-50 flex justify-end bg-slate-900/35" role="dialog" aria-modal="true" aria-label="Automated Alerts and Notification Rules">
-      <div className="flex h-full w-full max-w-md flex-col border-l border-slate-200 bg-white">
-        <div className="flex items-center justify-between border-b border-slate-200 px-6 py-4">
-          <div>
-            <h2 className="font-display text-base font-semibold text-slate-900">
-              Automated Alerts & Rules
+    <div
+      className="fixed inset-0 z-50 flex items-stretch sm:justify-end bg-slate-900/35 overflow-hidden"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Notifications and Active Alerts"
+    >
+      <div className="flex h-full w-full max-w-none flex-col overflow-hidden bg-white sm:max-w-md sm:border-l sm:border-slate-200">
+        <div className="flex shrink-0 items-center justify-between gap-3 border-b border-slate-200 bg-white px-4 py-3.5 sm:px-6 sm:py-4">
+          <div className="min-w-0">
+            <h2 className="font-display text-base font-semibold text-slate-900 truncate">
+              Notifications
             </h2>
-            <p className="text-xs text-slate-500">
-              Upcoming deadlines and project budget thresholds
+            <p className="text-xs text-slate-500 truncate">
+              Upcoming deadlines, visits, and budget alerts
             </p>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="rounded-md p-2 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+            className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-md text-slate-500 hover:bg-slate-100 hover:text-slate-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
             aria-label="Close notifications drawer"
           >
-            <X className="h-4 w-4" />
+            <X className="h-5 w-5 sm:h-4 sm:w-4" />
           </button>
         </div>
 
-        <div className="flex-1 overflow-y-auto p-6 space-y-6">
-          {/* Threshold rules */}
-          <section className="rounded-lg border border-slate-200 bg-slate-50 p-4 space-y-4">
-            <h3 className="text-xs font-semibold uppercase tracking-wider text-slate-600">
-              Notification Rules
-            </h3>
-
-            <div className="grid grid-cols-2 gap-3">
-              <label className="block text-xs text-slate-700">
-                <span className="font-medium">Deadline lead time (days)</span>
-                <input
-                  type="number"
-                  min={1}
-                  max={30}
-                  value={settings.deadlineLeadDays}
-                  onChange={(e) =>
-                    onUpdateSettings({
-                      deadlineLeadDays: Math.max(1, Number(e.target.value) || 1),
-                    })
-                  }
-                  className="mt-1.5 w-full rounded-md border border-slate-200 bg-white px-3 py-1.5 font-mono text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
-                />
-              </label>
-
-              <label className="block text-xs text-slate-700">
-                <span className="font-medium">Budget warning (%)</span>
-                <input
-                  type="number"
-                  min={10}
-                  max={100}
-                  value={settings.budgetWarningPercent}
-                  onChange={(e) =>
-                    onUpdateSettings({
-                      budgetWarningPercent: Math.min(
-                        100,
-                        Math.max(10, Number(e.target.value) || 80)
-                      ),
-                    })
-                  }
-                  className="mt-1.5 w-full rounded-md border border-slate-200 bg-white px-3 py-1.5 font-mono text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
-                />
-              </label>
-            </div>
-
-            {settings.externalCalendarSyncEnabled && (
-              <>
-                <div className="flex items-center justify-between pt-1">
-                  <span className="text-xs text-slate-700">
-                    Auto-sync new items to Google Calendar
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      onUpdateSettings({
-                        autoSyncGoogleCalendar: !settings.autoSyncGoogleCalendar,
-                      })
-                    }
-                    className={`rounded-md border px-2.5 py-1 text-xs font-medium transition-colors ${
-                      settings.autoSyncGoogleCalendar
-                        ? 'border-blue-200 bg-blue-50 text-blue-700'
-                        : 'border-slate-200 bg-white text-slate-600'
-                    }`}
-                  >
-                    {settings.autoSyncGoogleCalendar ? 'Enabled' : 'Manual'}
-                  </button>
-                </div>
-
-                <div className="flex items-center justify-between">
-                  <span className="text-xs text-slate-700">
-                    Auto-sync new items to Outlook Calendar
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      onUpdateSettings({
-                        autoSyncOutlookCalendar: !settings.autoSyncOutlookCalendar,
-                      })
-                    }
-                    className={`rounded-md border px-2.5 py-1 text-xs font-medium transition-colors ${
-                      settings.autoSyncOutlookCalendar
-                        ? 'border-blue-200 bg-blue-50 text-blue-700'
-                        : 'border-slate-200 bg-white text-slate-600'
-                    }`}
-                  >
-                    {settings.autoSyncOutlookCalendar ? 'Enabled' : 'Manual'}
-                  </button>
-                </div>
-              </>
-            )}
-
-            <div className="flex items-center justify-between">
-              <span className="text-xs text-slate-700">
-                Desktop browser notifications
-              </span>
-              <button
-                type="button"
-                onClick={handleToggleBrowserAlerts}
-                className={`rounded-md border px-2.5 py-1 text-xs font-medium transition-colors ${
-                  settings.browserNotificationsEnabled
-                    ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
-                    : 'border-slate-200 bg-white text-slate-600'
-                }`}
-              >
-                {settings.browserNotificationsEnabled ? 'Enabled' : 'Enable'}
-              </button>
-            </div>
-          </section>
-
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-4 sm:p-6 space-y-4">
           {/* Active alerts list */}
           <section className="space-y-3">
             <div className="flex items-center justify-between">
@@ -250,11 +136,18 @@ export const NotificationsDrawer: React.FC<NotificationsDrawerProps> = ({
           </section>
         </div>
 
-        <div className="border-t border-slate-200 px-6 py-3 flex items-center justify-between text-xs text-slate-500">
-          <span className="flex items-center gap-1.5">
-            <Bell className="h-3.5 w-3.5" />
+        <div className="flex shrink-0 flex-col-reverse gap-2.5 border-t border-slate-200 bg-white px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between sm:px-6 sm:py-3">
+          <span className="hidden sm:flex items-center gap-1.5 text-xs text-slate-500">
+            <Bell className="h-3.5 w-3.5 shrink-0" />
             <span>Evaluated automatically against live tasks & budgets</span>
           </span>
+          <button
+            type="button"
+            onClick={onClose}
+            className="inline-flex min-h-[44px] w-full items-center justify-center rounded-md border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 sm:hidden"
+          >
+            Close
+          </button>
         </div>
       </div>
     </div>

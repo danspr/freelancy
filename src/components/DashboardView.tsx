@@ -14,14 +14,11 @@ import {
   Project,
   Task,
   TaskStatus,
-  WorkLog,
-  WorkLogStatus,
   WorkspaceSection,
 } from '../types';
 import {
   diffDaysFromToday,
   formatCurrency,
-  formatDuration,
   formatRelativeDeadline,
   formatShortDate,
   getTodayISO,
@@ -34,7 +31,6 @@ interface DashboardViewProps {
   tasks: Task[];
   expenses: Expense[];
   visits: CustomerVisit[];
-  workLogs: WorkLog[];
   alerts: AppAlert[];
   externalCalendarSyncEnabled: boolean;
   googleConnected: boolean;
@@ -45,13 +41,6 @@ interface DashboardViewProps {
   onToggleTaskStatus: (task: Task, nextStatus: TaskStatus) => void;
   onEditTask: (task: Task) => void;
   onSyncTaskCalendar: (task: Task) => void;
-  onAddQuickWorkLog: (entry: {
-    title: string;
-    status: WorkLogStatus;
-    projectId?: string;
-    durationMinutes: number;
-  }) => void;
-  onToggleWorkLogStatus: (logId: string) => void;
   onOpenNewProject: () => void;
   onOpenNewTask: () => void;
   onOpenNewVisit: () => void;
@@ -63,7 +52,6 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   tasks,
   expenses,
   visits,
-  workLogs,
   alerts,
   externalCalendarSyncEnabled,
   googleConnected,
@@ -74,17 +62,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   onToggleTaskStatus,
   onEditTask,
   onSyncTaskCalendar,
-  onAddQuickWorkLog,
-  onToggleWorkLogStatus,
   onOpenNewProject,
   onOpenNewTask,
   onOpenNewVisit,
   onOpenAlerts,
 }) => {
-  const [quickTitle, setQuickTitle] = useState('');
-  const [quickProjectId, setQuickProjectId] = useState('');
-  const [quickStatus, setQuickStatus] = useState<WorkLogStatus>('doing');
-  const [quickMinutes, setQuickMinutes] = useState('45');
   const [showArchived, setShowArchived] = useState(false);
 
   const today = getTodayISO();
@@ -119,20 +101,6 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const upcomingTasks = [...pendingTasks]
     .sort((a, b) => a.deadlineDate.localeCompare(b.deadlineDate))
     .slice(0, 8);
-
-  const todayLogs = workLogs.filter((l) => l.date === today);
-
-  const handleQuickSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!quickTitle.trim()) return;
-    onAddQuickWorkLog({
-      title: quickTitle.trim(),
-      status: quickStatus,
-      projectId: quickProjectId || undefined,
-      durationMinutes: Math.max(5, Number(quickMinutes) || 30),
-    });
-    setQuickTitle('');
-  };
 
   return (
     <div className="space-y-6">
@@ -514,149 +482,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </section>
         </div>
 
-        {/* Right column: Quick Daily Work Log + Today's Focus */}
+        {/* Right column: Planned Schedule + Upcoming Customer Visits */}
         <div className="space-y-6 xl:col-span-4">
-          {/* Quick Daily Work Log */}
-          <section className="rounded-lg border border-slate-200 bg-white p-5">
-            <div className="flex items-center justify-between">
-              <div>
-                <h2 className="font-display text-base font-semibold text-slate-900">
-                  Daily Work Log
-                </h2>
-                <p className="text-xs text-slate-500">
-                  Log what you are doing or finished today
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => onNavigate('logs')}
-                className="text-xs font-medium text-blue-600 hover:text-blue-800 whitespace-nowrap"
-              >
-                Reports
-              </button>
-            </div>
-
-            <form onSubmit={handleQuickSubmit} className="mt-4 space-y-3">
-              <input
-                type="text"
-                value={quickTitle}
-                onChange={(e) => setQuickTitle(e.target.value)}
-                placeholder="Add custom task you are doing or completed..."
-                className="w-full rounded-md border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
-                required
-              />
-
-              <div className="grid grid-cols-2 gap-2">
-                <select
-                  value={quickProjectId}
-                  onChange={(e) => setQuickProjectId(e.target.value)}
-                  className="rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-700 focus:border-blue-600 focus:outline-none"
-                  aria-label="Project for work log"
-                >
-                  <option value="">Standalone Custom Task</option>
-                  {projects.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.name}
-                    </option>
-                  ))}
-                </select>
-
-                <div className="flex items-center gap-1.5">
-                  <input
-                    type="number"
-                    min={5}
-                    max={720}
-                    step={5}
-                    value={quickMinutes}
-                    onChange={(e) => setQuickMinutes(e.target.value)}
-                    className="w-full rounded-md border border-slate-200 bg-white px-2.5 py-1.5 font-mono text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
-                    aria-label="Duration in minutes"
-                  />
-                  <span className="text-xs text-slate-500 shrink-0">min</span>
-                </div>
-              </div>
-
-              <div className="flex items-center justify-between gap-2">
-                <div className="grid grid-cols-2 gap-1 rounded-md bg-slate-100 p-0.5 text-xs">
-                  <button
-                    type="button"
-                    onClick={() => setQuickStatus('doing')}
-                    className={`rounded px-2.5 py-1 font-medium ${
-                      quickStatus === 'doing'
-                        ? 'bg-white text-slate-900 shadow-xs'
-                        : 'text-slate-600'
-                    }`}
-                  >
-                    Doing
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setQuickStatus('done')}
-                    className={`rounded px-2.5 py-1 font-medium ${
-                      quickStatus === 'done'
-                        ? 'bg-white text-slate-900 shadow-xs'
-                        : 'text-slate-600'
-                    }`}
-                  >
-                    Done
-                  </button>
-                </div>
-
-                <button
-                  type="submit"
-                  className="rounded-md bg-slate-900 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 whitespace-nowrap"
-                >
-                  Log Entry
-                </button>
-              </div>
-            </form>
-
-            <div className="mt-5 border-t border-slate-200 pt-4">
-              <div className="flex items-center justify-between text-xs text-slate-500">
-                <span className="font-medium text-slate-700">Today ({formatShortDate(today)})</span>
-                <span className="font-mono tabular-nums">
-                  {formatDuration(todayLogs.reduce((sum, l) => sum + l.durationMinutes, 0))} logged
-                </span>
-              </div>
-
-              {todayLogs.length === 0 ? (
-                <p className="mt-3 text-xs text-slate-500">
-                  No daily entries logged yet for today.
-                </p>
-              ) : (
-                <div className="mt-3 divide-y divide-slate-100">
-                  {todayLogs.slice(0, 5).map((log) => {
-                    const proj = log.projectId ? projectMap.get(log.projectId) : undefined;
-                    return (
-                      <div key={log.id} className="py-2.5 flex items-start justify-between gap-2">
-                        <div className="min-w-0">
-                          <div className="text-xs font-medium text-slate-900 truncate">
-                            {log.title}
-                          </div>
-                          <div className="mt-0.5 text-[11px] text-slate-500">
-                            {proj ? proj.name : 'Custom Task'} ·{' '}
-                            <span className="font-mono tabular-nums">
-                              {formatDuration(log.durationMinutes)}
-                            </span>
-                          </div>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => onToggleWorkLogStatus(log.id)}
-                          className={`shrink-0 text-[11px] font-semibold ${
-                            log.status === 'done' ? 'text-emerald-700' : 'text-blue-600'
-                          }`}
-                        >
-                          {log.status === 'done' ? 'Done' : 'Doing'}
-                        </button>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-          </section>
-
           {/* Planned For Today */}
           <section className="rounded-lg border border-slate-200 bg-white p-5">
             <div className="flex items-center justify-between">

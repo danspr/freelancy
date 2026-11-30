@@ -2,10 +2,13 @@ import React, { useEffect, useState } from 'react';
 import { X } from 'lucide-react';
 import { Project, ProjectStatus, WorkTrack } from '../types';
 import { addDaysISO, getTodayISO } from '../utils/format';
+import { useBodyScrollLock } from '../utils/useBodyScrollLock';
+import { FormattedNumberInput } from './FormattedNumberInput';
 
 interface ProjectModalProps {
   open: boolean;
   editingProject: Project | null;
+  defaultBudgetLimit?: number;
   onClose: () => void;
   onSave: (data: Omit<Project, 'id' | 'createdAt'>, existingId?: string) => void;
 }
@@ -21,6 +24,7 @@ const ACCENT_CHOICES = [
 export const ProjectModal: React.FC<ProjectModalProps> = ({
   open,
   editingProject,
+  defaultBudgetLimit = 10000000,
   onClose,
   onSave,
 }) => {
@@ -29,12 +33,14 @@ export const ProjectModal: React.FC<ProjectModalProps> = ({
   const [clientOrDept, setClientOrDept] = useState('');
   const [track, setTrack] = useState<WorkTrack>('freelance');
   const [status, setStatus] = useState<ProjectStatus>('active');
-  const [budgetLimit, setBudgetLimit] = useState('10000000');
+  const [budgetLimit, setBudgetLimit] = useState<number | ''>(defaultBudgetLimit);
   const [startDate, setStartDate] = useState(getTodayISO());
   const [targetEndDate, setTargetEndDate] = useState(addDaysISO(getTodayISO(), 21));
   const [description, setDescription] = useState('');
   const [accentColor, setAccentColor] = useState('#2563eb');
   const [error, setError] = useState('');
+
+  useBodyScrollLock(open);
 
   useEffect(() => {
     if (!open) return;
@@ -44,7 +50,7 @@ export const ProjectModal: React.FC<ProjectModalProps> = ({
       setClientOrDept(editingProject.clientOrDept);
       setTrack(editingProject.track);
       setStatus(editingProject.status);
-      setBudgetLimit(String(editingProject.budgetLimit));
+      setBudgetLimit(editingProject.budgetLimit);
       setStartDate(editingProject.startDate);
       setTargetEndDate(editingProject.targetEndDate);
       setDescription(editingProject.description);
@@ -56,14 +62,14 @@ export const ProjectModal: React.FC<ProjectModalProps> = ({
       setClientOrDept('');
       setTrack('freelance');
       setStatus('active');
-      setBudgetLimit('10000000');
+      setBudgetLimit(defaultBudgetLimit);
       setStartDate(today);
       setTargetEndDate(addDaysISO(today, 21));
       setDescription('');
       setAccentColor('#2563eb');
     }
     setError('');
-  }, [open, editingProject]);
+  }, [open, editingProject, defaultBudgetLimit]);
 
   if (!open) return null;
 
@@ -77,7 +83,7 @@ export const ProjectModal: React.FC<ProjectModalProps> = ({
       setError('Project name is required.');
       return;
     }
-    const parsedBudget = Number(budgetLimit);
+    const parsedBudget = budgetLimit === '' ? 0 : Number(budgetLimit);
     if (Number.isNaN(parsedBudget) || parsedBudget < 0) {
       setError('Budget allocation must be 0 or greater.');
       return;
@@ -86,7 +92,7 @@ export const ProjectModal: React.FC<ProjectModalProps> = ({
       {
         code: code.trim().toUpperCase(),
         name: name.trim(),
-        clientOrDept: clientOrDept.trim() || (track === 'fulltime' ? 'Internal Team' : 'Client'),
+        clientOrDept: clientOrDept.trim() || 'Customer',
         track,
         status,
         budgetLimit: parsedBudget,
@@ -102,13 +108,13 @@ export const ProjectModal: React.FC<ProjectModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 p-4 overflow-hidden"
       role="dialog"
       aria-modal="true"
       aria-labelledby="project-modal-title"
     >
-      <div className="w-full max-w-lg rounded-xl border border-slate-200 bg-white">
-        <div className="flex items-center justify-between border-b border-slate-200 px-6 py-4">
+      <div className="w-full max-w-lg max-h-[92dvh] flex flex-col overflow-hidden rounded-xl border border-slate-200 bg-white">
+        <div className="flex shrink-0 items-center justify-between border-b border-slate-200 px-6 py-4">
           <h2 id="project-modal-title" className="font-display text-base font-semibold text-slate-900">
             {editingProject ? 'Edit Project' : 'Create Project'}
           </h2>
@@ -122,7 +128,7 @@ export const ProjectModal: React.FC<ProjectModalProps> = ({
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="p-6 space-y-4">
+        <form onSubmit={handleSubmit} className="p-6 space-y-4 overflow-y-auto overscroll-contain">
           {error && (
             <div className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-red-700">
               {error}
@@ -186,12 +192,12 @@ export const ProjectModal: React.FC<ProjectModalProps> = ({
             </div>
 
             <label className="block text-xs font-medium text-slate-700">
-              {track === 'fulltime' ? 'Department / Team' : 'Client Name'}
+              Customer
               <input
                 type="text"
                 value={clientOrDept}
                 onChange={(e) => setClientOrDept(e.target.value)}
-                placeholder={track === 'fulltime' ? 'Platform Engineering' : 'Acme Corp'}
+                placeholder="e.g. Acme Corp"
                 className="mt-1.5 w-full rounded-md border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
               />
             </label>
@@ -199,15 +205,16 @@ export const ProjectModal: React.FC<ProjectModalProps> = ({
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
             <label className="block text-xs font-medium text-slate-700">
-              Budget Allocation (Rp)
-              <input
-                type="number"
-                min={0}
-                step="1000"
-                value={budgetLimit}
-                onChange={(e) => setBudgetLimit(e.target.value)}
-                className="mt-1.5 w-full rounded-md border border-slate-200 bg-white px-3 py-2 font-mono text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
-              />
+              Budget Allocation
+              <div className="mt-1.5">
+                <FormattedNumberInput
+                  min={0}
+                  value={budgetLimit}
+                  onChange={setBudgetLimit}
+                  placeholder="10.000.000"
+                  aria-label="Budget Allocation"
+                />
+              </div>
             </label>
 
             <label className="block text-xs font-medium text-slate-700">

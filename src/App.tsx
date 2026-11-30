@@ -21,7 +21,6 @@ import {
   TaskStatus,
   VisitStatus,
   WorkLog,
-  WorkLogStatus,
   WorkspaceSection,
 } from './types';
 import {
@@ -86,6 +85,10 @@ import { DailyEntryModal } from './components/DailyEntryModal';
 import { VisitModal } from './components/VisitModal';
 import { NotificationsDrawer } from './components/NotificationsDrawer';
 import { ConfirmCalendarModal } from './components/ConfirmCalendarModal';
+import {
+  ConfirmDeleteModal,
+  DeleteConfirmationRequest,
+} from './components/ConfirmDeleteModal';
 
 const SECTION_TITLES: Record<WorkspaceSection, string> = {
   dashboard: 'Dashboard',
@@ -171,6 +174,8 @@ export default function App() {
   );
 
   const [alertsDrawerOpen, setAlertsDrawerOpen] = useState(false);
+  const [deleteConfirmRequest, setDeleteConfirmRequest] =
+    useState<DeleteConfirmationRequest | null>(null);
   const [calendarConfirmQueue, setCalendarConfirmQueue] = useState<
     CalendarMutationRequest[]
   >([]);
@@ -673,19 +678,41 @@ export default function App() {
   };
 
   const handleDeleteProject = (project: Project) => {
-    setWorkspace((prev) => ({
-      ...prev,
-      projects: prev.projects.filter((p) => p.id !== project.id),
-      tasks: prev.tasks.filter((t) => t.projectId !== project.id),
-      expenses: prev.expenses.filter((e) => e.projectId !== project.id),
-      visits: prev.visits.filter((v) => v.projectId !== project.id),
-      workLogs: prev.workLogs.map((l) =>
-        l.projectId === project.id ? { ...l, projectId: undefined } : l
-      ),
-    }));
-    if (selectedProjectId === project.id) {
-      setSelectedProjectId(null);
-    }
+    const linkedTasks = workspace.tasks.filter((t) => t.projectId === project.id).length;
+    const linkedExpenses = workspace.expenses.filter((e) => e.projectId === project.id).length;
+    const linkedVisits = workspace.visits.filter((v) => v.projectId === project.id).length;
+    const linkedSummary = [
+      linkedTasks > 0 ? `${linkedTasks} task${linkedTasks === 1 ? '' : 's'}` : '',
+      linkedExpenses > 0
+        ? `${linkedExpenses} expense${linkedExpenses === 1 ? '' : 's'}`
+        : '',
+      linkedVisits > 0 ? `${linkedVisits} visit${linkedVisits === 1 ? '' : 's'}` : '',
+    ].filter(Boolean);
+
+    setDeleteConfirmRequest({
+      title: 'Delete Project?',
+      itemName: `${project.code} · ${project.name}`,
+      description:
+        linkedSummary.length > 0
+          ? `Deleting this project will permanently remove the project along with ${linkedSummary.join(', ')}. Any linked work logs will remain unlinked.`
+          : 'Deleting this project will permanently remove it from your workspace.',
+      confirmLabel: 'Delete Project',
+      onConfirm: () => {
+        setWorkspace((prev) => ({
+          ...prev,
+          projects: prev.projects.filter((p) => p.id !== project.id),
+          tasks: prev.tasks.filter((t) => t.projectId !== project.id),
+          expenses: prev.expenses.filter((e) => e.projectId !== project.id),
+          visits: prev.visits.filter((v) => v.projectId !== project.id),
+          workLogs: prev.workLogs.map((l) =>
+            l.projectId === project.id ? { ...l, projectId: undefined } : l
+          ),
+        }));
+        if (selectedProjectId === project.id) {
+          setSelectedProjectId(null);
+        }
+      },
+    });
   };
 
   // Task CRUD + Google & Outlook Calendar Sync
@@ -904,10 +931,21 @@ export default function App() {
     const hasOutlook = Boolean(task.outlookEventId && outlookToken);
 
     if (!hasGoogle && !hasOutlook) {
-      setWorkspace((prev) => ({
-        ...prev,
-        tasks: prev.tasks.filter((t) => t.id !== task.id),
-      }));
+      const project = workspace.projects.find((p) => p.id === task.projectId);
+      setDeleteConfirmRequest({
+        title: 'Delete Task?',
+        itemName: task.title,
+        description: project
+          ? `Remove this task from ${project.code} (${project.name})?`
+          : 'Remove this task from your workspace?',
+        confirmLabel: 'Delete Task',
+        onConfirm: () => {
+          setWorkspace((prev) => ({
+            ...prev,
+            tasks: prev.tasks.filter((t) => t.id !== task.id),
+          }));
+        },
+      });
       return;
     }
 
@@ -1226,13 +1264,28 @@ export default function App() {
   };
 
   const handleDeleteExpense = (expenseId: string) => {
-    setWorkspace((prev) => ({
-      ...prev,
-      expenses: prev.expenses.filter((e) => e.id !== expenseId),
-      visits: prev.visits.map((v) =>
-        v.linkedExpenseId === expenseId ? { ...v, linkedExpenseId: undefined } : v
-      ),
-    }));
+    const exp = workspace.expenses.find((e) => e.id === expenseId);
+    setDeleteConfirmRequest({
+      title: 'Delete Expense?',
+      itemName: exp
+        ? `${exp.title} (${formatCurrency(exp.amount)})`
+        : 'Selected Expense',
+      description: exp?.linkedVisitId
+        ? 'This expense is linked to a customer visit. Deleting it will unlink the expense from the visit and remove the cost record.'
+        : 'Deleting this expense will permanently remove it from project budget calculations.',
+      confirmLabel: 'Delete Expense',
+      onConfirm: () => {
+        setWorkspace((prev) => ({
+          ...prev,
+          expenses: prev.expenses.filter((e) => e.id !== expenseId),
+          visits: prev.visits.map((v) =>
+            v.linkedExpenseId === expenseId
+              ? { ...v, linkedExpenseId: undefined }
+              : v
+          ),
+        }));
+      },
+    });
   };
 
   // Customer Visits & Auto-Synced Travel Expenses + Google & Outlook Calendar
@@ -1687,13 +1740,27 @@ export default function App() {
     const hasOutlook = Boolean(visit.outlookEventId && outlookToken);
 
     if (!hasGoogle && !hasOutlook) {
-      setWorkspace((prev) => ({
-        ...prev,
-        visits: prev.visits.filter((v) => v.id !== visit.id),
-        expenses: prev.expenses.filter(
-          (e) => e.id !== visit.linkedExpenseId && e.linkedVisitId !== visit.id
-        ),
-      }));
+      const hasLinkedExpense = Boolean(
+        visit.linkedExpenseId ||
+          workspace.expenses.some((e) => e.linkedVisitId === visit.id)
+      );
+      setDeleteConfirmRequest({
+        title: 'Delete Customer Visit?',
+        itemName: `${visit.customerName} (${visit.visitDate} ${visit.visitTime})`,
+        description: hasLinkedExpense
+          ? 'This will delete the scheduled customer visit and its synced travel expense.'
+          : 'This will permanently delete the scheduled customer visit.',
+        confirmLabel: 'Delete Visit',
+        onConfirm: () => {
+          setWorkspace((prev) => ({
+            ...prev,
+            visits: prev.visits.filter((v) => v.id !== visit.id),
+            expenses: prev.expenses.filter(
+              (e) => e.id !== visit.linkedExpenseId && e.linkedVisitId !== visit.id
+            ),
+          }));
+        },
+      });
       return;
     }
 
@@ -1786,22 +1853,6 @@ export default function App() {
     }));
   };
 
-  const handleAddQuickWorkLog = (entry: {
-    title: string;
-    status: WorkLogStatus;
-    projectId?: string;
-    durationMinutes: number;
-  }) => {
-    handleAddWorkLog({
-      title: entry.title,
-      status: entry.status,
-      projectId: entry.projectId,
-      date: getTodayISO(),
-      durationMinutes: entry.durationMinutes,
-      notes: '',
-    });
-  };
-
   const handleToggleWorkLogStatus = (logId: string) => {
     setWorkspace((prev) => ({
       ...prev,
@@ -1812,10 +1863,20 @@ export default function App() {
   };
 
   const handleDeleteWorkLog = (logId: string) => {
-    setWorkspace((prev) => ({
-      ...prev,
-      workLogs: prev.workLogs.filter((l) => l.id !== logId),
-    }));
+    const log = workspace.workLogs.find((l) => l.id === logId);
+    setDeleteConfirmRequest({
+      title: 'Delete Work Log Entry?',
+      itemName: log ? `${log.title} (${log.date})` : 'Selected Work Log',
+      description:
+        'Deleting this entry will remove its logged duration and activity from reports.',
+      confirmLabel: 'Delete Entry',
+      onConfirm: () => {
+        setWorkspace((prev) => ({
+          ...prev,
+          workLogs: prev.workLogs.filter((l) => l.id !== logId),
+        }));
+      },
+    });
   };
 
   // Notifications & Settings
@@ -1953,7 +2014,7 @@ export default function App() {
   }
 
   return (
-    <div className="min-h-screen flex bg-slate-50 text-slate-900">
+    <div className="h-dvh flex overflow-hidden bg-slate-50 text-slate-900">
       <Sidebar
         activeSection={activeSection}
         onSelectSection={(section) => {
@@ -1969,18 +2030,18 @@ export default function App() {
         outlookEmail={outlookUser?.email}
         mobileOpen={mobileNavOpen}
         onCloseMobile={() => setMobileNavOpen(false)}
+        onNewDailyEntry={() => {
+          if (!isReadOnly) setDailyEntryModalOpen(true);
+        }}
+        onNewTask={() => openNewTask()}
       />
 
-      <div className="flex-1 flex flex-col min-w-0">
+      <div className="flex-1 flex flex-col min-w-0 min-h-0 overflow-hidden">
         <TopBar
           breadcrumb={SECTION_TITLES[activeSection]}
           alertCount={visibleAlerts.length}
           onOpenAlerts={() => setAlertsDrawerOpen(true)}
           currentUser={localUser}
-          onLogout={() => void handleLocalLogout()}
-          onOpenSettings={
-            canOpenSettings ? () => setActiveSection('settings') : undefined
-          }
           onNewDailyEntry={() => {
             if (!isReadOnly) setDailyEntryModalOpen(true);
           }}
@@ -1988,7 +2049,8 @@ export default function App() {
           onOpenMobileNav={() => setMobileNavOpen(true)}
         />
 
-        <main className="flex-1 px-4 py-6 sm:px-6 lg:px-8 max-w-[1440px] w-full mx-auto">
+        <main className="flex-1 min-h-0 overflow-y-auto overscroll-contain">
+          <div className="px-4 py-6 sm:px-6 lg:px-8 max-w-[1440px] w-full mx-auto">
           {workspaceDbError && (
             <div className="mb-5 flex items-center justify-between gap-3 rounded-lg border border-red-200 bg-red-50 px-4 py-2.5 text-xs text-red-700">
               <span>
@@ -2019,7 +2081,6 @@ export default function App() {
               tasks={workspace.tasks}
               expenses={workspace.expenses}
               visits={workspace.visits}
-              workLogs={workspace.workLogs}
               alerts={visibleAlerts}
               externalCalendarSyncEnabled={externalSyncEnabled}
               googleConnected={googleConnected}
@@ -2038,12 +2099,6 @@ export default function App() {
               }}
               onEditTask={openEditTask}
               onSyncTaskCalendar={handleSyncDashboardTask}
-              onAddQuickWorkLog={(entry) => {
-                if (!isReadOnly) handleAddQuickWorkLog(entry);
-              }}
-              onToggleWorkLogStatus={(logId) => {
-                if (!isReadOnly) handleToggleWorkLogStatus(logId);
-              }}
               onOpenNewProject={openNewProject}
               onOpenNewTask={() => openNewTask()}
               onOpenNewVisit={() => openNewVisit()}
@@ -2210,6 +2265,7 @@ export default function App() {
               onCurrentUserUpdated={(updated) => setLocalUser(updated)}
             />
           )}
+          </div>
         </main>
       </div>
 
@@ -2217,6 +2273,7 @@ export default function App() {
       <ProjectModal
         open={projectModalOpen}
         editingProject={editingProject}
+        defaultBudgetLimit={workspace.settings.defaultProjectBudget}
         onClose={() => setProjectModalOpen(false)}
         onSave={handleSaveProject}
       />
@@ -2240,6 +2297,7 @@ export default function App() {
         open={expenseModalOpen}
         projects={workspace.projects}
         defaultProjectId={expenseDefaultProjectId}
+        defaultAmount={workspace.settings.defaultExpenseAmount}
         onClose={() => setExpenseModalOpen(false)}
         onSave={handleSaveExpense}
       />
@@ -2257,6 +2315,9 @@ export default function App() {
         editingVisit={editingVisit}
         defaultProjectId={visitDefaultProjectId}
         defaultDate={visitDefaultDate}
+        defaultCarGasCost={workspace.settings.defaultVisitCarGasCost}
+        defaultMotorcycleGasCost={workspace.settings.defaultVisitMotorcycleGasCost}
+        defaultTollCost={workspace.settings.defaultVisitTollCost}
         externalCalendarSyncEnabled={externalSyncEnabled}
         googleConnected={googleConnected}
         autoSyncDefault={workspace.settings.autoSyncGoogleCalendar}
@@ -2273,14 +2334,17 @@ export default function App() {
         dismissedIds={workspace.dismissedAlertIds}
         onDismissAlert={handleDismissAlert}
         onClearDismissed={handleClearDismissed}
-        settings={workspace.settings}
-        onUpdateSettings={handleUpdateSettings}
         onNavigateAlert={handleNavigateAlert}
       />
 
       <ConfirmCalendarModal
         request={calendarConfirmRequest}
         onClose={() => setCalendarConfirmQueue((prev) => prev.slice(1))}
+      />
+
+      <ConfirmDeleteModal
+        request={deleteConfirmRequest}
+        onClose={() => setDeleteConfirmRequest(null)}
       />
     </div>
   );
