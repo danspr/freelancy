@@ -456,17 +456,24 @@ export default function App() {
   // Load Outlook OAuth configuration and listen for popup postMessage callback
   useEffect(() => {
     let active = true;
+    let allowedCallbackOrigin = window.location.origin;
     void fetchOutlookConfig().then((cfg) => {
       if (!active) return;
       setOutlookConfigured(cfg.configured);
-      if (cfg.redirectUri) setOutlookRedirectUri(cfg.redirectUri);
+      if (cfg.redirectUri) {
+        setOutlookRedirectUri(cfg.redirectUri);
+        try {
+          allowedCallbackOrigin = new URL(cfg.redirectUri).origin;
+        } catch {
+          // Keep current origin fallback
+        }
+      }
     });
 
     const handleOutlookMessage = (event: MessageEvent) => {
       const isTrustedOrigin =
         event.origin === window.location.origin ||
-        event.origin.endsWith('.run.app') ||
-        event.origin.includes('localhost');
+        event.origin === allowedCallbackOrigin;
       if (!isTrustedOrigin || !event.data || typeof event.data !== 'object') return;
 
       if (

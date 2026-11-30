@@ -1031,7 +1031,7 @@ async function startServer() {
   <body>
     <script>
       if (window.opener) {
-        window.opener.postMessage(${serialized}, '*');
+        window.opener.postMessage(${serialized}, window.location.origin);
         window.close();
       } else {
         window.location.href = '/';
