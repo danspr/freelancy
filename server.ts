@@ -542,6 +542,10 @@ async function startServer() {
   app.use(express.json({ limit: '5mb' }));
   app.use('/api', requireCsrfSafeMutation);
 
+  app.get('/api/health', (_req, res) => {
+    res.json({ ok: true, status: 'healthy' });
+  });
+
   // Local authentication & access management API (backed by SQLite)
   app.get('/api/auth/status', (_req, res) => {
     const userCount = getLocalUserCount();
@@ -1381,9 +1385,22 @@ async function startServer() {
     });
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
+  const server = app.listen(PORT, '0.0.0.0', () => {
     console.log(`Freelancy server listening on http://0.0.0.0:${PORT}`);
   });
+
+  const shutdown = (signal: string) => {
+    console.log(`Received ${signal}, shutting down Freelancy server...`);
+    server.close(() => {
+      process.exit(0);
+    });
+    setTimeout(() => {
+      process.exit(0);
+    }, 5000).unref();
+  };
+
+  process.on('SIGTERM', () => shutdown('SIGTERM'));
+  process.on('SIGINT', () => shutdown('SIGINT'));
 }
 
 void startServer();

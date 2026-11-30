@@ -28,6 +28,7 @@ Freelancy is a full-stack productivity web application for managing **Full-time*
 
 - **Node.js** `v22.18+` recommended (for native `node server.ts` execution in production), or **Node.js `v20+`** using `tsx`
 - **npm** (or **bun**)
+- *(Optional, for containerized deployment)* **Docker** & **Docker Compose v2**
 
 ---
 
@@ -133,6 +134,79 @@ To verify TypeScript types, build the optimized frontend bundle into `dist/`, an
      - Windows PowerShell: `$env:NODE_ENV="production"; npx tsx server.ts`
 
 5. Open `http://localhost:3000` in your browser.
+
+---
+
+## Docker Deployment Guide
+
+Freelancy includes a multi-stage `Dockerfile`, `.dockerignore`, and `docker-compose.yml` running a non-root Node.js 22 container with persistent SQLite storage (`/app/.data/freelancy.db`) and a built-in `/api/health` check.
+
+### Option A: Deploy with Docker Compose (Recommended)
+
+1. *(Optional)* Copy `.env.example` to `.env` if you want to customize the port, set `APP_URL`, configure Outlook OAuth, or preset `LOCAL_ADMIN_USERNAME` / `LOCAL_ADMIN_PASSWORD`:
+   ```bash
+   cp .env.example .env
+   ```
+   > On Windows PowerShell: `Copy-Item .env.example .env`
+
+2. Build and start the container in detached mode:
+   ```bash
+   docker compose up -d --build
+   ```
+
+3. Verify the container is running and healthy:
+   ```bash
+   docker compose ps
+   docker compose logs -f freelancy
+   ```
+
+4. Open your browser to `http://localhost:3000` (or the `PORT` / `APP_URL` you configured).
+
+5. Common Docker Compose maintenance commands:
+   - **Stop container (keeps SQLite data volume):** `docker compose down`
+   - **Rebuild after pulling code updates:** `docker compose up -d --build`
+   - **Back up the SQLite database from the Docker volume:**
+     ```bash
+     docker cp freelancy:/app/.data/freelancy.db ./freelancy-backup.db
+     ```
+
+### Option B: Deploy with Standalone Docker CLI
+
+1. **Build the production Docker image:**
+   ```bash
+   docker build -t freelancy:latest .
+   ```
+
+2. **Run the container with a persistent volume for SQLite:**
+   - **macOS / Linux:**
+     ```bash
+     docker run -d \
+       --name freelancy \
+       --restart unless-stopped \
+       -p 3000:3000 \
+       -v freelancy_data:/app/.data \
+       -e APP_URL="http://localhost:3000" \
+       freelancy:latest
+     ```
+   - **Windows PowerShell:**
+     ```powershell
+     docker run -d `
+       --name freelancy `
+       --restart unless-stopped `
+       -p 3000:3000 `
+       -v freelancy_data:/app/.data `
+       -e APP_URL="http://localhost:3000" `
+       freelancy:latest
+     ```
+   - *(Optional)* Pass an `.env` file instead of individual `-e` flags by adding `--env-file .env` (note: keep `SQLITE_DB_PATH=/app/.data/freelancy.db` so data stays inside the mounted volume).
+
+3. Verify health status:
+   ```bash
+   docker ps
+   curl http://localhost:3000/api/health
+   ```
+
+> **Reverse Proxy / Production Domain Notes:** If hosting behind Nginx, Caddy, or Traefik over HTTPS, set `APP_URL="https://your-domain.com"` in `.env` so Outlook OAuth callbacks resolve properly, and forward `X-Forwarded-Proto` (`server.ts` has `trust proxy` enabled and automatically marks session cookies `Secure` when `https` is detected).
 
 ---
 
