@@ -1,44 +1,62 @@
 import React, { useEffect, useState } from 'react';
 import { X } from 'lucide-react';
-import { Project, WorkLog, WorkLogStatus } from '../types';
-import { getTodayISO } from '../utils/format';
+import { MaintenanceProject, Project, WorkLog, WorkLogStatus } from '../types';
+import {
+  calculateEndTimeHHMM,
+  getCurrentTimeHHMM,
+  getTodayISO,
+} from '../utils/format';
 import { useBodyScrollLock } from '../utils/useBodyScrollLock';
+
+const MAINTENANCE_OPTION_VALUE = '__maintenance__';
 
 interface DailyEntryModalProps {
   open: boolean;
   projects: Project[];
+  maintenanceProjects: MaintenanceProject[];
   onClose: () => void;
   onSave: (entry: Omit<WorkLog, 'id' | 'createdAt'>) => void;
+  onOpenMaintenanceSettings?: () => void;
 }
 
 export const DailyEntryModal: React.FC<DailyEntryModalProps> = ({
   open,
   projects,
+  maintenanceProjects,
   onClose,
   onSave,
+  onOpenMaintenanceSettings,
 }) => {
   const [title, setTitle] = useState('');
-  const [projectId, setProjectId] = useState('');
+  const [projectSelection, setProjectSelection] = useState('');
+  const [maintenanceProjectId, setMaintenanceProjectId] = useState('');
   const [status, setStatus] = useState<WorkLogStatus>('doing');
   const [date, setDate] = useState(getTodayISO());
-  const [durationMinutes, setDurationMinutes] = useState('45');
+  const [startTime, setStartTime] = useState(getCurrentTimeHHMM());
+  const [durationMinutes, setDurationMinutes] = useState('60');
   const [notes, setNotes] = useState('');
   const [error, setError] = useState('');
 
   useEffect(() => {
     if (!open) return;
     setTitle('');
-    setProjectId('');
+    setProjectSelection('');
+    setMaintenanceProjectId(maintenanceProjects[0]?.id ?? '');
     setStatus('doing');
     setDate(getTodayISO());
-    setDurationMinutes('45');
+    setStartTime(getCurrentTimeHHMM());
+    setDurationMinutes('60');
     setNotes('');
     setError('');
-  }, [open]);
+  }, [open, maintenanceProjects]);
 
   useBodyScrollLock(open);
 
   if (!open) return null;
+
+  const parsedMinutes = Math.max(5, Number(durationMinutes) || 60);
+  const { endTime, nextDay } = calculateEndTimeHHMM(startTime, parsedMinutes);
+  const isMaintenanceSelected = projectSelection === MAINTENANCE_OPTION_VALUE;
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -46,12 +64,20 @@ export const DailyEntryModal: React.FC<DailyEntryModalProps> = ({
       setError('Please describe what you are doing or have completed.');
       return;
     }
-    const mins = Math.max(5, Number(durationMinutes) || 30);
+    if (isMaintenanceSelected && !maintenanceProjectId) {
+      setError('Please select a maintenance project or configure one in Settings.');
+      return;
+    }
+    const mins = Math.max(5, Number(durationMinutes) || 60);
+    const calculated = calculateEndTimeHHMM(startTime, mins);
     onSave({
       title: title.trim(),
-      projectId: projectId || undefined,
+      projectId: !isMaintenanceSelected && projectSelection ? projectSelection : undefined,
+      maintenanceProjectId: isMaintenanceSelected ? maintenanceProjectId : undefined,
       status,
       date,
+      startTime: startTime || undefined,
+      endTime: calculated.endTime || undefined,
       durationMinutes: mins,
       notes: notes.trim(),
     });
@@ -104,11 +130,18 @@ export const DailyEntryModal: React.FC<DailyEntryModalProps> = ({
             <label className="block text-xs font-medium text-slate-700">
               Project (Optional)
               <select
-                value={projectId}
-                onChange={(e) => setProjectId(e.target.value)}
+                value={projectSelection}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setProjectSelection(val);
+                  if (val === MAINTENANCE_OPTION_VALUE && !maintenanceProjectId) {
+                    setMaintenanceProjectId(maintenanceProjects[0]?.id ?? '');
+                  }
+                }}
                 className="mt-1.5 w-full rounded-md border border-slate-200 bg-white px-3 py-2 text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
               >
                 <option value="">Standalone Custom Task</option>
+                <option value={MAINTENANCE_OPTION_VALUE}>Maintenance Project</option>
                 {projects.map((p) => (
                   <option key={p.id} value={p.id}>
                     {p.code} · {p.name}
@@ -129,37 +162,61 @@ export const DailyEntryModal: React.FC<DailyEntryModalProps> = ({
             </label>
           </div>
 
-          <div className="grid grid-cols-2 gap-4">
-            <div>
-              <span className="block text-xs font-medium text-slate-700">Progress Status</span>
-              <div className="mt-1.5 grid grid-cols-2 gap-1 rounded-md bg-slate-100 p-1">
-                <button
-                  type="button"
-                  onClick={() => setStatus('doing')}
-                  className={`rounded py-1.5 text-xs font-medium ${
-                    status === 'doing'
-                      ? 'bg-white text-slate-900 shadow-xs'
-                      : 'text-slate-600'
-                  }`}
-                >
-                  Doing Now
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setStatus('done')}
-                  className={`rounded py-1.5 text-xs font-medium ${
-                    status === 'done'
-                      ? 'bg-white text-slate-900 shadow-xs'
-                      : 'text-slate-600'
-                  }`}
-                >
-                  Done
-                </button>
+          {isMaintenanceSelected && (
+            <div className="rounded-lg border border-amber-200 bg-amber-50/50 p-3 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-medium text-amber-900">
+                  Select Maintenance Project
+                </span>
+                {onOpenMaintenanceSettings && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClose();
+                      onOpenMaintenanceSettings();
+                    }}
+                    className="text-[11px] font-medium text-blue-600 hover:text-blue-800"
+                  >
+                    Manage in Settings
+                  </button>
+                )}
               </div>
+              {maintenanceProjects.length === 0 ? (
+                <p className="text-xs text-amber-800">
+                  No maintenance projects found. Add them in the Settings menu first.
+                </p>
+              ) : (
+                <select
+                  value={maintenanceProjectId}
+                  onChange={(e) => setMaintenanceProjectId(e.target.value)}
+                  className="w-full rounded-md border border-amber-200 bg-white px-3 py-2 text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
+                  required
+                >
+                  {maintenanceProjects.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.code} · {m.name}
+                      {m.clientOrSite ? ` (${m.clientOrSite})` : ''}
+                    </option>
+                  ))}
+                </select>
+              )}
             </div>
+          )}
+
+          <div className="grid grid-cols-3 gap-3">
+            <label className="block text-xs font-medium text-slate-700">
+              Start Time
+              <input
+                type="time"
+                value={startTime}
+                onChange={(e) => setStartTime(e.target.value)}
+                className="mt-1.5 w-full rounded-md border border-slate-200 bg-white px-2.5 py-2 font-mono text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
+                required
+              />
+            </label>
 
             <label className="block text-xs font-medium text-slate-700">
-              Duration (Minutes)
+              Duration (Min)
               <input
                 type="number"
                 min={5}
@@ -167,9 +224,50 @@ export const DailyEntryModal: React.FC<DailyEntryModalProps> = ({
                 step={5}
                 value={durationMinutes}
                 onChange={(e) => setDurationMinutes(e.target.value)}
-                className="mt-1.5 w-full rounded-md border border-slate-200 bg-white px-3 py-2 font-mono text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+                className="mt-1.5 w-full rounded-md border border-slate-200 bg-white px-2.5 py-2 font-mono text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
               />
             </label>
+
+            <div className="block text-xs font-medium text-slate-700">
+              <span>End Time</span>
+              <div
+                className="mt-1.5 flex min-h-[34px] items-center justify-between rounded-md border border-slate-200 bg-slate-50 px-2.5 py-2 font-mono text-xs font-semibold text-slate-800 tabular-nums"
+                aria-label="Calculated end time"
+              >
+                <span>{endTime || '—'}</span>
+                {nextDay && (
+                  <span className="text-[10px] font-medium text-amber-700">+1d</span>
+                )}
+              </div>
+            </div>
+          </div>
+
+          <div>
+            <span className="block text-xs font-medium text-slate-700">Progress Status</span>
+            <div className="mt-1.5 grid grid-cols-2 gap-1 rounded-md bg-slate-100 p-1">
+              <button
+                type="button"
+                onClick={() => setStatus('doing')}
+                className={`rounded py-1.5 text-xs font-medium ${
+                  status === 'doing'
+                    ? 'bg-white text-slate-900 shadow-xs'
+                    : 'text-slate-600'
+                }`}
+              >
+                Doing Now
+              </button>
+              <button
+                type="button"
+                onClick={() => setStatus('done')}
+                className={`rounded py-1.5 text-xs font-medium ${
+                  status === 'done'
+                    ? 'bg-white text-slate-900 shadow-xs'
+                    : 'text-slate-600'
+                }`}
+              >
+                Done
+              </button>
+            </div>
           </div>
 
           <label className="block text-xs font-medium text-slate-700">

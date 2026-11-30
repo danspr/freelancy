@@ -36,9 +36,19 @@ export interface Project {
   createdAt: string;
 }
 
+export interface MaintenanceProject {
+  id: string;
+  code: string;
+  name: string;
+  clientOrSite: string;
+  notes: string;
+  createdAt: string;
+}
+
 export interface Task {
   id: string;
   projectId: string;
+  maintenanceProjectId?: string;
   title: string;
   notes: string;
   priority: PriorityLevel;
@@ -88,9 +98,12 @@ export interface CustomerVisit {
 export interface WorkLog {
   id: string;
   projectId?: string; // Optional so user can also add standalone custom tasks
+  maintenanceProjectId?: string; // Optional link to a maintenance project
   title: string;
   status: WorkLogStatus;
   date: string; // YYYY-MM-DD
+  startTime?: string; // HH:mm
+  endTime?: string; // HH:mm (auto-calculated from startTime + durationMinutes)
   durationMinutes: number;
   notes: string;
   createdAt: string;

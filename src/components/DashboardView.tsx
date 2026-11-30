@@ -11,6 +11,7 @@ import {
   AppAlert,
   CustomerVisit,
   Expense,
+  MaintenanceProject,
   Project,
   Task,
   TaskStatus,
@@ -28,6 +29,7 @@ import {
 
 interface DashboardViewProps {
   projects: Project[];
+  maintenanceProjects?: MaintenanceProject[];
   tasks: Task[];
   expenses: Expense[];
   visits: CustomerVisit[];
@@ -49,6 +51,7 @@ interface DashboardViewProps {
 
 export const DashboardView: React.FC<DashboardViewProps> = ({
   projects,
+  maintenanceProjects = [],
   tasks,
   expenses,
   visits,
@@ -79,7 +82,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     projects.filter((p) => showArchived || p.status !== 'archived').map((p) => p.id)
   );
   const pendingTasks = tasks.filter(
-    (t) => t.status !== 'done' && visibleProjectIds.has(t.projectId)
+    (t) =>
+      t.status !== 'done' &&
+      (t.maintenanceProjectId ? true : visibleProjectIds.has(t.projectId))
   );
   const urgentOrDueSoonTasks = pendingTasks
     .filter((t) => diffDaysFromToday(t.deadlineDate, today) <= 3)
@@ -93,6 +98,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const totalSpentAll = expenses.reduce((sum, e) => sum + e.amount, 0);
 
   const projectMap = new Map(projects.map((p) => [p.id, p]));
+  const maintenanceMap = new Map(maintenanceProjects.map((m) => [m.id, m]));
   const spendByProject = new Map<string, number>();
   for (const exp of expenses) {
     spendByProject.set(exp.projectId, (spendByProject.get(exp.projectId) ?? 0) + exp.amount);
@@ -396,7 +402,12 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             ) : (
               <div className="divide-y divide-slate-200">
                 {upcomingTasks.map((task) => {
-                  const project = projectMap.get(task.projectId);
+                  const project = task.projectId
+                    ? projectMap.get(task.projectId)
+                    : undefined;
+                  const maintenance = task.maintenanceProjectId
+                    ? maintenanceMap.get(task.maintenanceProjectId)
+                    : undefined;
                   const deadlineInfo = formatRelativeDeadline(task.deadlineDate);
 
                   return (
@@ -426,7 +437,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                           </button>
                           <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-500">
                             <span>
-                              {project ? `${project.code} · ${project.name}` : 'Project'}
+                              {project
+                                ? `${project.code} · ${project.name}`
+                                : maintenance
+                                  ? `${maintenance.code} · ${maintenance.name} (Maintenance)`
+                                  : 'Project'}
                             </span>
                             <span aria-hidden="true">·</span>
                             <span
@@ -509,7 +524,12 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 .filter((t) => diffDaysFromToday(t.planDate, today) <= 1)
                 .slice(0, 5)
                 .map((task) => {
-                  const proj = projectMap.get(task.projectId);
+                  const proj = task.projectId
+                    ? projectMap.get(task.projectId)
+                    : undefined;
+                  const mnt = task.maintenanceProjectId
+                    ? maintenanceMap.get(task.maintenanceProjectId)
+                    : undefined;
                   return (
                     <div
                       key={task.id}
@@ -520,7 +540,12 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                           {task.title}
                         </div>
                         <div className="mt-0.5 text-[11px] text-slate-500">
-                          {proj?.name} · Plan {formatShortDate(task.planDate)}
+                          {proj
+                            ? proj.name
+                            : mnt
+                              ? `${mnt.code} · ${mnt.name} (Maintenance)`
+                              : 'Project'}{' '}
+                          · Plan {formatShortDate(task.planDate)}
                         </div>
                       </div>
                       <span className="inline-flex items-center gap-1 font-mono text-[11px] text-slate-600 shrink-0 tabular-nums">

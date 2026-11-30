@@ -11,6 +11,7 @@ import {
 import {
   CustomerVisit,
   GoogleCalendarEvent,
+  MaintenanceProject,
   OutlookCalendarEvent,
   OutlookUser,
   Project,
@@ -29,6 +30,7 @@ import { exportDeadlinesICS } from '../utils/exportReports';
 
 interface CalendarViewProps {
   projects: Project[];
+  maintenanceProjects?: MaintenanceProject[];
   tasks: Task[];
   visits: CustomerVisit[];
   externalCalendarSyncEnabled: boolean;
@@ -62,6 +64,7 @@ function toISODate(year: number, monthIndex: number, day: number): string {
 
 export const CalendarView: React.FC<CalendarViewProps> = ({
   projects,
+  maintenanceProjects = [],
   tasks,
   visits,
   externalCalendarSyncEnabled,
@@ -103,10 +106,16 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
     () => new Map(projects.map((p) => [p.id, p])),
     [projects]
   );
+  const maintenanceMap = useMemo(
+    () => new Map(maintenanceProjects.map((m) => [m.id, m])),
+    [maintenanceProjects]
+  );
 
   const filteredTasks = useMemo(() => {
     return tasks.filter((t) =>
-      projectFilter === 'all' ? true : t.projectId === projectFilter
+      projectFilter === 'all'
+        ? true
+        : t.projectId === projectFilter || t.maintenanceProjectId === projectFilter
     );
   }, [tasks, projectFilter]);
 
@@ -346,7 +355,9 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
 
           <button
             type="button"
-            onClick={() => exportDeadlinesICS(projects, tasks, visits)}
+            onClick={() =>
+              exportDeadlinesICS(projects, tasks, visits, maintenanceProjects)
+            }
             className="inline-flex min-h-[40px] sm:min-h-0 items-center gap-1.5 rounded-md border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap"
             title="Download .ics calendar file with deadlines and customer visits"
           >
@@ -436,11 +447,22 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
             aria-label="Filter calendar by project"
           >
             <option value="all">All Projects</option>
-            {projects.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.code} · {p.name}
-              </option>
-            ))}
+            <optgroup label="Regular Projects">
+              {projects.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.code} · {p.name}
+                </option>
+              ))}
+            </optgroup>
+            {maintenanceProjects.length > 0 && (
+              <optgroup label="Maintenance Projects">
+                {maintenanceProjects.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.code} · {m.name}
+                  </option>
+                ))}
+              </optgroup>
+            )}
           </select>
         </div>
       </div>
@@ -690,7 +712,15 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
               ) : (
                 <div className="mt-2 space-y-2">
                   {selectedDayData.deadlines.map((t) => {
-                    const proj = projectMap.get(t.projectId);
+                    const proj = t.projectId ? projectMap.get(t.projectId) : undefined;
+                    const mnt = t.maintenanceProjectId
+                      ? maintenanceMap.get(t.maintenanceProjectId)
+                      : undefined;
+                    const label = proj
+                      ? proj.name
+                      : mnt
+                        ? `${mnt.code} · ${mnt.name} (Maintenance)`
+                        : 'Project';
                     return (
                       <div
                         key={t.id}
@@ -709,7 +739,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                           </span>
                         </div>
                         <div className="text-[11px] text-slate-500">
-                          {proj?.name} · {priorityLabel(t.priority)} · Planned{' '}
+                          {label} · {priorityLabel(t.priority)} · Planned{' '}
                           {formatShortDate(t.planDate)}
                         </div>
                         {externalCalendarSyncEnabled && (
@@ -759,7 +789,15 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
               ) : (
                 <div className="mt-2 space-y-2">
                   {selectedDayData.planned.map((t) => {
-                    const proj = projectMap.get(t.projectId);
+                    const proj = t.projectId ? projectMap.get(t.projectId) : undefined;
+                    const mnt = t.maintenanceProjectId
+                      ? maintenanceMap.get(t.maintenanceProjectId)
+                      : undefined;
+                    const label = proj
+                      ? proj.name
+                      : mnt
+                        ? `${mnt.code} · ${mnt.name} (Maintenance)`
+                        : 'Project';
                     return (
                       <button
                         key={t.id}
@@ -769,7 +807,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                       >
                         <div className="text-xs font-semibold text-slate-900">{t.title}</div>
                         <div className="mt-0.5 text-[11px] text-slate-500">
-                          {proj?.name} · Deadline {formatShortDate(t.deadlineDate)}
+                          {label} · Deadline {formatShortDate(t.deadlineDate)}
                         </div>
                       </button>
                     );

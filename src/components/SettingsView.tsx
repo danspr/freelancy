@@ -3,15 +3,21 @@ import { User } from 'firebase/auth';
 import {
   Bell,
   Calendar,
+  Edit2,
   KeyRound,
   LogOut,
+  Plus,
   RefreshCw,
   RotateCcw,
   Shield,
+  Trash2,
   Wallet,
+  Wrench,
+  X,
 } from 'lucide-react';
 import {
   LocalUser,
+  MaintenanceProject,
   NotificationSettings,
   OutlookUser,
   WorkspaceSection,
@@ -42,6 +48,15 @@ interface SettingsViewProps {
   calendarStatusMessage: string | null;
   settings: NotificationSettings;
   onUpdateSettings: (next: Partial<NotificationSettings>) => void;
+  maintenanceProjects: MaintenanceProject[];
+  onAddMaintenanceProject: (
+    data: Omit<MaintenanceProject, 'id' | 'createdAt'>
+  ) => void;
+  onUpdateMaintenanceProject: (
+    id: string,
+    data: Omit<MaintenanceProject, 'id' | 'createdAt'>
+  ) => void;
+  onDeleteMaintenanceProject: (project: MaintenanceProject) => void;
   onLogout: () => void;
   onOpenUsersAccess?: () => void;
 }
@@ -78,6 +93,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   calendarStatusMessage,
   settings,
   onUpdateSettings,
+  maintenanceProjects,
+  onAddMaintenanceProject,
+  onUpdateMaintenanceProject,
+  onDeleteMaintenanceProject,
   onLogout,
   onOpenUsersAccess,
 }) => {
@@ -127,6 +146,65 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   }, [settings.defaultVisitTollCost]);
 
   const isViewer = currentUser.role === 'viewer';
+
+  const [mntFormOpen, setMntFormOpen] = useState(false);
+  const [editingMntId, setEditingMntId] = useState<string | null>(null);
+  const [mntCode, setMntCode] = useState('');
+  const [mntName, setMntName] = useState('');
+  const [mntClientOrSite, setMntClientOrSite] = useState('');
+  const [mntNotes, setMntNotes] = useState('');
+  const [mntError, setMntError] = useState('');
+
+  const openNewMaintenanceForm = () => {
+    if (isViewer) return;
+    setEditingMntId(null);
+    setMntCode(`MNT-${String(maintenanceProjects.length + 1).padStart(2, '0')}`);
+    setMntName('');
+    setMntClientOrSite('');
+    setMntNotes('');
+    setMntError('');
+    setMntFormOpen(true);
+  };
+
+  const openEditMaintenanceForm = (project: MaintenanceProject) => {
+    if (isViewer) return;
+    setEditingMntId(project.id);
+    setMntCode(project.code);
+    setMntName(project.name);
+    setMntClientOrSite(project.clientOrSite);
+    setMntNotes(project.notes);
+    setMntError('');
+    setMntFormOpen(true);
+  };
+
+  const closeMaintenanceForm = () => {
+    setMntFormOpen(false);
+    setEditingMntId(null);
+    setMntError('');
+  };
+
+  const handleMaintenanceSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (isViewer) return;
+    if (!mntName.trim()) {
+      setMntError('Maintenance project name is required.');
+      return;
+    }
+    const payload = {
+      code:
+        mntCode.trim() ||
+        `MNT-${String(maintenanceProjects.length + 1).padStart(2, '0')}`,
+      name: mntName.trim(),
+      clientOrSite: mntClientOrSite.trim(),
+      notes: mntNotes.trim(),
+    };
+    if (editingMntId) {
+      onUpdateMaintenanceProject(editingMntId, payload);
+    } else {
+      onAddMaintenanceProject(payload);
+    }
+    closeMaintenanceForm();
+  };
 
   const handleResetCostDefaults = () => {
     if (isViewer) return;
@@ -397,6 +475,184 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         ) : (
           <div className="px-6 py-5 text-xs text-slate-600">
             External calendar integrations are turned off. Enable the toggle above whenever you want to connect or sync tasks and visits with external calendars.
+          </div>
+        )}
+      </section>
+
+      {/* Maintenance Projects Management */}
+      <section
+        id="maintenance-projects"
+        className="rounded-lg border border-slate-200 bg-white"
+      >
+        <div className="border-b border-slate-200 px-4 py-4 sm:px-6 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex items-start sm:items-center gap-2.5">
+            <Wrench className="h-4 w-4 text-amber-600 shrink-0 mt-0.5 sm:mt-0" />
+            <div>
+              <h2 className="font-display text-base font-semibold text-slate-900">
+                Maintenance Projects
+              </h2>
+              <p className="text-xs text-slate-500">
+                Keep infrequent maintenance work separate from regular projects. Selectable under &ldquo;Maintenance Project&rdquo; in tasks and daily logs.
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            disabled={isViewer}
+            onClick={() =>
+              mntFormOpen && !editingMntId
+                ? closeMaintenanceForm()
+                : openNewMaintenanceForm()
+            }
+            className="inline-flex min-h-[38px] sm:min-h-0 items-center justify-center gap-1.5 self-start sm:self-auto rounded-md bg-slate-900 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50 whitespace-nowrap shrink-0"
+          >
+            <Plus className="h-3.5 w-3.5" />
+            <span>Add Maintenance Project</span>
+          </button>
+        </div>
+
+        {mntFormOpen && !isViewer && (
+          <form
+            onSubmit={handleMaintenanceSubmit}
+            className="border-b border-slate-200 bg-amber-50/40 px-4 py-4 sm:px-6 space-y-3"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-semibold uppercase tracking-wider text-amber-900">
+                {editingMntId ? 'Edit Maintenance Project' : 'New Maintenance Project'}
+              </span>
+              <button
+                type="button"
+                onClick={closeMaintenanceForm}
+                className="rounded p-1 text-slate-500 hover:bg-white hover:text-slate-800"
+                aria-label="Close maintenance project form"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            {mntError && (
+              <div className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-red-700">
+                {mntError}
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-12">
+              <label className="block text-xs font-medium text-slate-700 sm:col-span-3">
+                Code
+                <input
+                  type="text"
+                  value={mntCode}
+                  onChange={(e) => setMntCode(e.target.value)}
+                  placeholder="MNT-01"
+                  className="mt-1 w-full rounded-md border border-slate-200 bg-white px-3 py-1.5 font-mono text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
+                />
+              </label>
+              <label className="block text-xs font-medium text-slate-700 sm:col-span-5">
+                Project / System Name
+                <input
+                  type="text"
+                  value={mntName}
+                  onChange={(e) => setMntName(e.target.value)}
+                  placeholder="e.g., Legacy Server Upkeep"
+                  required
+                  className="mt-1 w-full rounded-md border border-slate-200 bg-white px-3 py-1.5 text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
+                />
+              </label>
+              <label className="block text-xs font-medium text-slate-700 sm:col-span-4">
+                Client / Site (Optional)
+                <input
+                  type="text"
+                  value={mntClientOrSite}
+                  onChange={(e) => setMntClientOrSite(e.target.value)}
+                  placeholder="e.g., Internal Ops or Client Name"
+                  className="mt-1 w-full rounded-md border border-slate-200 bg-white px-3 py-1.5 text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
+                />
+              </label>
+              <label className="block text-xs font-medium text-slate-700 sm:col-span-12">
+                Notes (Optional)
+                <input
+                  type="text"
+                  value={mntNotes}
+                  onChange={(e) => setMntNotes(e.target.value)}
+                  placeholder="Scope, SLA, or recurring maintenance reminders"
+                  className="mt-1 w-full rounded-md border border-slate-200 bg-white px-3 py-1.5 text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
+                />
+              </label>
+            </div>
+
+            <div className="flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={closeMaintenanceForm}
+                className="rounded-md border border-slate-200 bg-white px-3.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="rounded-md bg-blue-600 px-4 py-1.5 text-xs font-semibold text-white hover:bg-blue-700"
+              >
+                {editingMntId ? 'Save Changes' : 'Add Maintenance Project'}
+              </button>
+            </div>
+          </form>
+        )}
+
+        {maintenanceProjects.length === 0 ? (
+          <div className="px-6 py-6 text-center text-xs text-slate-500">
+            No maintenance projects configured yet. Add one above so seldom maintenance work stays separate from active regular projects.
+          </div>
+        ) : (
+          <div className="divide-y divide-slate-200">
+            {maintenanceProjects.map((mnt) => (
+              <div
+                key={mnt.id}
+                className="px-4 py-3.5 sm:px-6 flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between"
+              >
+                <div className="min-w-0 space-y-0.5">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="rounded border border-amber-200 bg-amber-50 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-amber-800">
+                      {mnt.code}
+                    </span>
+                    <span className="text-sm font-semibold text-slate-900 break-words">
+                      {mnt.name}
+                    </span>
+                    {mnt.clientOrSite && (
+                      <span className="text-xs text-slate-500">
+                        · {mnt.clientOrSite}
+                      </span>
+                    )}
+                  </div>
+                  {mnt.notes && (
+                    <p className="text-xs text-slate-500 leading-relaxed">
+                      {mnt.notes}
+                    </p>
+                  )}
+                </div>
+
+                {!isViewer && (
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => openEditMaintenanceForm(mnt)}
+                      className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                    >
+                      <Edit2 className="h-3 w-3" />
+                      <span>Edit</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onDeleteMaintenanceProject(mnt)}
+                      className="inline-flex items-center gap-1 rounded-md border border-red-200 bg-white px-2.5 py-1.5 text-xs font-medium text-red-700 hover:bg-red-50"
+                    >
+                      <Trash2 className="h-3 w-3" />
+                      <span>Delete</span>
+                    </button>
+                  </div>
+                )}
+              </div>
+            ))}
           </div>
         )}
       </section>

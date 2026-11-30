@@ -1,6 +1,7 @@
 import {
   CustomerVisit,
   Expense,
+  MaintenanceProject,
   NotificationSettings,
   Project,
   Task,
@@ -10,6 +11,7 @@ import { addDaysISO, getTodayISO } from '../utils/format';
 
 export interface WorkspaceState {
   projects: Project[];
+  maintenanceProjects: MaintenanceProject[];
   tasks: Task[];
   expenses: Expense[];
   visits: CustomerVisit[];
@@ -64,6 +66,25 @@ export function createInitialWorkspaceState(): WorkspaceState {
       startDate: addDaysISO(today, -5),
       targetEndDate: addDaysISO(today, 22),
       accentColor: '#d97706',
+      createdAt: new Date().toISOString(),
+    },
+  ];
+
+  const maintenanceProjects: MaintenanceProject[] = [
+    {
+      id: 'mnt_infra_patch',
+      code: 'MNT-01',
+      name: 'Server Security & OS Patching',
+      clientOrSite: 'Internal Infrastructure',
+      notes: 'Periodic security updates, TLS renewals, and backup verification.',
+      createdAt: new Date().toISOString(),
+    },
+    {
+      id: 'mnt_client_care',
+      code: 'MNT-02',
+      name: 'Client Website & Retainer Support',
+      clientOrSite: 'Legacy Client Sites',
+      notes: 'Occasional hotfixes, dependency updates, and uptime checks.',
       createdAt: new Date().toISOString(),
     },
   ];
@@ -253,6 +274,8 @@ export function createInitialWorkspaceState(): WorkspaceState {
       title: 'Debugged invoice retry race condition in staging',
       status: 'done',
       date: today,
+      startTime: '09:00',
+      endTime: '11:15',
       durationMinutes: 135,
       notes: 'Isolated lock contention on concurrent webhook deliveries.',
       createdAt: new Date().toISOString(),
@@ -263,6 +286,8 @@ export function createInitialWorkspaceState(): WorkspaceState {
       title: 'Refining portfolio breakdown table & CSV export',
       status: 'doing',
       date: today,
+      startTime: '13:30',
+      endTime: '15:00',
       durationMinutes: 90,
       notes: 'Aligning tabular numerals across mobile and desktop viewports.',
       createdAt: new Date().toISOString(),
@@ -272,6 +297,8 @@ export function createInitialWorkspaceState(): WorkspaceState {
       title: 'Weekly inbox triage & freelance tax receipt organization',
       status: 'done',
       date: addDaysISO(today, -1),
+      startTime: '16:00',
+      endTime: '16:45',
       durationMinutes: 45,
       notes: 'Standalone admin routine.',
       createdAt: new Date().toISOString(),
@@ -280,6 +307,7 @@ export function createInitialWorkspaceState(): WorkspaceState {
 
   return {
     projects,
+    maintenanceProjects,
     tasks,
     expenses,
     visits,
@@ -318,6 +346,9 @@ export function loadLegacyLocalWorkspace(): WorkspaceState | null {
       : fallback.projects;
     return {
       projects: loadedProjects,
+      maintenanceProjects: Array.isArray(parsed.maintenanceProjects)
+        ? parsed.maintenanceProjects
+        : fallback.maintenanceProjects,
       tasks: Array.isArray(parsed.tasks) ? parsed.tasks : fallback.tasks,
       expenses: Array.isArray(parsed.expenses) ? parsed.expenses : fallback.expenses,
       visits: Array.isArray(parsed.visits) ? parsed.visits : fallback.visits,

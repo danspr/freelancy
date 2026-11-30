@@ -1,6 +1,14 @@
-import { CustomerVisit, Project, Task, WorkLog, WorkTrack } from '../types';
+import {
+  CustomerVisit,
+  MaintenanceProject,
+  Project,
+  Task,
+  WorkLog,
+  WorkTrack,
+} from '../types';
 import {
   addDaysISO,
+  calculateEndTimeHHMM,
   formatCurrency,
   formatDuration,
   priorityLabel,
@@ -30,11 +38,12 @@ export function triggerFileDownload(content: string, filename: string, mimeType:
 export interface ReportFilterOptions {
   startDate: string;
   endDate: string;
-  trackFilter: 'all' | WorkTrack;
-  projectId: string; // 'all' or specific id
+  trackFilter: 'all' | WorkTrack | 'maintenance';
+  projectId: string; // 'all' or specific project/maintenance id
 }
 
 function filterProjectsByReport(projects: Project[], filter: ReportFilterOptions): Project[] {
+  if (filter.trackFilter === 'maintenance') return [];
   return projects.filter((p) => {
     if (filter.trackFilter !== 'all' && p.track !== filter.trackFilter) return false;
     if (filter.projectId !== 'all' && p.id !== filter.projectId) return false;
@@ -45,35 +54,66 @@ function filterProjectsByReport(projects: Project[], filter: ReportFilterOptions
 function filterWorkLogsForReport(
   projects: Project[],
   workLogs: WorkLog[],
-  filter: ReportFilterOptions
+  filter: ReportFilterOptions,
+  maintenanceProjects: MaintenanceProject[] = []
 ): WorkLog[] {
   const matchingProjects = filterProjectsByReport(projects, filter);
   const allowedProjectIds = new Set(matchingProjects.map((p) => p.id));
+  const allowedMaintenanceIds = new Set(
+    maintenanceProjects
+      .filter((m) => filter.projectId === 'all' || m.id === filter.projectId)
+      .map((m) => m.id)
+  );
 
   return workLogs
     .filter((l) => {
       if (l.projectId) {
-        if (!allowedProjectIds.has(l.projectId)) return false;
+        if (filter.trackFilter === 'maintenance' || !allowedProjectIds.has(l.projectId)) {
+          return false;
+        }
+      } else if (l.maintenanceProjectId) {
+        if (filter.trackFilter !== 'all' && filter.trackFilter !== 'maintenance') {
+          return false;
+        }
+        if (!allowedMaintenanceIds.has(l.maintenanceProjectId)) {
+          return false;
+        }
       } else if (filter.trackFilter !== 'all' || filter.projectId !== 'all') {
         return false;
       }
       return l.date >= filter.startDate && l.date <= filter.endDate;
     })
-    .sort((a, b) => b.date.localeCompare(a.date));
+    .sort((a, b) => {
+      const byDate = b.date.localeCompare(a.date);
+      if (byDate !== 0) return byDate;
+      return (b.startTime ?? '').localeCompare(a.startTime ?? '');
+    });
+}
+
+function resolveEndTime(log: WorkLog): string {
+  if (log.endTime) return log.endTime;
+  if (log.startTime) {
+    return calculateEndTimeHHMM(log.startTime, log.durationMinutes).endTime;
+  }
+  return '';
 }
 
 export function exportPeriodReportCSV(
   projects: Project[],
   workLogs: WorkLog[],
-  filter: ReportFilterOptions
+  filter: ReportFilterOptions,
+  maintenanceProjects: MaintenanceProject[] = []
 ) {
   const projectMap = new Map(projects.map((p) => [p.id, p]));
-  const filteredLogs = filterWorkLogsForReport(projects, workLogs, filter);
+  const maintenanceMap = new Map(maintenanceProjects.map((m) => [m.id, m]));
+  const filteredLogs = filterWorkLogsForReport(projects, workLogs, filter, maintenanceProjects);
 
   const rows: string[] = [];
   rows.push(
     [
       'Entry Date',
+      'Start Time',
+      'End Time',
       'Title',
       'Project Code',
       'Project',
@@ -89,13 +129,17 @@ export function exportPeriodReportCSV(
 
   for (const l of filteredLogs) {
     const p = l.projectId ? projectMap.get(l.projectId) : undefined;
+    const m = l.maintenanceProjectId ? maintenanceMap.get(l.maintenanceProjectId) : undefined;
+    const endTime = resolveEndTime(l);
     rows.push(
       [
         l.date,
+        l.startTime ?? '',
+        endTime,
         l.title,
-        p?.code ?? 'CUSTOM',
-        p?.name ?? 'Standalone Custom Task',
-        p ? trackLabel(p.track) : 'Custom',
+        p?.code ?? m?.code ?? 'CUSTOM',
+        p?.name ?? m?.name ?? 'Standalone Custom Task',
+        p ? trackLabel(p.track) : m ? 'Maintenance' : 'Custom',
         l.status === 'done' ? 'Done' : 'Doing',
         l.durationMinutes,
         formatDuration(l.durationMinutes),
@@ -113,10 +157,12 @@ export function exportPeriodReportCSV(
 export function exportPeriodReportJSON(
   projects: Project[],
   workLogs: WorkLog[],
-  filter: ReportFilterOptions
+  filter: ReportFilterOptions,
+  maintenanceProjects: MaintenanceProject[] = []
 ) {
   const projectMap = new Map(projects.map((p) => [p.id, p]));
-  const filteredLogs = filterWorkLogsForReport(projects, workLogs, filter);
+  const maintenanceMap = new Map(maintenanceProjects.map((m) => [m.id, m]));
+  const filteredLogs = filterWorkLogsForReport(projects, workLogs, filter, maintenanceProjects);
   const totalMinutes = filteredLogs.reduce((sum, l) => sum + l.durationMinutes, 0);
   const completedEntries = filteredLogs.filter((l) => l.status === 'done').length;
 
@@ -134,16 +180,20 @@ export function exportPeriodReportJSON(
     },
     workLogs: filteredLogs.map((l) => {
       const p = l.projectId ? projectMap.get(l.projectId) : undefined;
+      const m = l.maintenanceProjectId ? maintenanceMap.get(l.maintenanceProjectId) : undefined;
+      const endTime = resolveEndTime(l);
       return {
         id: l.id,
         date: l.date,
+        startTime: l.startTime ?? null,
+        endTime: endTime || null,
         title: l.title,
         status: l.status,
         durationMinutes: l.durationMinutes,
         duration: formatDuration(l.durationMinutes),
-        projectCode: p?.code ?? null,
-        projectName: p?.name ?? null,
-        workTrack: p ? trackLabel(p.track) : 'Custom',
+        projectCode: p?.code ?? m?.code ?? null,
+        projectName: p?.name ?? m?.name ?? null,
+        workTrack: p ? trackLabel(p.track) : m ? 'Maintenance' : 'Custom',
         notes: l.notes,
       };
     }),
@@ -156,9 +206,11 @@ export function exportPeriodReportJSON(
 export function exportDeadlinesICS(
   projects: Project[],
   tasks: Task[],
-  visits: CustomerVisit[] = []
+  visits: CustomerVisit[] = [],
+  maintenanceProjects: MaintenanceProject[] = []
 ) {
   const projectMap = new Map(projects.map((p) => [p.id, p]));
+  const maintenanceMap = new Map(maintenanceProjects.map((m) => [m.id, m]));
   const lines = [
     'BEGIN:VCALENDAR',
     'VERSION:2.0',
@@ -169,9 +221,17 @@ export function exportDeadlinesICS(
   for (const task of tasks) {
     if (task.status === 'done') continue;
     const proj = projectMap.get(task.projectId);
+    const mnt = task.maintenanceProjectId
+      ? maintenanceMap.get(task.maintenanceProjectId)
+      : undefined;
     const dtStart = task.deadlineDate.replace(/-/g, '');
     const dtEnd = addDaysISO(task.deadlineDate, 1).replace(/-/g, '');
-    const summary = `[Deadline] ${task.title}${proj ? ` (${proj.code} ${proj.name})` : ''}`;
+    const projectLabel = proj
+      ? `${proj.code} ${proj.name}`
+      : mnt
+        ? `${mnt.code} ${mnt.name} (Maintenance)`
+        : '';
+    const summary = `[Deadline] ${task.title}${projectLabel ? ` (${projectLabel})` : ''}`;
     const desc = `Priority: ${priorityLabel(task.priority)} | Planned: ${task.planDate}${
       task.notes ? ` | ${task.notes}` : ''
     }`;

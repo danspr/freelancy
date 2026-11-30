@@ -1,12 +1,21 @@
 import React, { useEffect, useState } from 'react';
 import { Calendar, X } from 'lucide-react';
-import { PriorityLevel, Project, Task, TaskStatus } from '../types';
+import {
+  MaintenanceProject,
+  PriorityLevel,
+  Project,
+  Task,
+  TaskStatus,
+} from '../types';
 import { addDaysISO, getTodayISO } from '../utils/format';
 import { useBodyScrollLock } from '../utils/useBodyScrollLock';
+
+const MAINTENANCE_OPTION_VALUE = '__maintenance__';
 
 interface TaskModalProps {
   open: boolean;
   projects: Project[];
+  maintenanceProjects: MaintenanceProject[];
   editingTask: Task | null;
   defaultProjectId?: string;
   defaultPlanDate?: string;
@@ -20,11 +29,13 @@ interface TaskModalProps {
     data: Omit<Task, 'id' | 'createdAt'>,
     options: { existingTask?: Task; syncToGoogle: boolean; syncToOutlook: boolean }
   ) => void;
+  onOpenMaintenanceSettings?: () => void;
 }
 
 export const TaskModal: React.FC<TaskModalProps> = ({
   open,
   projects,
+  maintenanceProjects,
   editingTask,
   defaultProjectId,
   defaultPlanDate,
@@ -35,8 +46,10 @@ export const TaskModal: React.FC<TaskModalProps> = ({
   autoSyncOutlookDefault,
   onClose,
   onSave,
+  onOpenMaintenanceSettings,
 }) => {
-  const [projectId, setProjectId] = useState('');
+  const [projectSelection, setProjectSelection] = useState('');
+  const [maintenanceProjectId, setMaintenanceProjectId] = useState('');
   const [title, setTitle] = useState('');
   const [priority, setPriority] = useState<PriorityLevel>('medium');
   const [status, setStatus] = useState<TaskStatus>('todo');
@@ -50,7 +63,13 @@ export const TaskModal: React.FC<TaskModalProps> = ({
   useEffect(() => {
     if (!open) return;
     if (editingTask) {
-      setProjectId(editingTask.projectId);
+      if (editingTask.maintenanceProjectId) {
+        setProjectSelection(MAINTENANCE_OPTION_VALUE);
+        setMaintenanceProjectId(editingTask.maintenanceProjectId);
+      } else {
+        setProjectSelection(editingTask.projectId);
+        setMaintenanceProjectId(maintenanceProjects[0]?.id ?? '');
+      }
       setTitle(editingTask.title);
       setPriority(editingTask.priority);
       setStatus(editingTask.status);
@@ -61,7 +80,20 @@ export const TaskModal: React.FC<TaskModalProps> = ({
       setSyncToOutlook(Boolean(editingTask.outlookEventId) || autoSyncOutlookDefault);
     } else {
       const today = defaultPlanDate || getTodayISO();
-      setProjectId(defaultProjectId || projects[0]?.id || '');
+      const defaultIsMaintenance =
+        defaultProjectId &&
+        maintenanceProjects.some((m) => m.id === defaultProjectId);
+      if (defaultIsMaintenance) {
+        setProjectSelection(MAINTENANCE_OPTION_VALUE);
+        setMaintenanceProjectId(defaultProjectId);
+      } else {
+        setProjectSelection(
+          defaultProjectId ||
+            projects[0]?.id ||
+            (maintenanceProjects.length > 0 ? MAINTENANCE_OPTION_VALUE : '')
+        );
+        setMaintenanceProjectId(maintenanceProjects[0]?.id ?? '');
+      }
       setTitle('');
       setPriority('medium');
       setStatus('todo');
@@ -78,6 +110,7 @@ export const TaskModal: React.FC<TaskModalProps> = ({
     defaultProjectId,
     defaultPlanDate,
     projects,
+    maintenanceProjects,
     autoSyncDefault,
     autoSyncOutlookDefault,
   ]);
@@ -86,10 +119,16 @@ export const TaskModal: React.FC<TaskModalProps> = ({
 
   if (!open) return null;
 
+  const isMaintenanceSelected = projectSelection === MAINTENANCE_OPTION_VALUE;
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!projectId) {
-      setError('Please select or create a project first.');
+    if (!projectSelection) {
+      setError('Please select a project or maintenance project first.');
+      return;
+    }
+    if (isMaintenanceSelected && !maintenanceProjectId) {
+      setError('Please select a maintenance project or configure one in Settings.');
       return;
     }
     if (!title.trim()) {
@@ -107,7 +146,8 @@ export const TaskModal: React.FC<TaskModalProps> = ({
 
     onSave(
       {
-        projectId,
+        projectId: isMaintenanceSelected ? '' : projectSelection,
+        maintenanceProjectId: isMaintenanceSelected ? maintenanceProjectId : undefined,
         title: title.trim(),
         priority,
         status,
@@ -162,22 +202,69 @@ export const TaskModal: React.FC<TaskModalProps> = ({
           <label className="block text-xs font-medium text-slate-700">
             Project
             <select
-              value={projectId}
-              onChange={(e) => setProjectId(e.target.value)}
+              value={projectSelection}
+              onChange={(e) => {
+                const val = e.target.value;
+                setProjectSelection(val);
+                if (val === MAINTENANCE_OPTION_VALUE && !maintenanceProjectId) {
+                  setMaintenanceProjectId(maintenanceProjects[0]?.id ?? '');
+                }
+              }}
               className="mt-1.5 w-full rounded-md border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
               required
             >
-              {projects.length === 0 ? (
-                <option value="">No projects available</option>
-              ) : (
-                projects.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.code} · {p.name} ({p.track === 'fulltime' ? 'Full-time' : 'Freelance'})
-                  </option>
-                ))
+              {projects.length === 0 && (
+                <option value="">Select a project or maintenance project</option>
               )}
+              <option value={MAINTENANCE_OPTION_VALUE}>Maintenance Project</option>
+              {projects.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.code} · {p.name} ({p.track === 'fulltime' ? 'Full-time' : 'Freelance'})
+                </option>
+              ))}
             </select>
           </label>
+
+          {isMaintenanceSelected && (
+            <div className="rounded-lg border border-amber-200 bg-amber-50/50 p-3 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-medium text-amber-900">
+                  Select Maintenance Project
+                </span>
+                {onOpenMaintenanceSettings && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClose();
+                      onOpenMaintenanceSettings();
+                    }}
+                    className="text-[11px] font-medium text-blue-600 hover:text-blue-800"
+                  >
+                    Manage in Settings
+                  </button>
+                )}
+              </div>
+              {maintenanceProjects.length === 0 ? (
+                <p className="text-xs text-amber-800">
+                  No maintenance projects configured yet. Add one in the Settings menu.
+                </p>
+              ) : (
+                <select
+                  value={maintenanceProjectId}
+                  onChange={(e) => setMaintenanceProjectId(e.target.value)}
+                  className="w-full rounded-md border border-amber-200 bg-white px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+                  required
+                >
+                  {maintenanceProjects.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.code} · {m.name}
+                      {m.clientOrSite ? ` (${m.clientOrSite})` : ''}
+                    </option>
+                  ))}
+                </select>
+              )}
+            </div>
+          )}
 
           <label className="block text-xs font-medium text-slate-700">
             Task Title

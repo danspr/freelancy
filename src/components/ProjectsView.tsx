@@ -36,6 +36,7 @@ import {
   formatFullDate,
   formatRelativeDeadline,
   formatShortDate,
+  formatTimeRange,
   priorityLabel,
   projectStatusLabel,
   taskStatusLabel,
@@ -1107,20 +1108,33 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                       </p>
                     ) : (
                       <div className="divide-y divide-slate-200">
-                        {projectLogs.map((log) => (
-                          <div key={log.id} className="py-3 flex items-start sm:items-center justify-between gap-3 sm:gap-4">
-                            <div className="min-w-0">
-                              <div className="text-sm font-medium text-slate-900 break-words">{log.title}</div>
-                              <div className="mt-0.5 text-xs text-slate-500">
-                                {formatFullDate(log.date)} ·{' '}
-                                {log.status === 'done' ? 'Completed' : 'In Progress'}
+                        {projectLogs.map((log) => {
+                          const timeRange = formatTimeRange(
+                            log.startTime,
+                            log.durationMinutes,
+                            log.endTime
+                          );
+                          return (
+                            <div key={log.id} className="py-3 flex items-start sm:items-center justify-between gap-3 sm:gap-4">
+                              <div className="min-w-0">
+                                <div className="text-sm font-medium text-slate-900 break-words">{log.title}</div>
+                                <div className="mt-0.5 text-xs text-slate-500">
+                                  {formatFullDate(log.date)}
+                                  {timeRange ? (
+                                    <>
+                                      {' '}
+                                      · <span className="font-mono tabular-nums">{timeRange}</span>
+                                    </>
+                                  ) : null}{' '}
+                                  · {log.status === 'done' ? 'Completed' : 'In Progress'}
+                                </div>
                               </div>
+                              <span className="font-mono text-xs font-medium text-slate-700 tabular-nums shrink-0">
+                                {formatDuration(log.durationMinutes)}
+                              </span>
                             </div>
-                            <span className="font-mono text-xs font-medium text-slate-700 tabular-nums shrink-0">
-                              {formatDuration(log.durationMinutes)}
-                            </span>
-                          </div>
-                        ))}
+                          );
+                        })}
                       </div>
                     )}
                   </>

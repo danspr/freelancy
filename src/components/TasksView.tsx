@@ -10,9 +10,11 @@ import {
   Search,
   SlidersHorizontal,
   Trash2,
+  Wrench,
   X,
 } from 'lucide-react';
 import {
+  MaintenanceProject,
   PriorityLevel,
   Project,
   Task,
@@ -32,6 +34,7 @@ import {
 
 interface TasksViewProps {
   projects: Project[];
+  maintenanceProjects?: MaintenanceProject[];
   tasks: Task[];
   deadlineLeadDays: number;
   isReadOnly?: boolean;
@@ -60,6 +63,7 @@ const PRIORITY_RANK: Record<PriorityLevel, number> = {
 
 export const TasksView: React.FC<TasksViewProps> = ({
   projects,
+  maintenanceProjects = [],
   tasks,
   deadlineLeadDays,
   isReadOnly = false,
@@ -74,6 +78,10 @@ export const TasksView: React.FC<TasksViewProps> = ({
 }) => {
   const todayISO = getTodayISO();
   const projectMap = useMemo(() => new Map(projects.map((p) => [p.id, p])), [projects]);
+  const maintenanceMap = useMemo(
+    () => new Map(maintenanceProjects.map((m) => [m.id, m])),
+    [maintenanceProjects]
+  );
 
   const activeProjects = useMemo(
     () => projects.filter((p) => p.status !== 'archived'),
@@ -82,7 +90,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
 
   // Filters & sorting
   const [focusFilter, setFocusFilter] = useState<FocusFilter>('open');
-  const [trackFilter, setTrackFilter] = useState<'all' | WorkTrack>('all');
+  const [trackFilter, setTrackFilter] = useState<'all' | WorkTrack | 'maintenance'>('all');
   const [projectFilter, setProjectFilter] = useState<string>('all');
   const [statusFilter, setStatusFilter] = useState<'all' | TaskStatus>('all');
   const [priorityFilter, setPriorityFilter] = useState<'all' | PriorityLevel>('all');
@@ -95,6 +103,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
   // Quick Add inline bar
   const [quickAddOpen, setQuickAddOpen] = useState(false);
   const [qaProjectId, setQaProjectId] = useState('');
+  const [qaMaintenanceProjectId, setQaMaintenanceProjectId] = useState('');
   const [qaTitle, setQaTitle] = useState('');
   const [qaPlanDate, setQaPlanDate] = useState(todayISO);
   const [qaDeadlineDate, setQaDeadlineDate] = useState(addDaysISO(todayISO, 2));
@@ -104,9 +113,21 @@ export const TasksView: React.FC<TasksViewProps> = ({
   const [dateNotice, setDateNotice] = useState<string | null>(null);
 
   const openQuickAdd = () => {
-    const defaultProj =
-      (projectFilter !== 'all' ? projectFilter : activeProjects[0]?.id || projects[0]?.id) ?? '';
+    const isFilteringMaintenance =
+      projectFilter !== 'all' && maintenanceMap.has(projectFilter);
+    const defaultProj = isFilteringMaintenance
+      ? '__maintenance__'
+      : (projectFilter !== 'all'
+          ? projectFilter
+          : activeProjects[0]?.id ||
+            projects[0]?.id ||
+            (maintenanceProjects.length > 0 ? '__maintenance__' : '')) ?? '';
     setQaProjectId(defaultProj);
+    setQaMaintenanceProjectId(
+      isFilteringMaintenance
+        ? projectFilter
+        : maintenanceProjects[0]?.id ?? ''
+    );
     setQaTitle('');
     setQaPlanDate(todayISO);
     setQaDeadlineDate(addDaysISO(todayISO, 2));
@@ -119,8 +140,13 @@ export const TasksView: React.FC<TasksViewProps> = ({
   const handleQuickAddSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (isReadOnly) return;
+    const isMaintenance = qaProjectId === '__maintenance__';
     if (!qaProjectId) {
       setQaError('Please select or create a project first.');
+      return;
+    }
+    if (isMaintenance && !qaMaintenanceProjectId) {
+      setQaError('Please select a maintenance project (or add one in Settings).');
       return;
     }
     if (!qaTitle.trim()) {
@@ -137,7 +163,8 @@ export const TasksView: React.FC<TasksViewProps> = ({
     }
 
     onQuickCreateTask({
-      projectId: qaProjectId,
+      projectId: isMaintenance ? '' : qaProjectId,
+      maintenanceProjectId: isMaintenance ? qaMaintenanceProjectId : undefined,
       title: qaTitle.trim(),
       notes: '',
       priority: qaPriority,
@@ -186,13 +213,34 @@ export const TasksView: React.FC<TasksViewProps> = ({
 
   const scopedTasksBase = useMemo(() => {
     return tasks.filter((task) => {
-      const proj = projectMap.get(task.projectId);
+      const proj = task.projectId ? projectMap.get(task.projectId) : undefined;
+      const mnt = task.maintenanceProjectId
+        ? maintenanceMap.get(task.maintenanceProjectId)
+        : undefined;
       if (!includeArchivedProjects && proj?.status === 'archived') return false;
-      if (trackFilter !== 'all' && proj?.track !== trackFilter) return false;
-      if (projectFilter !== 'all' && task.projectId !== projectFilter) return false;
+      if (trackFilter === 'maintenance') {
+        if (!task.maintenanceProjectId) return false;
+      } else if (trackFilter !== 'all') {
+        if (proj?.track !== trackFilter) return false;
+      }
+      if (
+        projectFilter !== 'all' &&
+        task.projectId !== projectFilter &&
+        task.maintenanceProjectId !== projectFilter
+      ) {
+        return false;
+      }
+      void mnt;
       return true;
     });
-  }, [tasks, projectMap, includeArchivedProjects, trackFilter, projectFilter]);
+  }, [
+    tasks,
+    projectMap,
+    maintenanceMap,
+    includeArchivedProjects,
+    trackFilter,
+    projectFilter,
+  ]);
 
   const stats = useMemo(() => {
     const total = scopedTasksBase.length;
@@ -228,13 +276,20 @@ export const TasksView: React.FC<TasksViewProps> = ({
       if (priorityFilter !== 'all' && task.priority !== priorityFilter) return false;
 
       if (q) {
-        const proj = projectMap.get(task.projectId);
+        const proj = task.projectId ? projectMap.get(task.projectId) : undefined;
+        const mnt = task.maintenanceProjectId
+          ? maintenanceMap.get(task.maintenanceProjectId)
+          : undefined;
         const matches =
           task.title.toLowerCase().includes(q) ||
           task.notes.toLowerCase().includes(q) ||
           (proj?.code.toLowerCase().includes(q) ?? false) ||
           (proj?.name.toLowerCase().includes(q) ?? false) ||
-          (proj?.clientOrDept.toLowerCase().includes(q) ?? false);
+          (proj?.clientOrDept.toLowerCase().includes(q) ?? false) ||
+          (mnt?.code.toLowerCase().includes(q) ?? false) ||
+          (mnt?.name.toLowerCase().includes(q) ?? false) ||
+          (mnt?.clientOrSite.toLowerCase().includes(q) ?? false) ||
+          (mnt ? 'maintenance'.includes(q) : false);
         if (!matches) return false;
       }
 
@@ -254,8 +309,14 @@ export const TasksView: React.FC<TasksViewProps> = ({
         return byPrio !== 0 ? byPrio : a.deadlineDate.localeCompare(b.deadlineDate);
       }
       if (sortBy === 'project') {
-        const pA = projectMap.get(a.projectId)?.code ?? '';
-        const pB = projectMap.get(b.projectId)?.code ?? '';
+        const pA =
+          projectMap.get(a.projectId)?.code ??
+          maintenanceMap.get(a.maintenanceProjectId ?? '')?.code ??
+          '';
+        const pB =
+          projectMap.get(b.projectId)?.code ??
+          maintenanceMap.get(b.maintenanceProjectId ?? '')?.code ??
+          '';
         const byProj = pA.localeCompare(pB);
         return byProj !== 0 ? byProj : a.deadlineDate.localeCompare(b.deadlineDate);
       }
@@ -270,6 +331,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
     search,
     sortBy,
     projectMap,
+    maintenanceMap,
     todayISO,
     deadlineLeadDays,
   ]);
@@ -366,25 +428,52 @@ export const TasksView: React.FC<TasksViewProps> = ({
           )}
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-12">
-            <label className="block text-xs font-medium text-slate-700 lg:col-span-3">
-              Project
-              <select
-                value={qaProjectId}
-                onChange={(e) => setQaProjectId(e.target.value)}
-                required
-                className="mt-1 w-full min-h-[40px] sm:min-h-0 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
-              >
-                {projects.length === 0 ? (
-                  <option value="">No projects available</option>
-                ) : (
-                  projects.map((p) => (
+            <div className="block text-xs font-medium text-slate-700 lg:col-span-3 space-y-2">
+              <label className="block">
+                Project
+                <select
+                  value={qaProjectId}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setQaProjectId(val);
+                    if (val === '__maintenance__' && !qaMaintenanceProjectId) {
+                      setQaMaintenanceProjectId(maintenanceProjects[0]?.id ?? '');
+                    }
+                  }}
+                  required
+                  className="mt-1 w-full min-h-[40px] sm:min-h-0 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
+                >
+                  {projects.map((p) => (
                     <option key={p.id} value={p.id}>
                       {p.code} · {p.name}
                     </option>
-                  ))
-                )}
-              </select>
-            </label>
+                  ))}
+                  <option value="__maintenance__">Maintenance Project</option>
+                </select>
+              </label>
+
+              {qaProjectId === '__maintenance__' && (
+                <label className="block">
+                  Maintenance Project
+                  <select
+                    value={qaMaintenanceProjectId}
+                    onChange={(e) => setQaMaintenanceProjectId(e.target.value)}
+                    required
+                    className="mt-1 w-full min-h-[40px] sm:min-h-0 rounded-md border border-amber-200 bg-amber-50/50 px-2.5 py-1.5 text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
+                  >
+                    {maintenanceProjects.length === 0 ? (
+                      <option value="">No maintenance projects (configure in Settings)</option>
+                    ) : (
+                      maintenanceProjects.map((m) => (
+                        <option key={m.id} value={m.id}>
+                          {m.code} · {m.name}
+                        </option>
+                      ))
+                    )}
+                  </select>
+                </label>
+              )}
+            </div>
 
             <label className="block text-xs font-medium text-slate-700 lg:col-span-3">
               Task Title
@@ -655,24 +744,38 @@ export const TasksView: React.FC<TasksViewProps> = ({
             className="col-span-2 sm:col-span-1 md:max-w-[220px] min-h-[40px] md:min-h-0 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 focus:border-blue-600 focus:outline-none"
           >
             <option value="all">All Projects</option>
-            {projects
-              .filter((p) => includeArchivedProjects || p.status !== 'archived')
-              .map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.code} · {p.name}
-                </option>
-              ))}
+            <optgroup label="Regular Projects">
+              {projects
+                .filter((p) => includeArchivedProjects || p.status !== 'archived')
+                .map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.code} · {p.name}
+                  </option>
+                ))}
+            </optgroup>
+            {maintenanceProjects.length > 0 && (
+              <optgroup label="Maintenance Projects">
+                {maintenanceProjects.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.code} · {m.name}
+                  </option>
+                ))}
+              </optgroup>
+            )}
           </select>
 
           <select
             value={trackFilter}
-            onChange={(e) => setTrackFilter(e.target.value as 'all' | WorkTrack)}
+            onChange={(e) =>
+              setTrackFilter(e.target.value as 'all' | WorkTrack | 'maintenance')
+            }
             aria-label="Filter tasks by work track"
             className="min-h-[40px] md:min-h-0 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 focus:border-blue-600 focus:outline-none"
           >
             <option value="all">All Tracks</option>
             <option value="fulltime">Full-time</option>
             <option value="freelance">Freelance</option>
+            <option value="maintenance">Maintenance</option>
           </select>
 
           <select
@@ -799,7 +902,10 @@ export const TasksView: React.FC<TasksViewProps> = ({
           {/* Mobile Card View */}
           <div className="md:hidden divide-y divide-slate-200">
             {filteredTasks.map((task) => {
-              const proj = projectMap.get(task.projectId);
+              const proj = task.projectId ? projectMap.get(task.projectId) : undefined;
+              const mnt = task.maintenanceProjectId
+                ? maintenanceMap.get(task.maintenanceProjectId)
+                : undefined;
               const isDone = task.status === 'done';
               const rel = formatRelativeDeadline(task.deadlineDate);
               const isExpanded = expandedMobileTaskId === task.id;
@@ -858,7 +964,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
                         </span>
                       </div>
 
-                      {proj && (
+                      {proj ? (
                         <div className="mt-1 flex items-center gap-1.5 text-xs text-slate-600 min-w-0">
                           <span
                             className="h-2 w-2 rounded-xs shrink-0"
@@ -870,7 +976,18 @@ export const TasksView: React.FC<TasksViewProps> = ({
                           </span>
                           <span className="truncate">{proj.name}</span>
                         </div>
-                      )}
+                      ) : mnt ? (
+                        <div className="mt-1 flex items-center gap-1.5 text-xs text-amber-800 min-w-0">
+                          <Wrench className="h-3 w-3 text-amber-600 shrink-0" />
+                          <span className="font-mono font-semibold shrink-0">
+                            {mnt.code}
+                          </span>
+                          <span className="truncate">{mnt.name}</span>
+                          <span className="shrink-0 text-[10px] font-medium text-amber-700">
+                            · Maintenance
+                          </span>
+                        </div>
+                      ) : null}
 
                       <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[11px]">
                         <span
@@ -1086,7 +1203,10 @@ export const TasksView: React.FC<TasksViewProps> = ({
               </thead>
               <tbody className="divide-y divide-slate-200">
                 {filteredTasks.map((task) => {
-                  const proj = projectMap.get(task.projectId);
+                  const proj = task.projectId ? projectMap.get(task.projectId) : undefined;
+                  const mnt = task.maintenanceProjectId
+                    ? maintenanceMap.get(task.maintenanceProjectId)
+                    : undefined;
                   const isDone = task.status === 'done';
                   const rel = formatRelativeDeadline(task.deadlineDate);
 
@@ -1118,7 +1238,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
                         >
                           {task.title}
                         </div>
-                        {proj && (
+                        {proj ? (
                           <div className="mt-1 flex items-center gap-1.5 text-[11px] text-slate-500">
                             <span
                               className="h-2 w-2 rounded-xs shrink-0"
@@ -1141,7 +1261,18 @@ export const TasksView: React.FC<TasksViewProps> = ({
                             <span aria-hidden="true">·</span>
                             <span className="shrink-0">{trackLabel(proj.track)}</span>
                           </div>
-                        )}
+                        ) : mnt ? (
+                          <div className="mt-1 flex items-center gap-1.5 text-[11px] text-amber-800">
+                            <Wrench className="h-3 w-3 text-amber-600 shrink-0" />
+                            <span className="font-mono font-semibold">{mnt.code}</span>
+                            <span>·</span>
+                            <span className="truncate">{mnt.name}</span>
+                            <span aria-hidden="true">·</span>
+                            <span className="shrink-0 text-amber-700 font-medium">
+                              Maintenance
+                            </span>
+                          </div>
+                        ) : null}
                         {task.notes && (
                           <div className="mt-1 text-[11px] text-slate-500 line-clamp-1">
                             {task.notes}

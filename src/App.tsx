@@ -13,6 +13,7 @@ import {
   Expense,
   GoogleCalendarEvent,
   LocalUser,
+  MaintenanceProject,
   NotificationSettings,
   OutlookCalendarEvent,
   OutlookUser,
@@ -586,7 +587,8 @@ export default function App() {
         workspace.tasks,
         workspace.expenses,
         workspace.settings,
-        workspace.visits
+        workspace.visits,
+        workspace.maintenanceProjects
       ),
     [
       workspace.projects,
@@ -594,6 +596,7 @@ export default function App() {
       workspace.expenses,
       workspace.settings,
       workspace.visits,
+      workspace.maintenanceProjects,
     ]
   );
 
@@ -719,14 +722,82 @@ export default function App() {
     });
   };
 
+  // Maintenance Project CRUD
+  const handleAddMaintenanceProject = (
+    data: Omit<MaintenanceProject, 'id' | 'createdAt'>
+  ) => {
+    const nextNum = workspace.maintenanceProjects.length + 1;
+    const newMnt: MaintenanceProject = {
+      ...data,
+      code: data.code.trim() || `MNT-${String(nextNum).padStart(2, '0')}`,
+      id: createId('mnt'),
+      createdAt: new Date().toISOString(),
+    };
+    setWorkspace((prev) => ({
+      ...prev,
+      maintenanceProjects: [newMnt, ...prev.maintenanceProjects],
+    }));
+  };
+
+  const handleUpdateMaintenanceProject = (
+    id: string,
+    data: Omit<MaintenanceProject, 'id' | 'createdAt'>
+  ) => {
+    setWorkspace((prev) => ({
+      ...prev,
+      maintenanceProjects: prev.maintenanceProjects.map((m) =>
+        m.id === id ? { ...m, ...data } : m
+      ),
+    }));
+  };
+
+  const handleDeleteMaintenanceProject = (mnt: MaintenanceProject) => {
+    const linkedTasks = workspace.tasks.filter(
+      (t) => t.maintenanceProjectId === mnt.id
+    ).length;
+    setDeleteConfirmRequest({
+      title: 'Delete Maintenance Project?',
+      itemName: `${mnt.code} · ${mnt.name}`,
+      description:
+        linkedTasks > 0
+          ? `Deleting this maintenance project will also remove ${linkedTasks} linked task${linkedTasks === 1 ? '' : 's'}. Any linked work logs will remain unlinked.`
+          : 'Deleting this maintenance project will remove it from your settings list. Any linked work logs will remain unlinked.',
+      confirmLabel: 'Delete Maintenance Project',
+      onConfirm: () => {
+        setWorkspace((prev) => ({
+          ...prev,
+          maintenanceProjects: prev.maintenanceProjects.filter(
+            (m) => m.id !== mnt.id
+          ),
+          tasks: prev.tasks.filter((t) => t.maintenanceProjectId !== mnt.id),
+          workLogs: prev.workLogs.map((l) =>
+            l.maintenanceProjectId === mnt.id
+              ? { ...l, maintenanceProjectId: undefined }
+              : l
+          ),
+        }));
+      },
+    });
+  };
+
   // Task CRUD + Google & Outlook Calendar Sync
   const syncCreateTaskToGoogle = async (task: Task) => {
     if (!workspace.settings.externalCalendarSyncEnabled) return;
     const token = getAccessToken();
     if (!token) return;
-    const project = workspace.projects.find((p) => p.id === task.projectId);
+    const project = task.projectId
+      ? workspace.projects.find((p) => p.id === task.projectId)
+      : undefined;
+    const maintenanceProject = task.maintenanceProjectId
+      ? workspace.maintenanceProjects.find((m) => m.id === task.maintenanceProjectId)
+      : undefined;
     try {
-      const created = await createDeadlineCalendarEvent(token, task, project);
+      const created = await createDeadlineCalendarEvent(
+        token,
+        task,
+        project,
+        maintenanceProject
+      );
       setWorkspace((prev) => ({
         ...prev,
         tasks: prev.tasks.map((t) =>
@@ -758,9 +829,19 @@ export default function App() {
     if (!workspace.settings.externalCalendarSyncEnabled) return;
     const sessionToken = getOutlookSessionToken();
     if (!sessionToken) return;
-    const project = workspace.projects.find((p) => p.id === task.projectId);
+    const project = task.projectId
+      ? workspace.projects.find((p) => p.id === task.projectId)
+      : undefined;
+    const maintenanceProject = task.maintenanceProjectId
+      ? workspace.maintenanceProjects.find((m) => m.id === task.maintenanceProjectId)
+      : undefined;
     try {
-      const created = await createDeadlineOutlookEvent(sessionToken, task, project);
+      const created = await createDeadlineOutlookEvent(
+        sessionToken,
+        task,
+        project,
+        maintenanceProject
+      );
       setWorkspace((prev) => ({
         ...prev,
         tasks: prev.tasks.map((t) =>
@@ -794,7 +875,17 @@ export default function App() {
     data: Omit<Task, 'id' | 'createdAt'>,
     options: { existingTask?: Task; syncToGoogle: boolean; syncToOutlook: boolean }
   ) => {
-    const project = workspace.projects.find((p) => p.id === data.projectId);
+    const project = data.projectId
+      ? workspace.projects.find((p) => p.id === data.projectId)
+      : undefined;
+    const maintenanceProject = data.maintenanceProjectId
+      ? workspace.maintenanceProjects.find((m) => m.id === data.maintenanceProjectId)
+      : undefined;
+    const projectLabel = project
+      ? project.name
+      : maintenanceProject
+        ? `${maintenanceProject.code} · ${maintenanceProject.name}`
+        : 'Project';
 
     if (options.existingTask) {
       const updatedTask: Task = {
@@ -818,14 +909,15 @@ export default function App() {
             provider: 'google',
             taskTitle: updatedTask.title,
             eventId,
-            description: `Update the existing Google Calendar deadline event to ${updatedTask.deadlineDate} for "${updatedTask.title}" (${project?.name ?? 'Project'}).`,
+            description: `Update the existing Google Calendar deadline event to ${updatedTask.deadlineDate} for "${updatedTask.title}" (${projectLabel}).`,
             onConfirm: async () => {
               try {
                 await updateDeadlineCalendarEvent(
                   googleAccess,
                   eventId,
                   updatedTask,
-                  project
+                  project,
+                  maintenanceProject
                 );
                 setWorkspace((prev) => ({
                   ...prev,
@@ -861,14 +953,15 @@ export default function App() {
             provider: 'outlook',
             taskTitle: updatedTask.title,
             eventId,
-            description: `Update the existing Outlook Calendar deadline event to ${updatedTask.deadlineDate} for "${updatedTask.title}" (${project?.name ?? 'Project'}).`,
+            description: `Update the existing Outlook Calendar deadline event to ${updatedTask.deadlineDate} for "${updatedTask.title}" (${projectLabel}).`,
             onConfirm: async () => {
               try {
                 await updateDeadlineOutlookEvent(
                   outlookToken,
                   eventId,
                   updatedTask,
-                  project
+                  project,
+                  maintenanceProject
                 );
                 setWorkspace((prev) => ({
                   ...prev,
@@ -935,13 +1028,20 @@ export default function App() {
     const hasOutlook = Boolean(task.outlookEventId && outlookToken);
 
     if (!hasGoogle && !hasOutlook) {
-      const project = workspace.projects.find((p) => p.id === task.projectId);
+      const project = task.projectId
+        ? workspace.projects.find((p) => p.id === task.projectId)
+        : undefined;
+      const maintenanceProject = task.maintenanceProjectId
+        ? workspace.maintenanceProjects.find((m) => m.id === task.maintenanceProjectId)
+        : undefined;
       setDeleteConfirmRequest({
         title: 'Delete Task?',
         itemName: task.title,
         description: project
           ? `Remove this task from ${project.code} (${project.name})?`
-          : 'Remove this task from your workspace?',
+          : maintenanceProject
+            ? `Remove this task from ${maintenanceProject.code} (${maintenanceProject.name})?`
+            : 'Remove this task from your workspace?',
         confirmLabel: 'Delete Task',
         onConfirm: () => {
           setWorkspace((prev) => ({
@@ -1074,7 +1174,19 @@ export default function App() {
     }));
 
     if (deadlineChanged && workspace.settings.externalCalendarSyncEnabled) {
-      const project = workspace.projects.find((p) => p.id === updatedTask.projectId);
+      const project = updatedTask.projectId
+        ? workspace.projects.find((p) => p.id === updatedTask.projectId)
+        : undefined;
+      const maintenanceProject = updatedTask.maintenanceProjectId
+        ? workspace.maintenanceProjects.find(
+            (m) => m.id === updatedTask.maintenanceProjectId
+          )
+        : undefined;
+      const projectLabel = project
+        ? project.name
+        : maintenanceProject
+          ? `${maintenanceProject.code} · ${maintenanceProject.name}`
+          : 'Project';
       const googleAccess = getAccessToken();
       if (updatedTask.googleEventId && googleAccess) {
         const eventId = updatedTask.googleEventId;
@@ -1083,14 +1195,15 @@ export default function App() {
           provider: 'google',
           taskTitle: updatedTask.title,
           eventId,
-          description: `Update the existing Google Calendar deadline event to ${updatedTask.deadlineDate} for "${updatedTask.title}" (${project?.name ?? 'Project'}).`,
+          description: `Update the existing Google Calendar deadline event to ${updatedTask.deadlineDate} for "${updatedTask.title}" (${projectLabel}).`,
           onConfirm: async () => {
             try {
               await updateDeadlineCalendarEvent(
                 googleAccess,
                 eventId,
                 updatedTask,
-                project
+                project,
+                maintenanceProject
               );
               setWorkspace((prev) => ({
                 ...prev,
@@ -1121,14 +1234,15 @@ export default function App() {
           provider: 'outlook',
           taskTitle: updatedTask.title,
           eventId,
-          description: `Update the existing Outlook Calendar deadline event to ${updatedTask.deadlineDate} for "${updatedTask.title}" (${project?.name ?? 'Project'}).`,
+          description: `Update the existing Outlook Calendar deadline event to ${updatedTask.deadlineDate} for "${updatedTask.title}" (${projectLabel}).`,
           onConfirm: async () => {
             try {
               await updateDeadlineOutlookEvent(
                 outlookToken,
                 eventId,
                 updatedTask,
-                project
+                project,
+                maintenanceProject
               );
               setWorkspace((prev) => ({
                 ...prev,
@@ -1167,7 +1281,12 @@ export default function App() {
       if (canOpenSettings) setActiveSection('settings');
       return;
     }
-    const project = workspace.projects.find((p) => p.id === task.projectId);
+    const project = task.projectId
+      ? workspace.projects.find((p) => p.id === task.projectId)
+      : undefined;
+    const maintenanceProject = task.maintenanceProjectId
+      ? workspace.maintenanceProjects.find((m) => m.id === task.maintenanceProjectId)
+      : undefined;
     if (task.googleEventId) {
       const eventId = task.googleEventId;
       enqueueCalendarConfirm({
@@ -1178,7 +1297,13 @@ export default function App() {
         description: `Update the linked Google Calendar event to match deadline ${task.deadlineDate} for "${task.title}".`,
         onConfirm: async () => {
           try {
-            await updateDeadlineCalendarEvent(token, eventId, task, project);
+            await updateDeadlineCalendarEvent(
+              token,
+              eventId,
+              task,
+              project,
+              maintenanceProject
+            );
             setWorkspace((prev) => ({
               ...prev,
               tasks: prev.tasks.map((t) =>
@@ -1211,7 +1336,12 @@ export default function App() {
       if (canOpenSettings) setActiveSection('settings');
       return;
     }
-    const project = workspace.projects.find((p) => p.id === task.projectId);
+    const project = task.projectId
+      ? workspace.projects.find((p) => p.id === task.projectId)
+      : undefined;
+    const maintenanceProject = task.maintenanceProjectId
+      ? workspace.maintenanceProjects.find((m) => m.id === task.maintenanceProjectId)
+      : undefined;
     if (task.outlookEventId) {
       const eventId = task.outlookEventId;
       enqueueCalendarConfirm({
@@ -1222,7 +1352,13 @@ export default function App() {
         description: `Update the linked Outlook Calendar event to match deadline ${task.deadlineDate} for "${task.title}".`,
         onConfirm: async () => {
           try {
-            await updateDeadlineOutlookEvent(sessionToken, eventId, task, project);
+            await updateDeadlineOutlookEvent(
+              sessionToken,
+              eventId,
+              task,
+              project,
+              maintenanceProject
+            );
             setWorkspace((prev) => ({
               ...prev,
               tasks: prev.tasks.map((t) =>
@@ -1287,8 +1423,18 @@ export default function App() {
         );
 
         for (const task of unsyncedGoogleTasks) {
-          const proj = workspace.projects.find((p) => p.id === task.projectId);
-          const created = await createDeadlineCalendarEvent(googleAccess, task, proj);
+          const proj = task.projectId
+            ? workspace.projects.find((p) => p.id === task.projectId)
+            : undefined;
+          const mnt = task.maintenanceProjectId
+            ? workspace.maintenanceProjects.find((m) => m.id === task.maintenanceProjectId)
+            : undefined;
+          const created = await createDeadlineCalendarEvent(
+            googleAccess,
+            task,
+            proj,
+            mnt
+          );
           googleTaskUpdates.set(task.id, created.id);
           syncedCount += 1;
         }
@@ -1309,8 +1455,18 @@ export default function App() {
         );
 
         for (const task of unsyncedOutlookTasks) {
-          const proj = workspace.projects.find((p) => p.id === task.projectId);
-          const created = await createDeadlineOutlookEvent(outlookToken, task, proj);
+          const proj = task.projectId
+            ? workspace.projects.find((p) => p.id === task.projectId)
+            : undefined;
+          const mnt = task.maintenanceProjectId
+            ? workspace.maintenanceProjects.find((m) => m.id === task.maintenanceProjectId)
+            : undefined;
+          const created = await createDeadlineOutlookEvent(
+            outlookToken,
+            task,
+            proj,
+            mnt
+          );
           outlookTaskUpdates.set(task.id, created.id);
           syncedCount += 1;
         }
@@ -2221,6 +2377,7 @@ export default function App() {
           {activeSection === 'dashboard' && canAccessSection('dashboard') && (
             <DashboardView
               projects={workspace.projects}
+              maintenanceProjects={workspace.maintenanceProjects}
               tasks={workspace.tasks}
               expenses={workspace.expenses}
               visits={workspace.visits}
@@ -2285,6 +2442,7 @@ export default function App() {
           {activeSection === 'tasks' && canAccessSection('tasks') && (
             <TasksView
               projects={workspace.projects}
+              maintenanceProjects={workspace.maintenanceProjects}
               tasks={workspace.tasks}
               deadlineLeadDays={workspace.settings.deadlineLeadDays}
               isReadOnly={isReadOnly}
@@ -2308,6 +2466,7 @@ export default function App() {
           {activeSection === 'calendar' && canAccessSection('calendar') && (
             <CalendarView
               projects={workspace.projects}
+              maintenanceProjects={workspace.maintenanceProjects}
               tasks={workspace.tasks}
               visits={workspace.visits}
               externalCalendarSyncEnabled={externalSyncEnabled}
@@ -2377,6 +2536,7 @@ export default function App() {
           {activeSection === 'logs' && canAccessSection('logs') && (
             <WorkLogReportsView
               projects={workspace.projects}
+              maintenanceProjects={workspace.maintenanceProjects}
               workLogs={workspace.workLogs}
               onAddWorkLog={(entry) => {
                 if (!isReadOnly) handleAddWorkLog(entry);
@@ -2387,6 +2547,9 @@ export default function App() {
               onDeleteWorkLog={(id) => {
                 if (!isReadOnly) handleDeleteWorkLog(id);
               }}
+              onOpenMaintenanceSettings={
+                canOpenSettings ? () => setActiveSection('settings') : undefined
+              }
             />
           )}
 
@@ -2416,6 +2579,16 @@ export default function App() {
               settings={workspace.settings}
               onUpdateSettings={(next) => {
                 if (!isReadOnly) handleUpdateSettings(next);
+              }}
+              maintenanceProjects={workspace.maintenanceProjects}
+              onAddMaintenanceProject={(data) => {
+                if (!isReadOnly) handleAddMaintenanceProject(data);
+              }}
+              onUpdateMaintenanceProject={(id, data) => {
+                if (!isReadOnly) handleUpdateMaintenanceProject(id, data);
+              }}
+              onDeleteMaintenanceProject={(mnt) => {
+                if (!isReadOnly) handleDeleteMaintenanceProject(mnt);
               }}
               onLogout={() => void handleLocalLogout()}
               onOpenUsersAccess={
@@ -2458,6 +2631,7 @@ export default function App() {
       <TaskModal
         open={taskModalOpen}
         projects={workspace.projects}
+        maintenanceProjects={workspace.maintenanceProjects}
         editingTask={editingTask}
         defaultProjectId={taskDefaultProjectId}
         defaultPlanDate={taskDefaultPlanDate}
@@ -2468,6 +2642,9 @@ export default function App() {
         autoSyncOutlookDefault={workspace.settings.autoSyncOutlookCalendar}
         onClose={() => setTaskModalOpen(false)}
         onSave={handleSaveTask}
+        onOpenMaintenanceSettings={
+          canOpenSettings ? () => setActiveSection('settings') : undefined
+        }
       />
 
       <ExpenseModal
@@ -2482,8 +2659,12 @@ export default function App() {
       <DailyEntryModal
         open={dailyEntryModalOpen}
         projects={workspace.projects}
+        maintenanceProjects={workspace.maintenanceProjects}
         onClose={() => setDailyEntryModalOpen(false)}
         onSave={handleAddWorkLog}
+        onOpenMaintenanceSettings={
+          canOpenSettings ? () => setActiveSection('settings') : undefined
+        }
       />
 
       <VisitModal

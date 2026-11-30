@@ -1,4 +1,11 @@
-import { CustomerVisit, OutlookCalendarEvent, OutlookUser, Project, Task } from '../types';
+import {
+  CustomerVisit,
+  MaintenanceProject,
+  OutlookCalendarEvent,
+  OutlookUser,
+  Project,
+  Task,
+} from '../types';
 import { addDaysISO, formatCurrency, priorityLabel, trackLabel } from '../utils/format';
 import { getLocalSessionToken } from './localAuth';
 
@@ -120,11 +127,22 @@ export async function listOutlookEvents(
   return data.events ?? [];
 }
 
-function buildOutlookDeadlinePayload(task: Task, project?: Project) {
+function buildOutlookDeadlinePayload(
+  task: Task,
+  project?: Project,
+  maintenanceProject?: MaintenanceProject
+) {
   const projectLabel = project
     ? `${project.code} · ${project.name} (${trackLabel(project.track)})`
-    : 'Project Task';
-  const subject = `[Deadline] ${task.title}${project ? ` — ${project.name}` : ''}`;
+    : maintenanceProject
+      ? `${maintenanceProject.code} · ${maintenanceProject.name} (Maintenance)`
+      : 'Project Task';
+  const subjectSuffix = project
+    ? ` — ${project.name}`
+    : maintenanceProject
+      ? ` — ${maintenanceProject.name}`
+      : '';
+  const subject = `[Deadline] ${task.title}${subjectSuffix}`;
   const lines = [
     `Project: ${projectLabel}`,
     `Priority: ${priorityLabel(task.priority)}`,
@@ -199,14 +217,15 @@ function buildOutlookVisitPayload(visit: CustomerVisit, project?: Project) {
 export async function createDeadlineOutlookEvent(
   sessionToken: string,
   task: Task,
-  project?: Project
+  project?: Project,
+  maintenanceProject?: MaintenanceProject
 ): Promise<OutlookCalendarEvent> {
   const data = await outlookApiFetch<{ event: OutlookCalendarEvent }>(
     '/api/outlook/events',
     sessionToken,
     {
       method: 'POST',
-      body: JSON.stringify(buildOutlookDeadlinePayload(task, project)),
+      body: JSON.stringify(buildOutlookDeadlinePayload(task, project, maintenanceProject)),
     }
   );
   return data.event;
@@ -216,14 +235,15 @@ export async function updateDeadlineOutlookEvent(
   sessionToken: string,
   eventId: string,
   task: Task,
-  project?: Project
+  project?: Project,
+  maintenanceProject?: MaintenanceProject
 ): Promise<OutlookCalendarEvent> {
   const data = await outlookApiFetch<{ event: OutlookCalendarEvent }>(
     `/api/outlook/events/${encodeURIComponent(eventId)}`,
     sessionToken,
     {
       method: 'PATCH',
-      body: JSON.stringify(buildOutlookDeadlinePayload(task, project)),
+      body: JSON.stringify(buildOutlookDeadlinePayload(task, project, maintenanceProject)),
     }
   );
   return data.event;

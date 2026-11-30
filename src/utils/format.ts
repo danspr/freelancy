@@ -58,6 +58,49 @@ export function formatFullDate(iso: string): string {
   });
 }
 
+export function getCurrentTimeHHMM(): string {
+  const now = new Date();
+  const hh = String(now.getHours()).padStart(2, '0');
+  const mm = String(now.getMinutes()).padStart(2, '0');
+  return `${hh}:${mm}`;
+}
+
+export function calculateEndTimeHHMM(
+  startTime: string,
+  durationMinutes: number
+): { endTime: string; nextDay: boolean } {
+  const match = /^(\d{1,2}):(\d{2})$/.exec(startTime.trim());
+  if (!match) {
+    return { endTime: '', nextDay: false };
+  }
+  const hours = Number(match[1]);
+  const mins = Number(match[2]);
+  if (!Number.isFinite(hours) || !Number.isFinite(mins) || hours < 0 || hours > 23 || mins < 0 || mins > 59) {
+    return { endTime: '', nextDay: false };
+  }
+  const safeDuration = Math.max(0, Math.round(durationMinutes || 0));
+  const totalMinutes = hours * 60 + mins + safeDuration;
+  const nextDay = totalMinutes >= 24 * 60;
+  const wrapped = ((totalMinutes % (24 * 60)) + 24 * 60) % (24 * 60);
+  const endH = String(Math.floor(wrapped / 60)).padStart(2, '0');
+  const endM = String(wrapped % 60).padStart(2, '0');
+  return { endTime: `${endH}:${endM}`, nextDay };
+}
+
+export function formatTimeRange(
+  startTime?: string,
+  durationMinutes?: number,
+  endTime?: string
+): string {
+  if (!startTime) return '';
+  const resolvedEnd =
+    endTime ||
+    (typeof durationMinutes === 'number'
+      ? calculateEndTimeHHMM(startTime, durationMinutes).endTime
+      : '');
+  return resolvedEnd ? `${startTime} – ${resolvedEnd}` : startTime;
+}
+
 export function formatDuration(minutes: number): string {
   const hrs = Math.floor(minutes / 60);
   const mins = minutes % 60;

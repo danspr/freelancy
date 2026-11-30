@@ -7,7 +7,13 @@ import {
   User,
 } from 'firebase/auth';
 import firebaseConfig from '../../firebase-applet-config.json';
-import { CustomerVisit, GoogleCalendarEvent, Project, Task } from '../types';
+import {
+  CustomerVisit,
+  GoogleCalendarEvent,
+  MaintenanceProject,
+  Project,
+  Task,
+} from '../types';
 import { addDaysISO, formatCurrency, priorityLabel, trackLabel } from '../utils/format';
 
 export const SCOPES = ['https://www.googleapis.com/auth/calendar.events'];
@@ -124,9 +130,22 @@ export async function listCalendarEvents(
   return data.items ?? [];
 }
 
-function buildCalendarEventBody(task: Task, project?: Project) {
-  const projectLabel = project ? `${project.name} (${trackLabel(project.track)})` : 'Project Task';
-  const summary = `[Deadline] ${task.title}${project ? ` — ${project.name}` : ''}`;
+function buildCalendarEventBody(
+  task: Task,
+  project?: Project,
+  maintenanceProject?: MaintenanceProject
+) {
+  const projectLabel = project
+    ? `${project.name} (${trackLabel(project.track)})`
+    : maintenanceProject
+      ? `${maintenanceProject.code} · ${maintenanceProject.name} (Maintenance)`
+      : 'Project Task';
+  const summarySuffix = project
+    ? ` — ${project.name}`
+    : maintenanceProject
+      ? ` — ${maintenanceProject.name}`
+      : '';
+  const summary = `[Deadline] ${task.title}${summarySuffix}`;
   const descriptionLines = [
     `Project: ${projectLabel}`,
     `Priority: ${priorityLabel(task.priority)}`,
@@ -157,9 +176,10 @@ function buildCalendarEventBody(task: Task, project?: Project) {
 export async function createDeadlineCalendarEvent(
   accessToken: string,
   task: Task,
-  project?: Project
+  project?: Project,
+  maintenanceProject?: MaintenanceProject
 ): Promise<GoogleCalendarEvent> {
-  const body = buildCalendarEventBody(task, project);
+  const body = buildCalendarEventBody(task, project, maintenanceProject);
   return calendarFetch<GoogleCalendarEvent>(
     'https://www.googleapis.com/calendar/v3/calendars/primary/events',
     accessToken,
@@ -174,9 +194,10 @@ export async function updateDeadlineCalendarEvent(
   accessToken: string,
   eventId: string,
   task: Task,
-  project?: Project
+  project?: Project,
+  maintenanceProject?: MaintenanceProject
 ): Promise<GoogleCalendarEvent> {
-  const body = buildCalendarEventBody(task, project);
+  const body = buildCalendarEventBody(task, project, maintenanceProject);
   return calendarFetch<GoogleCalendarEvent>(
     `https://www.googleapis.com/calendar/v3/calendars/primary/events/${encodeURIComponent(eventId)}`,
     accessToken,

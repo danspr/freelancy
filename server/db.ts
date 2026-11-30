@@ -56,9 +56,19 @@ export interface DbProject {
   createdAt: string;
 }
 
+export interface DbMaintenanceProject {
+  id: string;
+  code: string;
+  name: string;
+  clientOrSite: string;
+  notes: string;
+  createdAt: string;
+}
+
 export interface DbTask {
   id: string;
   projectId: string;
+  maintenanceProjectId?: string;
   title: string;
   notes: string;
   priority: 'low' | 'medium' | 'high' | 'urgent';
@@ -115,9 +125,12 @@ export interface DbVisit {
 export interface DbWorkLog {
   id: string;
   projectId?: string;
+  maintenanceProjectId?: string;
   title: string;
   status: 'doing' | 'done';
   date: string;
+  startTime?: string;
+  endTime?: string;
   durationMinutes: number;
   notes: string;
   createdAt: string;
@@ -139,6 +152,7 @@ export interface DbNotificationSettings {
 
 export interface DbWorkspaceState {
   projects: DbProject[];
+  maintenanceProjects: DbMaintenanceProject[];
   tasks: DbTask[];
   expenses: DbExpense[];
   visits: DbVisit[];
@@ -232,9 +246,19 @@ const EXPECTED_TABLE_COLUMNS: Record<string, ColumnSpec[]> = {
     { name: 'created_at', definition: "TEXT NOT NULL DEFAULT ''" },
     { name: 'sort_order', definition: 'INTEGER NOT NULL DEFAULT 0' },
   ],
+  maintenance_projects: [
+    { name: 'id', definition: 'TEXT' },
+    { name: 'code', definition: "TEXT NOT NULL DEFAULT ''" },
+    { name: 'name', definition: "TEXT NOT NULL DEFAULT ''" },
+    { name: 'client_or_site', definition: "TEXT NOT NULL DEFAULT ''" },
+    { name: 'notes', definition: "TEXT NOT NULL DEFAULT ''" },
+    { name: 'created_at', definition: "TEXT NOT NULL DEFAULT ''" },
+    { name: 'sort_order', definition: 'INTEGER NOT NULL DEFAULT 0' },
+  ],
   tasks: [
     { name: 'id', definition: 'TEXT' },
-    { name: 'project_id', definition: "TEXT NOT NULL DEFAULT ''" },
+    { name: 'project_id', definition: 'TEXT' },
+    { name: 'maintenance_project_id', definition: 'TEXT' },
     { name: 'title', definition: "TEXT NOT NULL DEFAULT ''" },
     { name: 'notes', definition: "TEXT NOT NULL DEFAULT ''" },
     { name: 'priority', definition: "TEXT NOT NULL DEFAULT 'medium'" },
@@ -284,9 +308,12 @@ const EXPECTED_TABLE_COLUMNS: Record<string, ColumnSpec[]> = {
   work_logs: [
     { name: 'id', definition: 'TEXT' },
     { name: 'project_id', definition: 'TEXT' },
+    { name: 'maintenance_project_id', definition: 'TEXT' },
     { name: 'title', definition: "TEXT NOT NULL DEFAULT ''" },
     { name: 'status', definition: "TEXT NOT NULL DEFAULT 'doing'" },
     { name: 'date', definition: "TEXT NOT NULL DEFAULT ''" },
+    { name: 'start_time', definition: 'TEXT' },
+    { name: 'end_time', definition: 'TEXT' },
     { name: 'duration_minutes', definition: 'INTEGER NOT NULL DEFAULT 30' },
     { name: 'notes', definition: "TEXT NOT NULL DEFAULT ''" },
     { name: 'created_at', definition: "TEXT NOT NULL DEFAULT ''" },
@@ -344,9 +371,20 @@ function createBaseSchemaTables(database: Database.Database): void {
       sort_order INTEGER NOT NULL DEFAULT 0
     );
 
+    CREATE TABLE IF NOT EXISTS maintenance_projects (
+      id TEXT PRIMARY KEY,
+      code TEXT NOT NULL DEFAULT '',
+      name TEXT NOT NULL DEFAULT '',
+      client_or_site TEXT NOT NULL DEFAULT '',
+      notes TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL DEFAULT '',
+      sort_order INTEGER NOT NULL DEFAULT 0
+    );
+
     CREATE TABLE IF NOT EXISTS tasks (
       id TEXT PRIMARY KEY,
-      project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+      project_id TEXT REFERENCES projects(id) ON DELETE CASCADE,
+      maintenance_project_id TEXT REFERENCES maintenance_projects(id) ON DELETE CASCADE,
       title TEXT NOT NULL,
       notes TEXT NOT NULL DEFAULT '',
       priority TEXT NOT NULL,
@@ -399,9 +437,12 @@ function createBaseSchemaTables(database: Database.Database): void {
     CREATE TABLE IF NOT EXISTS work_logs (
       id TEXT PRIMARY KEY,
       project_id TEXT REFERENCES projects(id) ON DELETE SET NULL,
+      maintenance_project_id TEXT REFERENCES maintenance_projects(id) ON DELETE SET NULL,
       title TEXT NOT NULL,
       status TEXT NOT NULL,
       date TEXT NOT NULL,
+      start_time TEXT,
+      end_time TEXT,
       duration_minutes INTEGER NOT NULL DEFAULT 30,
       notes TEXT NOT NULL DEFAULT '',
       created_at TEXT NOT NULL,
@@ -439,6 +480,92 @@ const MIGRATIONS: MigrationSpec[] = [
         CREATE INDEX IF NOT EXISTS idx_visits_project ON visits (project_id);
         CREATE INDEX IF NOT EXISTS idx_visits_date ON visits (visit_date);
         CREATE INDEX IF NOT EXISTS idx_work_logs_date ON work_logs (date);
+      `);
+    },
+  },
+  {
+    version: 3,
+    name: '003_maintenance_projects_and_log_times',
+    up: (database) => {
+      database.exec(`
+        CREATE TABLE IF NOT EXISTS maintenance_projects (
+          id TEXT PRIMARY KEY,
+          code TEXT NOT NULL DEFAULT '',
+          name TEXT NOT NULL DEFAULT '',
+          client_or_site TEXT NOT NULL DEFAULT '',
+          notes TEXT NOT NULL DEFAULT '',
+          created_at TEXT NOT NULL DEFAULT '',
+          sort_order INTEGER NOT NULL DEFAULT 0
+        );
+        CREATE INDEX IF NOT EXISTS idx_maintenance_projects_code ON maintenance_projects (code);
+      `);
+
+      const taskCols = database
+        .prepare('PRAGMA table_info("tasks")')
+        .all() as Array<{ name: string; notnull: number }>;
+      const taskProjectCol = taskCols.find((c) => c.name === 'project_id');
+      const hasTaskMaintenanceCol = taskCols.some((c) => c.name === 'maintenance_project_id');
+
+      if ((taskProjectCol && taskProjectCol.notnull === 1) || !hasTaskMaintenanceCol) {
+        database.exec(`
+          DROP TABLE IF EXISTS tasks_new;
+          CREATE TABLE tasks_new (
+            id TEXT PRIMARY KEY,
+            project_id TEXT REFERENCES projects(id) ON DELETE CASCADE,
+            maintenance_project_id TEXT REFERENCES maintenance_projects(id) ON DELETE CASCADE,
+            title TEXT NOT NULL,
+            notes TEXT NOT NULL DEFAULT '',
+            priority TEXT NOT NULL,
+            status TEXT NOT NULL,
+            plan_date TEXT NOT NULL,
+            deadline_date TEXT NOT NULL,
+            google_event_id TEXT,
+            google_synced_at TEXT,
+            outlook_event_id TEXT,
+            outlook_synced_at TEXT,
+            created_at TEXT NOT NULL,
+            completed_at TEXT,
+            sort_order INTEGER NOT NULL DEFAULT 0
+          );
+          INSERT INTO tasks_new (
+            id, project_id, maintenance_project_id, title, notes, priority, status,
+            plan_date, deadline_date, google_event_id, google_synced_at,
+            outlook_event_id, outlook_synced_at, created_at, completed_at, sort_order
+          )
+          SELECT
+            id,
+            CASE WHEN project_id = '' THEN NULL ELSE project_id END,
+            ${hasTaskMaintenanceCol ? 'maintenance_project_id' : 'NULL'},
+            title, notes, priority, status,
+            plan_date, deadline_date, google_event_id, google_synced_at,
+            outlook_event_id, outlook_synced_at, created_at, completed_at, sort_order
+          FROM tasks;
+          DROP TABLE tasks;
+          ALTER TABLE tasks_new RENAME TO tasks;
+          CREATE INDEX IF NOT EXISTS idx_tasks_project ON tasks (project_id);
+          CREATE INDEX IF NOT EXISTS idx_tasks_deadline ON tasks (deadline_date);
+        `);
+      }
+
+      database.exec(`
+        CREATE INDEX IF NOT EXISTS idx_tasks_maintenance_project ON tasks (maintenance_project_id);
+      `);
+
+      const workLogCols = database
+        .prepare('PRAGMA table_info("work_logs")')
+        .all() as Array<{ name: string }>;
+      const workLogColNames = new Set(workLogCols.map((c) => c.name));
+      if (!workLogColNames.has('maintenance_project_id')) {
+        database.exec('ALTER TABLE "work_logs" ADD COLUMN "maintenance_project_id" TEXT');
+      }
+      if (!workLogColNames.has('start_time')) {
+        database.exec('ALTER TABLE "work_logs" ADD COLUMN "start_time" TEXT');
+      }
+      if (!workLogColNames.has('end_time')) {
+        database.exec('ALTER TABLE "work_logs" ADD COLUMN "end_time" TEXT');
+      }
+      database.exec(`
+        CREATE INDEX IF NOT EXISTS idx_work_logs_maintenance_project ON work_logs (maintenance_project_id);
       `);
     },
   },
@@ -497,7 +624,18 @@ function runSchemaMigrations(database: Database.Database): {
       appliedNow.push(migration.name);
     }
   });
-  applyTx();
+
+  const needsFkDisabled = !appliedSet.has(3);
+  if (needsFkDisabled) {
+    database.pragma('foreign_keys = OFF');
+  }
+  try {
+    applyTx();
+  } finally {
+    if (needsFkDisabled) {
+      database.pragma('foreign_keys = ON');
+    }
+  }
 
   const latestRow = database
     .prepare('SELECT COALESCE(MAX(version), 0) as ver FROM schema_migrations')
@@ -871,16 +1009,31 @@ export function readWorkspaceFromDb(): DbWorkspaceState {
     created_at: string;
   }>;
 
+  const maintenanceProjectRows = db
+    .prepare(
+      `SELECT id, code, name, client_or_site, notes, created_at
+       FROM maintenance_projects ORDER BY sort_order ASC, created_at ASC`
+    )
+    .all() as Array<{
+    id: string;
+    code: string;
+    name: string;
+    client_or_site: string;
+    notes: string;
+    created_at: string;
+  }>;
+
   const taskRows = db
     .prepare(
-      `SELECT id, project_id, title, notes, priority, status, plan_date, deadline_date,
+      `SELECT id, project_id, maintenance_project_id, title, notes, priority, status, plan_date, deadline_date,
               google_event_id, google_synced_at, outlook_event_id, outlook_synced_at,
               created_at, completed_at
        FROM tasks ORDER BY sort_order ASC, created_at ASC`
     )
     .all() as Array<{
     id: string;
-    project_id: string;
+    project_id: string | null;
+    maintenance_project_id: string | null;
     title: string;
     notes: string;
     priority: string;
@@ -941,15 +1094,18 @@ export function readWorkspaceFromDb(): DbWorkspaceState {
 
   const workLogRows = db
     .prepare(
-      `SELECT id, project_id, title, status, date, duration_minutes, notes, created_at
+      `SELECT id, project_id, maintenance_project_id, title, status, date, start_time, end_time, duration_minutes, notes, created_at
        FROM work_logs ORDER BY sort_order ASC, created_at ASC`
     )
     .all() as Array<{
     id: string;
     project_id: string | null;
+    maintenance_project_id: string | null;
     title: string;
     status: string;
     date: string;
+    start_time: string | null;
+    end_time: string | null;
     duration_minutes: number;
     notes: string;
     created_at: string;
@@ -1020,9 +1176,18 @@ export function readWorkspaceFromDb(): DbWorkspaceState {
       accentColor: r.accent_color || '#2563eb',
       createdAt: r.created_at,
     })),
+    maintenanceProjects: maintenanceProjectRows.map((r) => ({
+      id: r.id,
+      code: r.code,
+      name: r.name,
+      clientOrSite: r.client_or_site || '',
+      notes: r.notes || '',
+      createdAt: r.created_at,
+    })),
     tasks: taskRows.map((r) => ({
       id: r.id,
-      projectId: r.project_id,
+      projectId: r.project_id ?? '',
+      ...(r.maintenance_project_id ? { maintenanceProjectId: r.maintenance_project_id } : {}),
       title: r.title,
       notes: r.notes || '',
       priority:
@@ -1076,9 +1241,12 @@ export function readWorkspaceFromDb(): DbWorkspaceState {
     workLogs: workLogRows.map((r) => ({
       id: r.id,
       ...(r.project_id ? { projectId: r.project_id } : {}),
+      ...(r.maintenance_project_id ? { maintenanceProjectId: r.maintenance_project_id } : {}),
       title: r.title,
       status: r.status === 'done' ? 'done' : 'doing',
       date: r.date,
+      ...(r.start_time ? { startTime: r.start_time } : {}),
+      ...(r.end_time ? { endTime: r.end_time } : {}),
       durationMinutes: Number(r.duration_minutes) || 30,
       notes: r.notes || '',
       createdAt: r.created_at,
@@ -1147,6 +1315,30 @@ export function sanitizeWorkspacePayload(raw: unknown): DbWorkspaceState {
     });
   }
 
+  const rawMaintenance = Array.isArray(obj.maintenanceProjects)
+    ? obj.maintenanceProjects
+    : [];
+  const maintenanceProjects: DbMaintenanceProject[] = [];
+  const seenMaintenanceIds = new Set<string>();
+
+  for (const item of rawMaintenance) {
+    if (!item || typeof item !== 'object') continue;
+    const m = item as Record<string, unknown>;
+    const id = str(m.id, '', 120).trim();
+    if (!id || seenMaintenanceIds.has(id)) continue;
+    seenMaintenanceIds.add(id);
+    const fallbackCode = `MNT-${String(maintenanceProjects.length + 1).padStart(2, '0')}`;
+    const rawCode = str(m.code, '', 32).trim();
+    maintenanceProjects.push({
+      id,
+      code: rawCode || fallbackCode,
+      name: str(m.name, 'Maintenance Project', 160).trim() || 'Maintenance Project',
+      clientOrSite: str(m.clientOrSite, '', 160),
+      notes: str(m.notes, '', 2000),
+      createdAt: str(m.createdAt, nowISO, 64),
+    });
+  }
+
   const rawTasks = Array.isArray(obj.tasks) ? obj.tasks : [];
   const tasks: DbTask[] = [];
   const seenTaskIds = new Set<string>();
@@ -1155,8 +1347,15 @@ export function sanitizeWorkspacePayload(raw: unknown): DbWorkspaceState {
     if (!item || typeof item !== 'object') continue;
     const t = item as Record<string, unknown>;
     const id = str(t.id, '', 120).trim();
-    const projectId = str(t.projectId, '', 120).trim();
-    if (!id || !projectId || !seenProjectIds.has(projectId) || seenTaskIds.has(id)) continue;
+    const rawProjectId = str(t.projectId, '', 120).trim();
+    const rawMaintenanceId = str(t.maintenanceProjectId, '', 120).trim();
+    const hasRegularProject = Boolean(rawProjectId && seenProjectIds.has(rawProjectId));
+    const hasMaintenanceProject = Boolean(
+      rawMaintenanceId && seenMaintenanceIds.has(rawMaintenanceId)
+    );
+    if (!id || (!hasRegularProject && !hasMaintenanceProject) || seenTaskIds.has(id)) {
+      continue;
+    }
     seenTaskIds.add(id);
     const priority =
       t.priority === 'low' || t.priority === 'medium' || t.priority === 'high' || t.priority === 'urgent'
@@ -1166,7 +1365,8 @@ export function sanitizeWorkspacePayload(raw: unknown): DbWorkspaceState {
       t.status === 'in_progress' || t.status === 'done' ? t.status : 'todo';
     tasks.push({
       id,
-      projectId,
+      projectId: hasRegularProject ? rawProjectId : '',
+      ...(hasMaintenanceProject ? { maintenanceProjectId: rawMaintenanceId } : {}),
       title: str(t.title, 'Untitled Task', 240),
       notes: str(t.notes, '', 4000),
       priority,
@@ -1245,6 +1445,8 @@ export function sanitizeWorkspacePayload(raw: unknown): DbWorkspaceState {
   const workLogs: DbWorkLog[] = [];
   const seenLogIds = new Set<string>();
 
+  const timePattern = /^([01]\d|2[0-3]):([0-5]\d)$/;
+
   for (const item of rawLogs) {
     if (!item || typeof item !== 'object') continue;
     const l = item as Record<string, unknown>;
@@ -1253,13 +1455,26 @@ export function sanitizeWorkspacePayload(raw: unknown): DbWorkspaceState {
     seenLogIds.add(id);
     const rawProjectId = typeof l.projectId === 'string' ? l.projectId.trim() : '';
     const projectId = rawProjectId && seenProjectIds.has(rawProjectId) ? rawProjectId : undefined;
+    const rawMaintenanceId =
+      typeof l.maintenanceProjectId === 'string' ? l.maintenanceProjectId.trim() : '';
+    const maintenanceProjectId =
+      !projectId && rawMaintenanceId && seenMaintenanceIds.has(rawMaintenanceId)
+        ? rawMaintenanceId
+        : undefined;
+    const rawStart = typeof l.startTime === 'string' ? l.startTime.trim() : '';
+    const startTime = timePattern.test(rawStart) ? rawStart : undefined;
+    const rawEnd = typeof l.endTime === 'string' ? l.endTime.trim() : '';
+    const endTime = timePattern.test(rawEnd) ? rawEnd : undefined;
     workLogs.push({
       id,
       ...(projectId ? { projectId } : {}),
+      ...(maintenanceProjectId ? { maintenanceProjectId } : {}),
       title: str(l.title, 'Daily entry', 240),
       status: l.status === 'done' ? 'done' : 'doing',
       date: str(l.date, nowISO.slice(0, 10), 20),
-      durationMinutes: Math.max(1, Math.round(num(l.durationMinutes, 30))),
+      ...(startTime ? { startTime } : {}),
+      ...(endTime ? { endTime } : {}),
+      durationMinutes: Math.max(1, Math.round(num(l.durationMinutes, 60))),
       notes: str(l.notes, '', 4000),
       createdAt: str(l.createdAt, nowISO, 64),
     });
@@ -1331,6 +1546,7 @@ export function sanitizeWorkspacePayload(raw: unknown): DbWorkspaceState {
 
   return {
     projects,
+    maintenanceProjects,
     tasks,
     expenses,
     visits,
@@ -1348,6 +1564,7 @@ const writeWorkspaceTransaction = db.transaction((state: DbWorkspaceState) => {
   db.prepare('DELETE FROM visits').run();
   db.prepare('DELETE FROM work_logs').run();
   db.prepare('DELETE FROM projects').run();
+  db.prepare('DELETE FROM maintenance_projects').run();
 
   const insertProject = db.prepare(`
     INSERT INTO projects
@@ -1373,17 +1590,36 @@ const writeWorkspaceTransaction = db.transaction((state: DbWorkspaceState) => {
     );
   });
 
+  const insertMaintenanceProject = db.prepare(`
+    INSERT INTO maintenance_projects
+    (id, code, name, client_or_site, notes, created_at, sort_order)
+    VALUES (?, ?, ?, ?, ?, ?, ?)
+  `);
+
+  state.maintenanceProjects.forEach((m, idx) => {
+    insertMaintenanceProject.run(
+      m.id,
+      m.code,
+      m.name,
+      m.clientOrSite,
+      m.notes,
+      m.createdAt,
+      idx
+    );
+  });
+
   const insertTask = db.prepare(`
     INSERT INTO tasks
-    (id, project_id, title, notes, priority, status, plan_date, deadline_date,
+    (id, project_id, maintenance_project_id, title, notes, priority, status, plan_date, deadline_date,
      google_event_id, google_synced_at, outlook_event_id, outlook_synced_at, created_at, completed_at, sort_order)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
 
   state.tasks.forEach((t, idx) => {
     insertTask.run(
       t.id,
-      t.projectId,
+      t.projectId ? t.projectId : null,
+      t.maintenanceProjectId ?? null,
       t.title,
       t.notes,
       t.priority,
@@ -1454,17 +1690,20 @@ const writeWorkspaceTransaction = db.transaction((state: DbWorkspaceState) => {
 
   const insertWorkLog = db.prepare(`
     INSERT INTO work_logs
-    (id, project_id, title, status, date, duration_minutes, notes, created_at, sort_order)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    (id, project_id, maintenance_project_id, title, status, date, start_time, end_time, duration_minutes, notes, created_at, sort_order)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
 
   state.workLogs.forEach((l, idx) => {
     insertWorkLog.run(
       l.id,
       l.projectId ?? null,
+      l.maintenanceProjectId ?? null,
       l.title,
       l.status,
       l.date,
+      l.startTime ?? null,
+      l.endTime ?? null,
       l.durationMinutes,
       l.notes,
       l.createdAt,

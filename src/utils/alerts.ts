@@ -2,6 +2,7 @@ import {
   AppAlert,
   CustomerVisit,
   Expense,
+  MaintenanceProject,
   NotificationSettings,
   Project,
   Task,
@@ -13,17 +14,23 @@ export function computeWorkspaceAlerts(
   tasks: Task[],
   expenses: Expense[],
   settings: NotificationSettings,
-  visits: CustomerVisit[] = []
+  visits: CustomerVisit[] = [],
+  maintenanceProjects: MaintenanceProject[] = []
 ): AppAlert[] {
   const alerts: AppAlert[] = [];
   const projectMap = new Map(projects.map((p) => [p.id, p]));
+  const maintenanceMap = new Map(maintenanceProjects.map((m) => [m.id, m]));
 
   // 1. Deadline notifications (overdue & upcoming within lead days)
   for (const task of tasks) {
     if (task.status === 'done') continue;
     const project = projectMap.get(task.projectId);
+    const mnt = task.maintenanceProjectId
+      ? maintenanceMap.get(task.maintenanceProjectId)
+      : undefined;
     if (project?.status === 'archived') continue;
     const diff = diffDaysFromToday(task.deadlineDate);
+    const label = project?.name ?? (mnt ? `${mnt.code} · ${mnt.name} (Maintenance)` : 'Maintenance');
 
     if (diff < 0) {
       const daysAgo = Math.abs(diff);
@@ -32,8 +39,8 @@ export function computeWorkspaceAlerts(
         kind: 'deadline_overdue',
         severity: 'critical',
         title: `Overdue deadline: ${task.title}`,
-        detail: `${project?.name ?? 'Project'} · Due ${formatShortDate(task.deadlineDate)} (${daysAgo}d overdue)`,
-        projectId: task.projectId,
+        detail: `${label} · Due ${formatShortDate(task.deadlineDate)} (${daysAgo}d overdue)`,
+        projectId: task.projectId || undefined,
         taskId: task.id,
         date: task.deadlineDate,
       });
@@ -45,8 +52,8 @@ export function computeWorkspaceAlerts(
         kind: 'deadline_upcoming',
         severity: diff <= 1 ? 'critical' : 'warning',
         title: `${timing}: ${task.title}`,
-        detail: `${project?.name ?? 'Project'} · Deadline ${formatShortDate(task.deadlineDate)}`,
-        projectId: task.projectId,
+        detail: `${label} · Deadline ${formatShortDate(task.deadlineDate)}`,
+        projectId: task.projectId || undefined,
         taskId: task.id,
         date: task.deadlineDate,
       });
