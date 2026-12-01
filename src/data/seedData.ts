@@ -369,7 +369,21 @@ export function loadLegacyLocalWorkspace(): WorkspaceState | null {
       maintenanceProjects: Array.isArray(parsed.maintenanceProjects)
         ? parsed.maintenanceProjects
         : fallback.maintenanceProjects,
-      tasks: Array.isArray(parsed.tasks) ? parsed.tasks : fallback.tasks,
+      tasks: Array.isArray(parsed.tasks)
+        ? parsed.tasks.map((t) => {
+            const planDates = Array.isArray(t.planDates)
+              ? t.planDates
+              : t.planDate
+                ? [t.planDate]
+                : [];
+            return {
+              ...t,
+              planDate: planDates[0] ?? '',
+              planDates,
+              deadlineDate: t.deadlineDate ?? '',
+            };
+          })
+        : fallback.tasks,
       expenses: Array.isArray(parsed.expenses) ? parsed.expenses : fallback.expenses,
       visits: Array.isArray(parsed.visits) ? parsed.visits : fallback.visits,
       meetings: Array.isArray(parsed.meetings) ? parsed.meetings : fallback.meetings,

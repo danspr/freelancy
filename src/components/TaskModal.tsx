@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Calendar, X } from 'lucide-react';
+import { Calendar, Plus, X } from 'lucide-react';
 import {
   MaintenanceProject,
   PriorityLevel,
@@ -8,8 +8,11 @@ import {
   TaskStatus,
 } from '../types';
 import {
-  addDaysISO,
+  formatShortDate,
+  getTaskPlanDates,
   getTodayISO,
+  isValidISODate,
+  normalizePlanDates,
   sortMaintenanceProjects,
   splitAndSortProjects,
 } from '../utils/format';
@@ -58,8 +61,9 @@ export const TaskModal: React.FC<TaskModalProps> = ({
   const [title, setTitle] = useState('');
   const [priority, setPriority] = useState<PriorityLevel>('medium');
   const [status, setStatus] = useState<TaskStatus>('todo');
-  const [planDate, setPlanDate] = useState(getTodayISO());
-  const [deadlineDate, setDeadlineDate] = useState(addDaysISO(getTodayISO(), 3));
+  const [planDates, setPlanDates] = useState<string[]>([]);
+  const [pendingPlanDate, setPendingPlanDate] = useState('');
+  const [deadlineDate, setDeadlineDate] = useState('');
   const [notes, setNotes] = useState('');
   const [syncToGoogle, setSyncToGoogle] = useState(true);
   const [syncToOutlook, setSyncToOutlook] = useState(true);
@@ -88,13 +92,14 @@ export const TaskModal: React.FC<TaskModalProps> = ({
       setTitle(editingTask.title);
       setPriority(editingTask.priority);
       setStatus(editingTask.status);
-      setPlanDate(editingTask.planDate);
-      setDeadlineDate(editingTask.deadlineDate);
+      setPlanDates(getTaskPlanDates(editingTask));
+      setPendingPlanDate('');
+      setDeadlineDate(isValidISODate(editingTask.deadlineDate) ? editingTask.deadlineDate : '');
       setNotes(editingTask.notes);
       setSyncToGoogle(Boolean(editingTask.googleEventId) || autoSyncDefault);
       setSyncToOutlook(Boolean(editingTask.outlookEventId) || autoSyncOutlookDefault);
     } else {
-      const today = defaultPlanDate || getTodayISO();
+      const initialPlanDates = isValidISODate(defaultPlanDate) ? [defaultPlanDate] : [];
       const defaultIsMaintenance =
         defaultProjectId &&
         sortedMaintenanceProjects.some((m) => m.id === defaultProjectId);
@@ -112,8 +117,9 @@ export const TaskModal: React.FC<TaskModalProps> = ({
       setTitle('');
       setPriority('medium');
       setStatus('todo');
-      setPlanDate(today);
-      setDeadlineDate(addDaysISO(today, 2));
+      setPlanDates(initialPlanDates);
+      setPendingPlanDate('');
+      setDeadlineDate('');
       setNotes('');
       setSyncToGoogle(autoSyncDefault);
       setSyncToOutlook(autoSyncOutlookDefault);
@@ -135,6 +141,19 @@ export const TaskModal: React.FC<TaskModalProps> = ({
   if (!open) return null;
 
   const isMaintenanceSelected = projectSelection === MAINTENANCE_OPTION_VALUE;
+  const hasDeadline = isValidISODate(deadlineDate);
+
+  const handleAddPlanDate = () => {
+    if (!isValidISODate(pendingPlanDate)) return;
+    setPlanDates((prev) => normalizePlanDates([...prev, pendingPlanDate]));
+    setPendingPlanDate('');
+    setError('');
+  };
+
+  const handleRemovePlanDate = (dateToRemove: string) => {
+    setPlanDates((prev) => prev.filter((d) => d !== dateToRemove));
+    setError('');
+  };
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -150,12 +169,15 @@ export const TaskModal: React.FC<TaskModalProps> = ({
       setError('Task title is required.');
       return;
     }
-    if (!planDate || !deadlineDate) {
-      setError('Both planned date and deadline date are required.');
-      return;
-    }
-    if (deadlineDate < planDate) {
-      setError('Deadline date cannot be earlier than the planned date.');
+
+    const finalPlanDates = normalizePlanDates([
+      ...planDates,
+      ...(isValidISODate(pendingPlanDate) ? [pendingPlanDate] : []),
+    ]);
+    const finalDeadlineDate = isValidISODate(deadlineDate) ? deadlineDate.trim() : '';
+
+    if (finalDeadlineDate && finalPlanDates.some((d) => d > finalDeadlineDate)) {
+      setError('Deadline date cannot be earlier than a planned date.');
       return;
     }
 
@@ -166,8 +188,9 @@ export const TaskModal: React.FC<TaskModalProps> = ({
         title: title.trim(),
         priority,
         status,
-        planDate,
-        deadlineDate,
+        planDate: finalPlanDates[0] ?? '',
+        planDates: finalPlanDates,
+        deadlineDate: finalDeadlineDate,
         notes: notes.trim(),
         googleEventId: editingTask?.googleEventId,
         googleSyncedAt: editingTask?.googleSyncedAt,
@@ -177,8 +200,10 @@ export const TaskModal: React.FC<TaskModalProps> = ({
       },
       {
         existingTask: editingTask || undefined,
-        syncToGoogle: externalCalendarSyncEnabled && googleConnected && syncToGoogle,
-        syncToOutlook: externalCalendarSyncEnabled && outlookConnected && syncToOutlook,
+        syncToGoogle:
+          externalCalendarSyncEnabled && googleConnected && Boolean(finalDeadlineDate) && syncToGoogle,
+        syncToOutlook:
+          externalCalendarSyncEnabled && outlookConnected && Boolean(finalDeadlineDate) && syncToOutlook,
       }
     );
     onClose();
@@ -306,28 +331,108 @@ export const TaskModal: React.FC<TaskModalProps> = ({
             />
           </label>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <label className="block text-xs font-medium text-slate-700">
-              Date Planned To Do
-              <input
-                type="date"
-                value={planDate}
-                onChange={(e) => setPlanDate(e.target.value)}
-                className="mt-1.5 w-full rounded-md border border-slate-200 bg-white px-3 py-2 font-mono text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
-                required
-              />
-            </label>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-start">
+            <div className="space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <label
+                  htmlFor="task-modal-plan-date"
+                  className="text-xs font-medium text-slate-700"
+                >
+                  Date Planned To Do{' '}
+                  <span className="font-normal text-slate-400">(Optional)</span>
+                </label>
+                {planDates.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPlanDates([]);
+                      setPendingPlanDate('');
+                    }}
+                    className="text-[11px] font-medium text-slate-500 hover:text-red-600"
+                  >
+                    Clear all
+                  </button>
+                )}
+              </div>
 
-            <label className="block text-xs font-medium text-slate-700">
-              Deadline Date
+              <div className="flex items-center gap-1.5">
+                <input
+                  id="task-modal-plan-date"
+                  type="date"
+                  value={pendingPlanDate}
+                  onChange={(e) => setPendingPlanDate(e.target.value)}
+                  className="min-w-0 flex-1 rounded-md border border-slate-200 bg-white px-3 py-2 font-mono text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+                />
+                <button
+                  type="button"
+                  onClick={handleAddPlanDate}
+                  disabled={!isValidISODate(pendingPlanDate)}
+                  className="inline-flex shrink-0 items-center gap-1 rounded-md border border-slate-200 bg-slate-50 px-2.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-40"
+                  title="Add planned date"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  <span>Add</span>
+                </button>
+              </div>
+
+              {planDates.length > 0 ? (
+                <div className="flex flex-wrap gap-1.5">
+                  {planDates.map((d) => (
+                    <span
+                      key={d}
+                      className="inline-flex items-center gap-1 rounded-md border border-blue-200 bg-blue-50 px-2 py-1 font-mono text-[11px] font-medium text-blue-800"
+                    >
+                      <span>{formatShortDate(d)}</span>
+                      <button
+                        type="button"
+                        onClick={() => handleRemovePlanDate(d)}
+                        className="rounded text-blue-600 hover:bg-blue-100 hover:text-blue-900"
+                        aria-label={`Remove planned date ${d}`}
+                      >
+                        <X className="h-3 w-3" />
+                      </button>
+                    </span>
+                  ))}
+                </div>
+              ) : (
+                <p className="text-[11px] text-slate-400">
+                  Leave empty or add one or more dates.
+                </p>
+              )}
+            </div>
+
+            <div className="space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <label
+                  htmlFor="task-modal-deadline-date"
+                  className="text-xs font-medium text-slate-700"
+                >
+                  Deadline Date{' '}
+                  <span className="font-normal text-slate-400">(Optional)</span>
+                </label>
+                {deadlineDate && (
+                  <button
+                    type="button"
+                    onClick={() => setDeadlineDate('')}
+                    className="text-[11px] font-medium text-slate-500 hover:text-red-600"
+                  >
+                    Clear
+                  </button>
+                )}
+              </div>
               <input
+                id="task-modal-deadline-date"
                 type="date"
                 value={deadlineDate}
                 onChange={(e) => setDeadlineDate(e.target.value)}
-                className="mt-1.5 w-full rounded-md border border-slate-200 bg-white px-3 py-2 font-mono text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
-                required
+                className="w-full rounded-md border border-slate-200 bg-white px-3 py-2 font-mono text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
               />
-            </label>
+              {!deadlineDate && (
+                <p className="text-[11px] text-slate-400">
+                  Single optional target deadline date.
+                </p>
+              )}
+            </div>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -380,18 +485,20 @@ export const TaskModal: React.FC<TaskModalProps> = ({
                       Sync deadline to Google Calendar
                     </div>
                     <div className="text-slate-500">
-                      {googleConnected
-                        ? editingTask?.googleEventId
-                          ? 'Linked — editing will prompt before updating Google Calendar'
-                          : 'Creates an all-day deadline event with a 24h reminder'
-                        : 'Sign in with Google to enable Google Calendar sync'}
+                      {!googleConnected
+                        ? 'Sign in with Google to enable Google Calendar sync'
+                        : !hasDeadline
+                          ? 'Set a deadline date above to sync with Google Calendar'
+                          : editingTask?.googleEventId
+                            ? 'Linked — editing will prompt before updating Google Calendar'
+                            : 'Creates an all-day deadline event with a 24h reminder'}
                     </div>
                   </div>
                 </div>
                 <input
                   type="checkbox"
-                  checked={googleConnected && syncToGoogle}
-                  disabled={!googleConnected}
+                  checked={googleConnected && hasDeadline && syncToGoogle}
+                  disabled={!googleConnected || !hasDeadline}
                   onChange={(e) => setSyncToGoogle(e.target.checked)}
                   className="h-4 w-4 rounded border-slate-300 text-blue-600 focus:ring-blue-600 disabled:opacity-40"
                   aria-label="Sync deadline to Google Calendar"
@@ -406,18 +513,20 @@ export const TaskModal: React.FC<TaskModalProps> = ({
                       Sync deadline to Outlook Calendar
                     </div>
                     <div className="text-slate-500">
-                      {outlookConnected
-                        ? editingTask?.outlookEventId
-                          ? 'Linked — editing will prompt before updating Outlook Calendar'
-                          : 'Creates an all-day Outlook event with a 24h reminder'
-                        : 'Sign in with Outlook to enable Outlook Calendar sync'}
+                      {!outlookConnected
+                        ? 'Sign in with Outlook to enable Outlook Calendar sync'
+                        : !hasDeadline
+                          ? 'Set a deadline date above to sync with Outlook Calendar'
+                          : editingTask?.outlookEventId
+                            ? 'Linked — editing will prompt before updating Outlook Calendar'
+                            : 'Creates an all-day Outlook event with a 24h reminder'}
                     </div>
                   </div>
                 </div>
                 <input
                   type="checkbox"
-                  checked={outlookConnected && syncToOutlook}
-                  disabled={!outlookConnected}
+                  checked={outlookConnected && hasDeadline && syncToOutlook}
+                  disabled={!outlookConnected || !hasDeadline}
                   onChange={(e) => setSyncToOutlook(e.target.checked)}
                   className="h-4 w-4 rounded border-slate-300 text-blue-600 focus:ring-blue-600 disabled:opacity-40"
                   aria-label="Sync deadline to Outlook Calendar"

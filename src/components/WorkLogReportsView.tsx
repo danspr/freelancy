@@ -16,7 +16,6 @@ import {
   Task,
   WorkLog,
   WorkLogStatus,
-  WorkTrack,
 } from '../types';
 import {
   addDaysISO,
@@ -34,6 +33,7 @@ import {
 import {
   exportPeriodReportCSV,
   exportPeriodReportJSON,
+  ReportTrackFilter,
 } from '../utils/exportReports';
 import {
   getPlannedActivitiesForDate,
@@ -84,11 +84,10 @@ export const WorkLogReportsView: React.FC<WorkLogReportsViewProps> = ({
   const [formError, setFormError] = useState('');
 
   // Report generator state
-  const [reportStart, setReportStart] = useState(addDaysISO(today, -7));
-  const [reportEnd, setReportEnd] = useState(addDaysISO(today, 7));
-  const [reportTrackFilter, setReportTrackFilter] = useState<
-    'all' | WorkTrack | 'maintenance'
-  >('all');
+  const [reportStart, setReportStart] = useState(today);
+  const [reportEnd, setReportEnd] = useState(today);
+  const [reportTrackFilter, setReportTrackFilter] =
+    useState<ReportTrackFilter>('fulltime_maintenance');
   const [reportProjectId, setReportProjectId] = useState('all');
 
   const projectMap = useMemo(
@@ -127,7 +126,7 @@ export const WorkLogReportsView: React.FC<WorkLogReportsViewProps> = ({
     if (reportTrackFilter === 'maintenance') {
       return { fulltime: [], freelance: [], ordered: [] };
     }
-    if (reportTrackFilter === 'fulltime') {
+    if (reportTrackFilter === 'fulltime' || reportTrackFilter === 'fulltime_maintenance') {
       return { fulltime: groupedProjects.fulltime, freelance: [], ordered: groupedProjects.fulltime };
     }
     if (reportTrackFilter === 'freelance') {
@@ -148,7 +147,11 @@ export const WorkLogReportsView: React.FC<WorkLogReportsViewProps> = ({
     return new Set(
       projects
         .filter((p) => {
-          if (reportTrackFilter !== 'all' && p.track !== reportTrackFilter) return false;
+          if (reportTrackFilter === 'fulltime_maintenance') {
+            if (p.track !== 'fulltime') return false;
+          } else if (reportTrackFilter !== 'all' && p.track !== reportTrackFilter) {
+            return false;
+          }
           if (reportProjectId !== 'all' && p.id !== reportProjectId) return false;
           return true;
         })
@@ -176,7 +179,9 @@ export const WorkLogReportsView: React.FC<WorkLogReportsViewProps> = ({
           }
         } else if (l.maintenanceProjectId) {
           if (
-            (reportTrackFilter !== 'all' && reportTrackFilter !== 'maintenance') ||
+            (reportTrackFilter !== 'all' &&
+              reportTrackFilter !== 'maintenance' &&
+              reportTrackFilter !== 'fulltime_maintenance') ||
             !allowedReportMaintenanceIds.has(l.maintenanceProjectId)
           ) {
             return false;
@@ -274,8 +279,11 @@ export const WorkLogReportsView: React.FC<WorkLogReportsViewProps> = ({
     }
   };
 
-  const applyPreset = (preset: 'this_week' | 'next_14' | 'last_30') => {
-    if (preset === 'this_week') {
+  const applyPreset = (preset: 'today' | 'this_week' | 'next_14' | 'last_30') => {
+    if (preset === 'today') {
+      setReportStart(today);
+      setReportEnd(today);
+    } else if (preset === 'this_week') {
       setReportStart(addDaysISO(today, -6));
       setReportEnd(today);
     } else if (preset === 'next_14') {
@@ -607,6 +615,13 @@ export const WorkLogReportsView: React.FC<WorkLogReportsViewProps> = ({
                 <div className="flex flex-wrap items-center gap-1.5 text-xs">
                   <button
                     type="button"
+                    onClick={() => applyPreset('today')}
+                    className="min-h-[36px] sm:min-h-0 rounded border border-slate-200 bg-slate-50 px-3 sm:px-2.5 py-1 font-medium text-slate-700 hover:bg-slate-100 whitespace-nowrap"
+                  >
+                    Today
+                  </button>
+                  <button
+                    type="button"
                     onClick={() => applyPreset('this_week')}
                     className="min-h-[36px] sm:min-h-0 rounded border border-slate-200 bg-slate-50 px-3 sm:px-2.5 py-1 font-medium text-slate-700 hover:bg-slate-100 whitespace-nowrap"
                   >
@@ -655,15 +670,20 @@ export const WorkLogReportsView: React.FC<WorkLogReportsViewProps> = ({
                   <select
                     value={reportTrackFilter}
                     onChange={(e) => {
-                      const nextTrack = e.target.value as
-                        | 'all'
-                        | WorkTrack
-                        | 'maintenance';
+                      const nextTrack = e.target.value as ReportTrackFilter;
                       setReportTrackFilter(nextTrack);
                       if (nextTrack === 'maintenance') {
                         if (
                           reportProjectId !== 'all' &&
                           !maintenanceMap.has(reportProjectId)
+                        ) {
+                          setReportProjectId('all');
+                        }
+                      } else if (nextTrack === 'fulltime_maintenance') {
+                        if (
+                          reportProjectId !== 'all' &&
+                          !maintenanceMap.has(reportProjectId) &&
+                          projectMap.get(reportProjectId)?.track !== 'fulltime'
                         ) {
                           setReportProjectId('all');
                         }
@@ -677,10 +697,11 @@ export const WorkLogReportsView: React.FC<WorkLogReportsViewProps> = ({
                     }}
                     className="mt-1 w-full rounded-md border border-slate-200 bg-white px-3 py-1.5 text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
                   >
-                    <option value="all">All Tracks & Maintenance</option>
+                    <option value="all">All Track</option>
+                    <option value="fulltime_maintenance">Full-time & Maintenance</option>
                     <option value="fulltime">Full-time Only</option>
-                    <option value="freelance">Freelance Only</option>
                     <option value="maintenance">Maintenance Only</option>
+                    <option value="freelance">Freelance Only</option>
                   </select>
                 </label>
 
@@ -694,9 +715,11 @@ export const WorkLogReportsView: React.FC<WorkLogReportsViewProps> = ({
                     <option value="all">
                       {reportTrackFilter === 'all'
                         ? 'All Projects & Custom'
-                        : reportTrackFilter === 'maintenance'
-                          ? 'All Maintenance Projects'
-                          : `All ${trackLabel(reportTrackFilter)} Projects`}
+                        : reportTrackFilter === 'fulltime_maintenance'
+                          ? 'All Full-time & Maintenance'
+                          : reportTrackFilter === 'maintenance'
+                            ? 'All Maintenance Projects'
+                            : `All ${trackLabel(reportTrackFilter)} Projects`}
                     </option>
                     {reportSelectableMaintenanceProjects.length > 0 && (
                       <optgroup label="Maintenance Projects">
@@ -789,7 +812,9 @@ export const WorkLogReportsView: React.FC<WorkLogReportsViewProps> = ({
                     Daily Work Log Report
                   </h3>
                   <div className="text-xs text-slate-500 font-mono tabular-nums">
-                    {formatFullDate(reportStart)} — {formatFullDate(reportEnd)}
+                    {reportStart === reportEnd
+                      ? formatFullDate(reportStart)
+                      : `${formatFullDate(reportStart)} — ${formatFullDate(reportEnd)}`}
                   </div>
                 </div>
                 <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs font-mono tabular-nums text-slate-700">

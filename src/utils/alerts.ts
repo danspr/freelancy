@@ -7,7 +7,7 @@ import {
   Project,
   Task,
 } from '../types';
-import { diffDaysFromToday, formatCurrency, formatShortDate } from './format';
+import { diffDaysFromToday, formatCurrency, formatShortDate, isValidISODate } from './format';
 
 export function computeWorkspaceAlerts(
   projects: Project[],
@@ -23,7 +23,7 @@ export function computeWorkspaceAlerts(
 
   // 1. Deadline notifications (overdue & upcoming within lead days)
   for (const task of tasks) {
-    if (task.status === 'done') continue;
+    if (task.status === 'done' || !isValidISODate(task.deadlineDate)) continue;
     const project = projectMap.get(task.projectId);
     const mnt = task.maintenanceProjectId
       ? maintenanceMap.get(task.maintenanceProjectId)

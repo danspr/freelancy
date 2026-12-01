@@ -12,6 +12,8 @@ import {
   calculateEndTimeHHMM,
   formatCurrency,
   formatDuration,
+  getTaskPlanDates,
+  isValidISODate,
   priorityLabel,
   trackLabel,
 } from './format';
@@ -36,17 +38,27 @@ export function triggerFileDownload(content: string, filename: string, mimeType:
   URL.revokeObjectURL(url);
 }
 
+export type ReportTrackFilter =
+  | 'all'
+  | 'fulltime_maintenance'
+  | WorkTrack
+  | 'maintenance';
+
 export interface ReportFilterOptions {
   startDate: string;
   endDate: string;
-  trackFilter: 'all' | WorkTrack | 'maintenance';
+  trackFilter: ReportTrackFilter;
   projectId: string; // 'all' or specific project/maintenance id
 }
 
 function filterProjectsByReport(projects: Project[], filter: ReportFilterOptions): Project[] {
   if (filter.trackFilter === 'maintenance') return [];
   return projects.filter((p) => {
-    if (filter.trackFilter !== 'all' && p.track !== filter.trackFilter) return false;
+    if (filter.trackFilter === 'fulltime_maintenance') {
+      if (p.track !== 'fulltime') return false;
+    } else if (filter.trackFilter !== 'all' && p.track !== filter.trackFilter) {
+      return false;
+    }
     if (filter.projectId !== 'all' && p.id !== filter.projectId) return false;
     return true;
   });
@@ -73,7 +85,11 @@ function filterWorkLogsForReport(
           return false;
         }
       } else if (l.maintenanceProjectId) {
-        if (filter.trackFilter !== 'all' && filter.trackFilter !== 'maintenance') {
+        if (
+          filter.trackFilter !== 'all' &&
+          filter.trackFilter !== 'maintenance' &&
+          filter.trackFilter !== 'fulltime_maintenance'
+        ) {
           return false;
         }
         if (!allowedMaintenanceIds.has(l.maintenanceProjectId)) {
@@ -221,7 +237,7 @@ export function exportDeadlinesICS(
   ];
 
   for (const task of tasks) {
-    if (task.status === 'done') continue;
+    if (task.status === 'done' || !isValidISODate(task.deadlineDate)) continue;
     const proj = projectMap.get(task.projectId);
     const mnt = task.maintenanceProjectId
       ? maintenanceMap.get(task.maintenanceProjectId)
@@ -234,9 +250,10 @@ export function exportDeadlinesICS(
         ? `${mnt.code} ${mnt.name} (Maintenance)`
         : '';
     const summary = `[Deadline] ${task.title}${projectLabel ? ` (${projectLabel})` : ''}`;
-    const desc = `Priority: ${priorityLabel(task.priority)} | Planned: ${task.planDate}${
-      task.notes ? ` | ${task.notes}` : ''
-    }`;
+    const planDates = getTaskPlanDates(task);
+    const desc = `Priority: ${priorityLabel(task.priority)} | Planned: ${
+      planDates.length > 0 ? planDates.join(', ') : 'Unset'
+    }${task.notes ? ` | ${task.notes}` : ''}`;
 
     lines.push('BEGIN:VEVENT');
     lines.push(`UID:${task.id}@freelancy.app`);

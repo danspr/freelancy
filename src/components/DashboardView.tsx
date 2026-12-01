@@ -18,11 +18,15 @@ import {
   WorkspaceSection,
 } from '../types';
 import {
+  compareOptionalDateAsc,
   diffDaysFromToday,
   formatCurrency,
   formatRelativeDeadline,
   formatShortDate,
+  formatTaskPlanDates,
+  getTaskPlanDates,
   getTodayISO,
+  isValidISODate,
   priorityLabel,
   trackLabel,
 } from '../utils/format';
@@ -87,8 +91,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       (t.maintenanceProjectId ? true : visibleProjectIds.has(t.projectId))
   );
   const urgentOrDueSoonTasks = pendingTasks
-    .filter((t) => diffDaysFromToday(t.deadlineDate, today) <= 3)
-    .sort((a, b) => a.deadlineDate.localeCompare(b.deadlineDate));
+    .filter((t) => isValidISODate(t.deadlineDate) && diffDaysFromToday(t.deadlineDate, today) <= 3)
+    .sort((a, b) => compareOptionalDateAsc(a.deadlineDate, b.deadlineDate));
 
   const totalBudget = activeProjects.reduce((sum, p) => sum + p.budgetLimit, 0);
   const activeProjectIds = new Set(activeProjects.map((p) => p.id));
@@ -105,8 +109,12 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   }
 
   const upcomingTasks = [...pendingTasks]
-    .sort((a, b) => a.deadlineDate.localeCompare(b.deadlineDate))
+    .sort((a, b) => compareOptionalDateAsc(a.deadlineDate, b.deadlineDate))
     .slice(0, 8);
+
+  const plannedSoonTasks = pendingTasks
+    .filter((t) => getTaskPlanDates(t).some((d) => diffDaysFromToday(d, today) <= 1))
+    .sort((a, b) => compareOptionalDateAsc(getTaskPlanDates(a)[0], getTaskPlanDates(b)[0]));
 
   return (
     <div className="space-y-6">
@@ -457,7 +465,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                             </span>
                             <span aria-hidden="true">·</span>
                             <span className="font-mono tabular-nums">
-                              Plan {formatShortDate(task.planDate)}
+                              Plan {formatTaskPlanDates(getTaskPlanDates(task), 'Unset')}
                             </span>
                           </div>
                         </div>
@@ -477,6 +485,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                         </span>
 
                         {externalCalendarSyncEnabled &&
+                          isValidISODate(task.deadlineDate) &&
                           (task.googleEventId || task.outlookEventId ? (
                             <span className="text-xs font-medium text-emerald-700">Synced</span>
                           ) : (
@@ -520,43 +529,41 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             </p>
 
             <div className="mt-4 space-y-2.5">
-              {pendingTasks
-                .filter((t) => diffDaysFromToday(t.planDate, today) <= 1)
-                .slice(0, 5)
-                .map((task) => {
-                  const proj = task.projectId
-                    ? projectMap.get(task.projectId)
-                    : undefined;
-                  const mnt = task.maintenanceProjectId
-                    ? maintenanceMap.get(task.maintenanceProjectId)
-                    : undefined;
-                  return (
-                    <div
-                      key={task.id}
-                      className="flex items-start justify-between gap-3 rounded-md border border-slate-200 bg-slate-50 px-3 py-2.5"
-                    >
-                      <div className="min-w-0">
-                        <div className="text-xs font-medium text-slate-900 truncate">
-                          {task.title}
-                        </div>
-                        <div className="mt-0.5 text-[11px] text-slate-500">
-                          {proj
-                            ? proj.name
-                            : mnt
-                              ? `${mnt.code} · ${mnt.name} (Maintenance)`
-                              : 'Project'}{' '}
-                          · Plan {formatShortDate(task.planDate)}
-                        </div>
+              {plannedSoonTasks.slice(0, 5).map((task) => {
+                const proj = task.projectId
+                  ? projectMap.get(task.projectId)
+                  : undefined;
+                const mnt = task.maintenanceProjectId
+                  ? maintenanceMap.get(task.maintenanceProjectId)
+                  : undefined;
+                return (
+                  <div
+                    key={task.id}
+                    className="flex items-start justify-between gap-3 rounded-md border border-slate-200 bg-slate-50 px-3 py-2.5"
+                  >
+                    <div className="min-w-0">
+                      <div className="text-xs font-medium text-slate-900 truncate">
+                        {task.title}
                       </div>
-                      <span className="inline-flex items-center gap-1 font-mono text-[11px] text-slate-600 shrink-0 tabular-nums">
-                        <Clock className="h-3 w-3 text-slate-400" />
-                        {formatShortDate(task.deadlineDate)}
-                      </span>
+                      <div className="mt-0.5 text-[11px] text-slate-500">
+                        {proj
+                          ? proj.name
+                          : mnt
+                            ? `${mnt.code} · ${mnt.name} (Maintenance)`
+                            : 'Project'}{' '}
+                        · Plan {formatTaskPlanDates(getTaskPlanDates(task), 'Unset')}
+                      </div>
                     </div>
-                  );
-                })}
-              {pendingTasks.filter((t) => diffDaysFromToday(t.planDate, today) <= 1).length ===
-                0 && (
+                    <span className="inline-flex items-center gap-1 font-mono text-[11px] text-slate-600 shrink-0 tabular-nums">
+                      <Clock className="h-3 w-3 text-slate-400" />
+                      {isValidISODate(task.deadlineDate)
+                        ? formatShortDate(task.deadlineDate)
+                        : 'No due'}
+                    </span>
+                  </div>
+                );
+              })}
+              {plannedSoonTasks.length === 0 && (
                 <p className="text-xs text-slate-500">
                   Nothing planned for today or tomorrow. Schedule tasks from Projects or Calendar.
                 </p>

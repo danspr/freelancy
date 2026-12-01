@@ -25,8 +25,11 @@ import {
   formatDuration,
   formatFullDate,
   formatShortDate,
+  formatTaskPlanDates,
   formatTimeRange,
+  getTaskPlanDates,
   getTodayISO,
+  isValidISODate,
   priorityLabel,
   sortMaintenanceProjects,
   splitAndSortProjects,
@@ -168,7 +171,9 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
   }, [meetings, projectFilter]);
 
   const unsyncedCount = useMemo(() => {
-    const activeTasks = tasks.filter((t) => t.status !== 'done');
+    const activeTasks = tasks.filter(
+      (t) => t.status !== 'done' && isValidISODate(t.deadlineDate)
+    );
     const activeVisits = visits.filter((v) => v.status !== 'cancelled');
     const activeMeetings = meetings.filter((m) => m.status !== 'cancelled');
     if (googleConnected && outlookConnected) {
@@ -275,10 +280,12 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
     };
 
     for (const t of filteredTasks) {
-      if (showPlanned && t.planDate) {
-        ensure(t.planDate).planned.push(t);
+      if (showPlanned) {
+        for (const planISO of getTaskPlanDates(t)) {
+          ensure(planISO).planned.push(t);
+        }
       }
-      if (showDeadlines && t.deadlineDate) {
+      if (showDeadlines && isValidISODate(t.deadlineDate)) {
         ensure(t.deadlineDate).deadlines.push(t);
       }
     }
@@ -687,7 +694,11 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                     {plannedList.slice(0, 2).map((task) => (
                       <div
                         key={`plan_${task.id}`}
-                        className="truncate rounded bg-blue-50 px-1.5 py-0.5 text-[10px] font-medium text-blue-700"
+                        className={`truncate rounded px-1.5 py-0.5 text-[10px] font-medium ${
+                          task.status === 'done'
+                            ? 'bg-slate-100 text-slate-500 line-through'
+                            : 'bg-blue-50 text-blue-700'
+                        }`}
                       >
                         Plan: {task.title}
                       </div>
@@ -969,23 +980,37 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                     return (
                       <div
                         key={t.id}
-                        className="rounded-md border border-slate-200 bg-slate-50 p-3 space-y-1.5"
+                        className={`rounded-md border border-slate-200 p-3 space-y-1.5 ${
+                          t.status === 'done' ? 'bg-slate-50/70' : 'bg-slate-50'
+                        }`}
                       >
                         <div className="flex items-start justify-between gap-2">
                           <button
                             type="button"
                             onClick={() => onEditTask(t)}
-                            className="text-left text-xs font-semibold text-slate-900 hover:text-blue-600"
+                            className={`text-left text-xs font-semibold hover:text-blue-600 ${
+                              t.status === 'done'
+                                ? 'text-slate-500 line-through'
+                                : 'text-slate-900'
+                            }`}
                           >
                             {t.title}
                           </button>
-                          <span className="text-[11px] font-medium text-slate-500 shrink-0">
+                          <span
+                            className={`shrink-0 rounded border px-1.5 py-0.5 text-[10px] font-medium ${
+                              t.status === 'done'
+                                ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                                : t.status === 'in_progress'
+                                  ? 'border-blue-200 bg-blue-50 text-blue-700'
+                                  : 'border-slate-200 bg-white text-slate-600'
+                            }`}
+                          >
                             {taskStatusLabel(t.status)}
                           </span>
                         </div>
                         <div className="text-[11px] text-slate-500">
                           {label} · {priorityLabel(t.priority)} · Planned{' '}
-                          {formatShortDate(t.planDate)}
+                          {formatTaskPlanDates(getTaskPlanDates(t), 'Unset')}
                         </div>
                         {externalCalendarSyncEnabled && (
                           <div className="pt-1 flex flex-wrap items-center justify-between gap-2">
@@ -1048,11 +1073,39 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                         key={t.id}
                         type="button"
                         onClick={() => onEditTask(t)}
-                        className="w-full rounded-md border border-slate-200 bg-white p-3 text-left hover:bg-slate-50"
+                        className={`w-full rounded-md border border-slate-200 p-3 text-left transition-colors ${
+                          t.status === 'done'
+                            ? 'bg-slate-50/70 hover:bg-slate-100/70'
+                            : 'bg-white hover:bg-slate-50'
+                        }`}
                       >
-                        <div className="text-xs font-semibold text-slate-900">{t.title}</div>
-                        <div className="mt-0.5 text-[11px] text-slate-500">
-                          {label} · Deadline {formatShortDate(t.deadlineDate)}
+                        <div className="flex items-start justify-between gap-2">
+                          <span
+                            className={`text-xs font-semibold ${
+                              t.status === 'done'
+                                ? 'text-slate-500 line-through'
+                                : 'text-slate-900'
+                            }`}
+                          >
+                            {t.title}
+                          </span>
+                          <span
+                            className={`shrink-0 rounded border px-1.5 py-0.5 text-[10px] font-medium ${
+                              t.status === 'done'
+                                ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                                : t.status === 'in_progress'
+                                  ? 'border-blue-200 bg-blue-50 text-blue-700'
+                                  : 'border-slate-200 bg-slate-100 text-slate-600'
+                            }`}
+                          >
+                            {taskStatusLabel(t.status)}
+                          </span>
+                        </div>
+                        <div className="mt-1 text-[11px] text-slate-500">
+                          {label} · {priorityLabel(t.priority)} ·{' '}
+                          {isValidISODate(t.deadlineDate)
+                            ? `Deadline ${formatShortDate(t.deadlineDate)}`
+                            : 'No deadline'}
                         </div>
                       </button>
                     );

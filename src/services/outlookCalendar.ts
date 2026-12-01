@@ -7,7 +7,13 @@ import {
   Project,
   Task,
 } from '../types';
-import { addDaysISO, formatCurrency, priorityLabel, trackLabel } from '../utils/format';
+import {
+  addDaysISO,
+  formatCurrency,
+  getTaskPlanDates,
+  priorityLabel,
+  trackLabel,
+} from '../utils/format';
 import { getLocalSessionToken } from './localAuth';
 
 // Session token is held strictly in JS memory (never localStorage or sessionStorage)
@@ -144,10 +150,11 @@ function buildOutlookDeadlinePayload(
       ? ` — ${maintenanceProject.name}`
       : '';
   const subject = `[Deadline] ${task.title}${subjectSuffix}`;
+  const planDates = getTaskPlanDates(task);
   const lines = [
     `Project: ${projectLabel}`,
     `Priority: ${priorityLabel(task.priority)}`,
-    `Planned Do Date: ${task.planDate}`,
+    planDates.length > 0 ? `Planned Do Date(s): ${planDates.join(', ')}` : '',
     `Deadline Date: ${task.deadlineDate}`,
     task.notes ? `Notes: ${task.notes}` : '',
     'Synced from Freelancy Productivity Workspace',

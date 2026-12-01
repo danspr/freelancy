@@ -813,7 +813,7 @@ export default function App() {
 
   // Task CRUD + Google & Outlook Calendar Sync
   const syncCreateTaskToGoogle = async (task: Task) => {
-    if (!workspace.settings.externalCalendarSyncEnabled) return;
+    if (!workspace.settings.externalCalendarSyncEnabled || !task.deadlineDate) return;
     const token = getAccessToken();
     if (!token) return;
     const project = task.projectId
@@ -857,7 +857,7 @@ export default function App() {
   };
 
   const syncCreateTaskToOutlook = async (task: Task) => {
-    if (!workspace.settings.externalCalendarSyncEnabled) return;
+    if (!workspace.settings.externalCalendarSyncEnabled || !task.deadlineDate) return;
     const sessionToken = getOutlookSessionToken();
     if (!sessionToken) return;
     const project = task.projectId
@@ -932,93 +932,161 @@ export default function App() {
 
       // Google Calendar sync
       const googleAccess = getAccessToken();
-      if (options.syncToGoogle && googleAccess) {
-        if (updatedTask.googleEventId) {
+      if (googleAccess) {
+        if (!updatedTask.deadlineDate && updatedTask.googleEventId) {
           const eventId = updatedTask.googleEventId;
           enqueueCalendarConfirm({
-            type: 'update',
+            type: 'delete',
             provider: 'google',
             taskTitle: updatedTask.title,
             eventId,
-            description: `Update the existing Google Calendar deadline event to ${updatedTask.deadlineDate} for "${updatedTask.title}" (${projectLabel}).`,
+            description: `Deadline date was cleared for "${updatedTask.title}" (${projectLabel}). Remove the linked Google Calendar deadline event?`,
             onConfirm: async () => {
               try {
-                await updateDeadlineCalendarEvent(
-                  googleAccess,
-                  eventId,
-                  updatedTask,
-                  project,
-                  maintenanceProject
-                );
+                await deleteDeadlineCalendarEvent(googleAccess, eventId);
                 setWorkspace((prev) => ({
                   ...prev,
                   tasks: prev.tasks.map((t) =>
                     t.id === updatedTask.id
-                      ? { ...t, googleSyncedAt: new Date().toISOString() }
+                      ? { ...t, googleEventId: undefined, googleSyncedAt: undefined }
                       : t
                   ),
                 }));
                 setCalendarStatusMessage(
-                  `Updated Google Calendar event for "${updatedTask.title}".`
+                  `Removed Google Calendar event for "${updatedTask.title}".`
                 );
                 await fetchGoogleMonthEvents(googleAccess);
               } catch (err: unknown) {
-                const msg = err instanceof Error ? err.message : 'Update failed';
+                const msg = err instanceof Error ? err.message : 'Delete failed';
                 if (msg === 'GOOGLE_AUTH_EXPIRED') setGoogleToken(null);
-                setCalendarStatusMessage(`Google Calendar update error: ${msg}`);
+                setCalendarStatusMessage(`Google Calendar delete error: ${msg}`);
               }
             },
           });
-        } else {
-          void syncCreateTaskToGoogle(updatedTask);
+        } else if (options.syncToGoogle && updatedTask.deadlineDate) {
+          if (updatedTask.googleEventId) {
+            const eventId = updatedTask.googleEventId;
+            enqueueCalendarConfirm({
+              type: 'update',
+              provider: 'google',
+              taskTitle: updatedTask.title,
+              eventId,
+              description: `Update the existing Google Calendar deadline event to ${updatedTask.deadlineDate} for "${updatedTask.title}" (${projectLabel}).`,
+              onConfirm: async () => {
+                try {
+                  await updateDeadlineCalendarEvent(
+                    googleAccess,
+                    eventId,
+                    updatedTask,
+                    project,
+                    maintenanceProject
+                  );
+                  setWorkspace((prev) => ({
+                    ...prev,
+                    tasks: prev.tasks.map((t) =>
+                      t.id === updatedTask.id
+                        ? { ...t, googleSyncedAt: new Date().toISOString() }
+                        : t
+                    ),
+                  }));
+                  setCalendarStatusMessage(
+                    `Updated Google Calendar event for "${updatedTask.title}".`
+                  );
+                  await fetchGoogleMonthEvents(googleAccess);
+                } catch (err: unknown) {
+                  const msg = err instanceof Error ? err.message : 'Update failed';
+                  if (msg === 'GOOGLE_AUTH_EXPIRED') setGoogleToken(null);
+                  setCalendarStatusMessage(`Google Calendar update error: ${msg}`);
+                }
+              },
+            });
+          } else {
+            void syncCreateTaskToGoogle(updatedTask);
+          }
         }
       }
 
       // Outlook Calendar sync
       const outlookToken = getOutlookSessionToken();
-      if (options.syncToOutlook && outlookToken) {
-        if (updatedTask.outlookEventId) {
+      if (outlookToken) {
+        if (!updatedTask.deadlineDate && updatedTask.outlookEventId) {
           const eventId = updatedTask.outlookEventId;
           enqueueCalendarConfirm({
-            type: 'update',
+            type: 'delete',
             provider: 'outlook',
             taskTitle: updatedTask.title,
             eventId,
-            description: `Update the existing Outlook Calendar deadline event to ${updatedTask.deadlineDate} for "${updatedTask.title}" (${projectLabel}).`,
+            description: `Deadline date was cleared for "${updatedTask.title}" (${projectLabel}). Remove the linked Outlook Calendar deadline event?`,
             onConfirm: async () => {
               try {
-                await updateDeadlineOutlookEvent(
-                  outlookToken,
-                  eventId,
-                  updatedTask,
-                  project,
-                  maintenanceProject
-                );
+                await deleteOutlookEvent(outlookToken, eventId);
                 setWorkspace((prev) => ({
                   ...prev,
                   tasks: prev.tasks.map((t) =>
                     t.id === updatedTask.id
-                      ? { ...t, outlookSyncedAt: new Date().toISOString() }
+                      ? { ...t, outlookEventId: undefined, outlookSyncedAt: undefined }
                       : t
                   ),
                 }));
                 setCalendarStatusMessage(
-                  `Updated Outlook Calendar event for "${updatedTask.title}".`
+                  `Removed Outlook Calendar event for "${updatedTask.title}".`
                 );
                 await fetchOutlookMonthEvents(outlookToken);
               } catch (err: unknown) {
-                const msg = err instanceof Error ? err.message : 'Outlook update failed';
+                const msg = err instanceof Error ? err.message : 'Outlook delete failed';
                 if (msg === 'OUTLOOK_AUTH_EXPIRED') {
                   setOutlookSession(null, null);
                   setOutlookSessionToken(null);
                   setOutlookUser(null);
                 }
-                setCalendarStatusMessage(`Outlook Calendar update error: ${msg}`);
+                setCalendarStatusMessage(`Outlook Calendar delete error: ${msg}`);
               }
             },
           });
-        } else {
-          void syncCreateTaskToOutlook(updatedTask);
+        } else if (options.syncToOutlook && updatedTask.deadlineDate) {
+          if (updatedTask.outlookEventId) {
+            const eventId = updatedTask.outlookEventId;
+            enqueueCalendarConfirm({
+              type: 'update',
+              provider: 'outlook',
+              taskTitle: updatedTask.title,
+              eventId,
+              description: `Update the existing Outlook Calendar deadline event to ${updatedTask.deadlineDate} for "${updatedTask.title}" (${projectLabel}).`,
+              onConfirm: async () => {
+                try {
+                  await updateDeadlineOutlookEvent(
+                    outlookToken,
+                    eventId,
+                    updatedTask,
+                    project,
+                    maintenanceProject
+                  );
+                  setWorkspace((prev) => ({
+                    ...prev,
+                    tasks: prev.tasks.map((t) =>
+                      t.id === updatedTask.id
+                        ? { ...t, outlookSyncedAt: new Date().toISOString() }
+                        : t
+                    ),
+                  }));
+                  setCalendarStatusMessage(
+                    `Updated Outlook Calendar event for "${updatedTask.title}".`
+                  );
+                  await fetchOutlookMonthEvents(outlookToken);
+                } catch (err: unknown) {
+                  const msg = err instanceof Error ? err.message : 'Outlook update failed';
+                  if (msg === 'OUTLOOK_AUTH_EXPIRED') {
+                    setOutlookSession(null, null);
+                    setOutlookSessionToken(null);
+                    setOutlookUser(null);
+                  }
+                  setCalendarStatusMessage(`Outlook Calendar update error: ${msg}`);
+                }
+              },
+            });
+          } else {
+            void syncCreateTaskToOutlook(updatedTask);
+          }
         }
       }
     } else {
@@ -1034,6 +1102,7 @@ export default function App() {
       if (
         workspace.settings.externalCalendarSyncEnabled &&
         options.syncToGoogle &&
+        newTask.deadlineDate &&
         getAccessToken()
       ) {
         void syncCreateTaskToGoogle(newTask);
@@ -1041,6 +1110,7 @@ export default function App() {
       if (
         workspace.settings.externalCalendarSyncEnabled &&
         options.syncToOutlook &&
+        newTask.deadlineDate &&
         getOutlookSessionToken()
       ) {
         void syncCreateTaskToOutlook(newTask);
@@ -1182,11 +1252,28 @@ export default function App() {
 
   const handleQuickUpdateTask = (
     task: Task,
-    updates: Partial<Pick<Task, 'status' | 'priority' | 'planDate' | 'deadlineDate'>>
+    updates: Partial<Pick<Task, 'status' | 'priority' | 'planDate' | 'planDates' | 'deadlineDate'>>
   ) => {
     if (isReadOnly) return;
     const nextStatus = updates.status ?? task.status;
-    const nextPlanDate = updates.planDate ?? task.planDate;
+    let nextPlanDates = Array.isArray(task.planDates)
+      ? task.planDates
+      : task.planDate
+        ? [task.planDate]
+        : [];
+    if (updates.planDates !== undefined) {
+      nextPlanDates = Array.from(
+        new Set(
+          updates.planDates.filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d))
+        )
+      ).sort((a, b) => a.localeCompare(b));
+    } else if (updates.planDate !== undefined) {
+      nextPlanDates =
+        updates.planDate && /^\d{4}-\d{2}-\d{2}$/.test(updates.planDate)
+          ? [updates.planDate]
+          : [];
+    }
+    const nextPlanDate = nextPlanDates[0] ?? '';
     const nextDeadlineDate = updates.deadlineDate ?? task.deadlineDate;
     const deadlineChanged = nextDeadlineDate !== task.deadlineDate;
 
@@ -1194,6 +1281,7 @@ export default function App() {
       ...task,
       ...updates,
       planDate: nextPlanDate,
+      planDates: nextPlanDates,
       deadlineDate: nextDeadlineDate,
       completedAt:
         nextStatus === 'done' ? task.completedAt || getTodayISO() : undefined,
@@ -1221,89 +1309,161 @@ export default function App() {
       const googleAccess = getAccessToken();
       if (updatedTask.googleEventId && googleAccess) {
         const eventId = updatedTask.googleEventId;
-        enqueueCalendarConfirm({
-          type: 'update',
-          provider: 'google',
-          taskTitle: updatedTask.title,
-          eventId,
-          description: `Update the existing Google Calendar deadline event to ${updatedTask.deadlineDate} for "${updatedTask.title}" (${projectLabel}).`,
-          onConfirm: async () => {
-            try {
-              await updateDeadlineCalendarEvent(
-                googleAccess,
-                eventId,
-                updatedTask,
-                project,
-                maintenanceProject
-              );
-              setWorkspace((prev) => ({
-                ...prev,
-                tasks: prev.tasks.map((t) =>
-                  t.id === updatedTask.id
-                    ? { ...t, googleSyncedAt: new Date().toISOString() }
-                    : t
-                ),
-              }));
-              setCalendarStatusMessage(
-                `Updated Google Calendar event for "${updatedTask.title}".`
-              );
-              await fetchGoogleMonthEvents(googleAccess);
-            } catch (err: unknown) {
-              const msg = err instanceof Error ? err.message : 'Update failed';
-              if (msg === 'GOOGLE_AUTH_EXPIRED') setGoogleToken(null);
-              setCalendarStatusMessage(`Google Calendar update error: ${msg}`);
-            }
-          },
-        });
+        if (!updatedTask.deadlineDate) {
+          enqueueCalendarConfirm({
+            type: 'delete',
+            provider: 'google',
+            taskTitle: updatedTask.title,
+            eventId,
+            description: `Deadline date was cleared for "${updatedTask.title}" (${projectLabel}). Remove the linked Google Calendar deadline event?`,
+            onConfirm: async () => {
+              try {
+                await deleteDeadlineCalendarEvent(googleAccess, eventId);
+                setWorkspace((prev) => ({
+                  ...prev,
+                  tasks: prev.tasks.map((t) =>
+                    t.id === updatedTask.id
+                      ? { ...t, googleEventId: undefined, googleSyncedAt: undefined }
+                      : t
+                  ),
+                }));
+                setCalendarStatusMessage(
+                  `Removed Google Calendar event for "${updatedTask.title}".`
+                );
+                await fetchGoogleMonthEvents(googleAccess);
+              } catch (err: unknown) {
+                const msg = err instanceof Error ? err.message : 'Delete failed';
+                if (msg === 'GOOGLE_AUTH_EXPIRED') setGoogleToken(null);
+                setCalendarStatusMessage(`Google Calendar delete error: ${msg}`);
+              }
+            },
+          });
+        } else {
+          enqueueCalendarConfirm({
+            type: 'update',
+            provider: 'google',
+            taskTitle: updatedTask.title,
+            eventId,
+            description: `Update the existing Google Calendar deadline event to ${updatedTask.deadlineDate} for "${updatedTask.title}" (${projectLabel}).`,
+            onConfirm: async () => {
+              try {
+                await updateDeadlineCalendarEvent(
+                  googleAccess,
+                  eventId,
+                  updatedTask,
+                  project,
+                  maintenanceProject
+                );
+                setWorkspace((prev) => ({
+                  ...prev,
+                  tasks: prev.tasks.map((t) =>
+                    t.id === updatedTask.id
+                      ? { ...t, googleSyncedAt: new Date().toISOString() }
+                      : t
+                  ),
+                }));
+                setCalendarStatusMessage(
+                  `Updated Google Calendar event for "${updatedTask.title}".`
+                );
+                await fetchGoogleMonthEvents(googleAccess);
+              } catch (err: unknown) {
+                const msg = err instanceof Error ? err.message : 'Update failed';
+                if (msg === 'GOOGLE_AUTH_EXPIRED') setGoogleToken(null);
+                setCalendarStatusMessage(`Google Calendar update error: ${msg}`);
+              }
+            },
+          });
+        }
       }
 
       const outlookToken = getOutlookSessionToken();
       if (updatedTask.outlookEventId && outlookToken) {
         const eventId = updatedTask.outlookEventId;
-        enqueueCalendarConfirm({
-          type: 'update',
-          provider: 'outlook',
-          taskTitle: updatedTask.title,
-          eventId,
-          description: `Update the existing Outlook Calendar deadline event to ${updatedTask.deadlineDate} for "${updatedTask.title}" (${projectLabel}).`,
-          onConfirm: async () => {
-            try {
-              await updateDeadlineOutlookEvent(
-                outlookToken,
-                eventId,
-                updatedTask,
-                project,
-                maintenanceProject
-              );
-              setWorkspace((prev) => ({
-                ...prev,
-                tasks: prev.tasks.map((t) =>
-                  t.id === updatedTask.id
-                    ? { ...t, outlookSyncedAt: new Date().toISOString() }
-                    : t
-                ),
-              }));
-              setCalendarStatusMessage(
-                `Updated Outlook Calendar event for "${updatedTask.title}".`
-              );
-              await fetchOutlookMonthEvents(outlookToken);
-            } catch (err: unknown) {
-              const msg = err instanceof Error ? err.message : 'Outlook update failed';
-              if (msg === 'OUTLOOK_AUTH_EXPIRED') {
-                setOutlookSession(null, null);
-                setOutlookSessionToken(null);
-                setOutlookUser(null);
+        if (!updatedTask.deadlineDate) {
+          enqueueCalendarConfirm({
+            type: 'delete',
+            provider: 'outlook',
+            taskTitle: updatedTask.title,
+            eventId,
+            description: `Deadline date was cleared for "${updatedTask.title}" (${projectLabel}). Remove the linked Outlook Calendar deadline event?`,
+            onConfirm: async () => {
+              try {
+                await deleteOutlookEvent(outlookToken, eventId);
+                setWorkspace((prev) => ({
+                  ...prev,
+                  tasks: prev.tasks.map((t) =>
+                    t.id === updatedTask.id
+                      ? { ...t, outlookEventId: undefined, outlookSyncedAt: undefined }
+                      : t
+                  ),
+                }));
+                setCalendarStatusMessage(
+                  `Removed Outlook Calendar event for "${updatedTask.title}".`
+                );
+                await fetchOutlookMonthEvents(outlookToken);
+              } catch (err: unknown) {
+                const msg = err instanceof Error ? err.message : 'Outlook delete failed';
+                if (msg === 'OUTLOOK_AUTH_EXPIRED') {
+                  setOutlookSession(null, null);
+                  setOutlookSessionToken(null);
+                  setOutlookUser(null);
+                }
+                setCalendarStatusMessage(`Outlook Calendar delete error: ${msg}`);
               }
-              setCalendarStatusMessage(`Outlook Calendar update error: ${msg}`);
-            }
-          },
-        });
+            },
+          });
+        } else {
+          enqueueCalendarConfirm({
+            type: 'update',
+            provider: 'outlook',
+            taskTitle: updatedTask.title,
+            eventId,
+            description: `Update the existing Outlook Calendar deadline event to ${updatedTask.deadlineDate} for "${updatedTask.title}" (${projectLabel}).`,
+            onConfirm: async () => {
+              try {
+                await updateDeadlineOutlookEvent(
+                  outlookToken,
+                  eventId,
+                  updatedTask,
+                  project,
+                  maintenanceProject
+                );
+                setWorkspace((prev) => ({
+                  ...prev,
+                  tasks: prev.tasks.map((t) =>
+                    t.id === updatedTask.id
+                      ? { ...t, outlookSyncedAt: new Date().toISOString() }
+                      : t
+                  ),
+                }));
+                setCalendarStatusMessage(
+                  `Updated Outlook Calendar event for "${updatedTask.title}".`
+                );
+                await fetchOutlookMonthEvents(outlookToken);
+              } catch (err: unknown) {
+                const msg = err instanceof Error ? err.message : 'Outlook update failed';
+                if (msg === 'OUTLOOK_AUTH_EXPIRED') {
+                  setOutlookSession(null, null);
+                  setOutlookSessionToken(null);
+                  setOutlookUser(null);
+                }
+                setCalendarStatusMessage(`Outlook Calendar update error: ${msg}`);
+              }
+            },
+          });
+        }
       }
     }
   };
 
   const handleSyncSingleTask = (task: Task) => {
     if (isReadOnly || !workspace.settings.externalCalendarSyncEnabled) return;
+    if (!task.deadlineDate) {
+      setCalendarStatusMessage(
+        `Set a deadline date on "${task.title}" before syncing to Google Calendar.`
+      );
+      return;
+    }
     const token = getAccessToken();
     if (!token) {
       setCalendarStatusMessage(
@@ -1359,6 +1519,12 @@ export default function App() {
 
   const handleSyncSingleTaskOutlook = (task: Task) => {
     if (isReadOnly || !workspace.settings.externalCalendarSyncEnabled) return;
+    if (!task.deadlineDate) {
+      setCalendarStatusMessage(
+        `Set a deadline date on "${task.title}" before syncing to Outlook Calendar.`
+      );
+      return;
+    }
     const sessionToken = getOutlookSessionToken();
     if (!sessionToken) {
       setCalendarStatusMessage(
@@ -1449,7 +1615,7 @@ export default function App() {
     try {
       if (googleAccess) {
         const unsyncedGoogleTasks = workspace.tasks.filter(
-          (t) => t.status !== 'done' && !t.googleEventId
+          (t) => t.status !== 'done' && Boolean(t.deadlineDate) && !t.googleEventId
         );
         const unsyncedGoogleVisits = workspace.visits.filter(
           (v) => v.status !== 'cancelled' && !v.googleEventId
@@ -1502,7 +1668,7 @@ export default function App() {
 
       if (outlookToken) {
         const unsyncedOutlookTasks = workspace.tasks.filter(
-          (t) => t.status !== 'done' && !t.outlookEventId
+          (t) => t.status !== 'done' && Boolean(t.deadlineDate) && !t.outlookEventId
         );
         const unsyncedOutlookVisits = workspace.visits.filter(
           (v) => v.status !== 'cancelled' && !v.outlookEventId

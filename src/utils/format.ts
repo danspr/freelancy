@@ -18,7 +18,47 @@ export function addDaysISO(baseISO: string, days: number): string {
   return `${yy}-${mm}-${dd}`;
 }
 
+export function isValidISODate(value: unknown): value is string {
+  return typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value.trim());
+}
+
+export function normalizePlanDates(dates?: unknown): string[] {
+  if (!Array.isArray(dates)) return [];
+  const valid = dates
+    .filter((d): d is string => isValidISODate(d))
+    .map((d) => d.trim());
+  return Array.from(new Set(valid)).sort((a, b) => a.localeCompare(b));
+}
+
+export function getTaskPlanDates(task: {
+  planDate?: string;
+  planDates?: string[];
+}): string[] {
+  const fromArray = normalizePlanDates(task.planDates);
+  if (fromArray.length > 0) return fromArray;
+  return isValidISODate(task.planDate) ? [task.planDate.trim()] : [];
+}
+
+export function formatTaskPlanDates(dates: string[], emptyLabel = '—'): string {
+  if (dates.length === 0) return emptyLabel;
+  if (dates.length === 1) return formatShortDate(dates[0]);
+  if (dates.length === 2) {
+    return `${formatShortDate(dates[0])}, ${formatShortDate(dates[1])}`;
+  }
+  return `${formatShortDate(dates[0])} (+${dates.length - 1})`;
+}
+
+export function compareOptionalDateAsc(a?: string, b?: string): number {
+  const aOk = isValidISODate(a);
+  const bOk = isValidISODate(b);
+  if (!aOk && !bOk) return 0;
+  if (!aOk) return 1;
+  if (!bOk) return -1;
+  return a.trim().localeCompare(b.trim());
+}
+
 export function diffDaysFromToday(targetISO: string, todayISO = getTodayISO()): number {
+  if (!isValidISODate(targetISO) || !isValidISODate(todayISO)) return Number.NaN;
   const [ty, tm, td] = todayISO.split('-').map(Number);
   const [y, m, d] = targetISO.split('-').map(Number);
   const t1 = new Date(ty, tm - 1, td).getTime();
@@ -113,6 +153,9 @@ export function formatRelativeDeadline(deadlineISO: string): {
   label: string;
   tone: 'overdue' | 'soon' | 'normal';
 } {
+  if (!isValidISODate(deadlineISO)) {
+    return { label: 'No deadline', tone: 'normal' };
+  }
   const diff = diffDaysFromToday(deadlineISO);
   if (diff < 0) {
     const abs = Math.abs(diff);

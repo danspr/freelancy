@@ -55,8 +55,9 @@ export interface Task {
   notes: string;
   priority: PriorityLevel;
   status: TaskStatus;
-  planDate: string; // YYYY-MM-DD (Date planned to do)
-  deadlineDate: string; // YYYY-MM-DD (Deadline date)
+  planDate: string; // Primary/earliest YYYY-MM-DD (or "" when unset)
+  planDates?: string[]; // Optional multiple YYYY-MM-DD planned dates (sorted unique)
+  deadlineDate: string; // Optional YYYY-MM-DD deadline date (or "" when unset)
   googleEventId?: string;
   googleSyncedAt?: string;
   outlookEventId?: string;

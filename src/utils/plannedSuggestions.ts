@@ -6,7 +6,7 @@ import {
   Task,
   WorkLog,
 } from '../types';
-import { formatTimeRange } from './format';
+import { formatTimeRange, getTaskPlanDates, isValidISODate } from './format';
 
 export type PlannedSuggestionKind = 'task_plan' | 'task_due' | 'meeting' | 'visit';
 
@@ -129,7 +129,7 @@ export function getPlannedActivitiesForDate(params: {
 
   // 3. Tasks planned on selected date (active tasks first, completed planned tasks after)
   const plannedTasks = tasks
-    .filter((t) => t.planDate === date)
+    .filter((t) => getTaskPlanDates(t).includes(date))
     .slice()
     .sort((a, b) => Number(a.status === 'done') - Number(b.status === 'done'));
 
@@ -149,9 +149,13 @@ export function getPlannedActivitiesForDate(params: {
     });
   }
 
-  // 4. Open tasks whose deadline falls on selected date (not already listed under planDate)
+  // 4. Open tasks whose deadline falls on selected date (not already listed under planDates)
   const dueOnlyTasks = tasks.filter(
-    (t) => t.deadlineDate === date && t.planDate !== date && t.status !== 'done'
+    (t) =>
+      isValidISODate(t.deadlineDate) &&
+      t.deadlineDate === date &&
+      !getTaskPlanDates(t).includes(date) &&
+      t.status !== 'done'
   );
 
   for (const t of dueOnlyTasks) {

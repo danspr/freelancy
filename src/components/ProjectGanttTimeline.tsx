@@ -3,8 +3,11 @@ import { CalendarClock, Plus } from 'lucide-react';
 import { Project, Task } from '../types';
 import {
   addDaysISO,
+  compareOptionalDateAsc,
   diffDaysFromToday,
   formatShortDate,
+  formatTaskPlanDates,
+  getTaskPlanDates,
   getTodayISO,
   projectStatusLabel,
   taskStatusLabel,
@@ -30,6 +33,14 @@ function isISODate(value: string | undefined): value is string {
   return Boolean(value && /^\d{4}-\d{2}-\d{2}$/.test(value));
 }
 
+function getTaskScheduleDates(task: Task): string[] {
+  const planDates = getTaskPlanDates(task);
+  const all = isISODate(task.deadlineDate)
+    ? [...planDates, task.deadlineDate]
+    : [...planDates];
+  return Array.from(new Set(all)).sort((a, b) => a.localeCompare(b));
+}
+
 export const ProjectGanttTimeline: React.FC<ProjectGanttTimelineProps> = ({
   project,
   tasks,
@@ -43,11 +54,11 @@ export const ProjectGanttTimeline: React.FC<ProjectGanttTimelineProps> = ({
 
   const sequencedTasks = useMemo(() => {
     return [...tasks].sort((a, b) => {
-      const aPlan = isISODate(a.planDate) ? a.planDate : a.deadlineDate;
-      const bPlan = isISODate(b.planDate) ? b.planDate : b.deadlineDate;
-      const byPlan = aPlan.localeCompare(bPlan);
-      if (byPlan !== 0) return byPlan;
-      const byDeadline = a.deadlineDate.localeCompare(b.deadlineDate);
+      const aDates = getTaskScheduleDates(a);
+      const bDates = getTaskScheduleDates(b);
+      const byStart = compareOptionalDateAsc(aDates[0], bDates[0]);
+      if (byStart !== 0) return byStart;
+      const byDeadline = compareOptionalDateAsc(a.deadlineDate, b.deadlineDate);
       if (byDeadline !== 0) return byDeadline;
       return a.title.localeCompare(b.title);
     });
@@ -59,8 +70,7 @@ export const ProjectGanttTimeline: React.FC<ProjectGanttTimelineProps> = ({
     if (isISODate(project.targetEndDate)) candidates.push(project.targetEndDate);
 
     for (const t of sequencedTasks) {
-      if (isISODate(t.planDate)) candidates.push(t.planDate);
-      if (isISODate(t.deadlineDate)) candidates.push(t.deadlineDate);
+      candidates.push(...getTaskScheduleDates(t));
     }
 
     if (candidates.length === 0) {
@@ -308,21 +318,31 @@ export const ProjectGanttTimeline: React.FC<ProjectGanttTimelineProps> = ({
             {/* Task Sequence Rows */}
             <div className="divide-y divide-slate-100">
               {sequencedTasks.map((task, idx) => {
-                const startISO = isISODate(task.planDate) ? task.planDate : task.deadlineDate;
-                const endISO = isISODate(task.deadlineDate) ? task.deadlineDate : startISO;
-                const normStart = startISO <= endISO ? startISO : endISO;
-                const normEnd = endISO >= startISO ? endISO : startISO;
+                const scheduleDates = getTaskScheduleDates(task);
+                const planDates = getTaskPlanDates(task);
+                const hasSchedule = scheduleDates.length > 0;
+                const normStart = hasSchedule ? scheduleDates[0] : '';
+                const normEnd = hasSchedule ? scheduleDates[scheduleDates.length - 1] : '';
 
-                const offsetDays = diffDaysFromToday(normStart, timelineData.rangeStart);
-                const durationDays = Math.max(1, diffDaysFromToday(normEnd, normStart) + 1);
-                const leftPct = Math.max(0, (offsetDays / timelineData.totalDays) * 100);
-                const widthPct = Math.max(
-                  (durationDays / timelineData.totalDays) * 100,
-                  (1 / timelineData.totalDays) * 100
-                );
+                const offsetDays = hasSchedule
+                  ? diffDaysFromToday(normStart, timelineData.rangeStart)
+                  : 0;
+                const durationDays = hasSchedule
+                  ? Math.max(1, diffDaysFromToday(normEnd, normStart) + 1)
+                  : 0;
+                const leftPct = hasSchedule
+                  ? Math.max(0, (offsetDays / timelineData.totalDays) * 100)
+                  : 0;
+                const widthPct = hasSchedule
+                  ? Math.max(
+                      (durationDays / timelineData.totalDays) * 100,
+                      (1 / timelineData.totalDays) * 100
+                    )
+                  : 0;
 
                 const isDone = task.status === 'done';
-                const isOverdue = !isDone && normEnd < todayISO;
+                const isOverdue =
+                  !isDone && isISODate(task.deadlineDate) && task.deadlineDate < todayISO;
                 const barTone = isDone
                   ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
                   : isOverdue
@@ -332,6 +352,13 @@ export const ProjectGanttTimeline: React.FC<ProjectGanttTimelineProps> = ({
                       : 'bg-slate-700 hover:bg-slate-800 text-white';
 
                 const statusText = isOverdue ? 'Overdue' : taskStatusLabel(task.status);
+                const subtitleDates = hasSchedule
+                  ? `${formatTaskPlanDates(planDates, 'No plan')} → ${
+                      isISODate(task.deadlineDate)
+                        ? formatShortDate(task.deadlineDate)
+                        : 'No deadline'
+                    }`
+                  : 'Unscheduled';
 
                 return (
                   <div key={task.id} className="flex hover:bg-slate-50/70 transition-colors">
@@ -353,9 +380,7 @@ export const ProjectGanttTimeline: React.FC<ProjectGanttTimelineProps> = ({
                           {task.title}
                         </div>
                         <div className="mt-0.5 flex items-center gap-1.5 font-mono text-[10px] text-slate-500 tabular-nums truncate">
-                          <span>
-                            {formatShortDate(normStart)} → {formatShortDate(normEnd)}
-                          </span>
+                          <span>{subtitleDates}</span>
                           <span aria-hidden="true">·</span>
                           <span
                             className={
@@ -416,21 +441,33 @@ export const ProjectGanttTimeline: React.FC<ProjectGanttTimelineProps> = ({
                       )}
 
                       {/* Task Bar */}
-                      <button
-                        type="button"
-                        onClick={() => onEditTask(task)}
-                        style={{
-                          left: `${leftPct}%`,
-                          width: `${widthPct}%`,
-                        }}
-                        title={`${task.title} | Plan: ${formatShortDate(normStart)} → Deadline: ${formatShortDate(normEnd)} (${durationDays}d) · ${statusText}`}
-                        className={`absolute z-20 h-6 rounded px-2 flex items-center justify-between gap-1.5 text-[11px] font-medium transition-colors shadow-2xs overflow-hidden ${barTone}`}
-                      >
-                        <span className="truncate">{task.title}</span>
-                        <span className="font-mono text-[10px] opacity-90 tabular-nums shrink-0">
-                          {durationDays}d
+                      {hasSchedule ? (
+                        <button
+                          type="button"
+                          onClick={() => onEditTask(task)}
+                          style={{
+                            left: `${leftPct}%`,
+                            width: `${widthPct}%`,
+                          }}
+                          title={`${task.title} | Plan: ${
+                            planDates.length > 0 ? planDates.map(formatShortDate).join(', ') : 'None'
+                          } | Deadline: ${
+                            isISODate(task.deadlineDate)
+                              ? formatShortDate(task.deadlineDate)
+                              : 'None'
+                          } (${durationDays}d) · ${statusText}`}
+                          className={`absolute z-20 h-6 rounded px-2 flex items-center justify-between gap-1.5 text-[11px] font-medium transition-colors shadow-2xs overflow-hidden ${barTone}`}
+                        >
+                          <span className="truncate">{task.title}</span>
+                          <span className="font-mono text-[10px] opacity-90 tabular-nums shrink-0">
+                            {durationDays}d
+                          </span>
+                        </button>
+                      ) : (
+                        <span className="relative z-20 ml-3 rounded border border-dashed border-slate-200 bg-slate-50 px-2 py-0.5 text-[10px] text-slate-400">
+                          No schedule dates
                         </span>
-                      </button>
+                      )}
                     </div>
                   </div>
                 );

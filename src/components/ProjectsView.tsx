@@ -31,12 +31,16 @@ import {
   WorkTrack,
 } from '../types';
 import {
+  compareOptionalDateAsc,
   formatCurrency,
   formatDuration,
   formatFullDate,
   formatRelativeDeadline,
   formatShortDate,
+  formatTaskPlanDates,
   formatTimeRange,
+  getTaskPlanDates,
+  isValidISODate,
   priorityLabel,
   projectStatusLabel,
   splitAndSortProjects,
@@ -187,7 +191,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
       .sort((a, b) => {
         if (a.status === 'done' && b.status !== 'done') return 1;
         if (a.status !== 'done' && b.status === 'done') return -1;
-        return a.deadlineDate.localeCompare(b.deadlineDate);
+        return compareOptionalDateAsc(a.deadlineDate, b.deadlineDate);
       });
   }, [tasks, activeProject]);
 
@@ -916,8 +920,10 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                                     </span>
                                     <span aria-hidden="true">·</span>
                                     <span className="font-mono tabular-nums">
-                                      Plan {formatShortDate(task.planDate)} → Due{' '}
-                                      {formatShortDate(task.deadlineDate)}
+                                      Plan {formatTaskPlanDates(getTaskPlanDates(task), 'Unset')} →{' '}
+                                      {isValidISODate(task.deadlineDate)
+                                        ? `Due ${formatShortDate(task.deadlineDate)}`
+                                        : 'No deadline'}
                                     </span>
                                   </div>
                                 </div>
@@ -938,7 +944,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                                   </span>
                                 )}
                                 <div className="flex items-center gap-1.5">
-                                  {externalCalendarSyncEnabled && (
+                                  {externalCalendarSyncEnabled && isValidISODate(task.deadlineDate) && (
                                     <button
                                       type="button"
                                       onClick={() => onSyncTaskCalendar(task)}

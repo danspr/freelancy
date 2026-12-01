@@ -3,8 +3,11 @@ import { ChartGantt, Lock, X } from 'lucide-react';
 import { Project, Task, WorkTrack } from '../types';
 import {
   addDaysISO,
+  compareOptionalDateAsc,
   diffDaysFromToday,
   formatShortDate,
+  formatTaskPlanDates,
+  getTaskPlanDates,
   getTodayISO,
   taskStatusLabel,
   trackLabel,
@@ -26,6 +29,14 @@ interface GlobalProjectsGanttModalProps {
 
 function isISODate(value: string | undefined): value is string {
   return Boolean(value && /^\d{4}-\d{2}-\d{2}$/.test(value));
+}
+
+function getTaskScheduleDates(task: Task): string[] {
+  const planDates = getTaskPlanDates(task);
+  const all = isISODate(task.deadlineDate)
+    ? [...planDates, task.deadlineDate]
+    : [...planDates];
+  return Array.from(new Set(all)).sort((a, b) => a.localeCompare(b));
 }
 
 export const GlobalProjectsGanttModal: React.FC<GlobalProjectsGanttModalProps> = ({
@@ -77,11 +88,11 @@ export const GlobalProjectsGanttModal: React.FC<GlobalProjectsGanttModalProps> =
 
     for (const [, list] of map) {
       list.sort((a, b) => {
-        const aStart = isISODate(a.planDate) ? a.planDate : a.deadlineDate;
-        const bStart = isISODate(b.planDate) ? b.planDate : b.deadlineDate;
-        const byStart = aStart.localeCompare(bStart);
+        const aDates = getTaskScheduleDates(a);
+        const bDates = getTaskScheduleDates(b);
+        const byStart = compareOptionalDateAsc(aDates[0], bDates[0]);
         if (byStart !== 0) return byStart;
-        const byDeadline = a.deadlineDate.localeCompare(b.deadlineDate);
+        const byDeadline = compareOptionalDateAsc(a.deadlineDate, b.deadlineDate);
         if (byDeadline !== 0) return byDeadline;
         return a.title.localeCompare(b.title);
       });
@@ -111,8 +122,7 @@ export const GlobalProjectsGanttModal: React.FC<GlobalProjectsGanttModalProps> =
       if (isISODate(project.targetEndDate)) candidates.push(project.targetEndDate);
     }
     for (const task of combinedTasks) {
-      if (isISODate(task.planDate)) candidates.push(task.planDate);
-      if (isISODate(task.deadlineDate)) candidates.push(task.deadlineDate);
+      candidates.push(...getTaskScheduleDates(task));
     }
 
     if (candidates.length === 0) {
@@ -467,31 +477,38 @@ export const GlobalProjectsGanttModal: React.FC<GlobalProjectsGanttModalProps> =
                           </div>
                         ) : (
                           projectTasks.map((task, idx) => {
-                            const rawStart = isISODate(task.planDate)
-                              ? task.planDate
-                              : task.deadlineDate;
-                            const rawEnd = isISODate(task.deadlineDate)
-                              ? task.deadlineDate
-                              : rawStart;
-                            const normStart = rawStart <= rawEnd ? rawStart : rawEnd;
-                            const normEnd = rawEnd >= rawStart ? rawEnd : rawStart;
+                            const scheduleDates = getTaskScheduleDates(task);
+                            const planDates = getTaskPlanDates(task);
+                            const hasSchedule = scheduleDates.length > 0;
+                            const normStart = hasSchedule ? scheduleDates[0] : '';
+                            const normEnd = hasSchedule
+                              ? scheduleDates[scheduleDates.length - 1]
+                              : '';
 
-                            const offsetDays = Math.max(
-                              0,
-                              diffDaysFromToday(normStart, timelineBounds.rangeStart)
-                            );
-                            const durationDays = Math.max(
-                              1,
-                              diffDaysFromToday(normEnd, normStart) + 1
-                            );
-                            const leftPct = (offsetDays / timelineBounds.totalDays) * 100;
-                            const widthPct = Math.max(
-                              (durationDays / timelineBounds.totalDays) * 100,
-                              (1 / timelineBounds.totalDays) * 100
-                            );
+                            const offsetDays = hasSchedule
+                              ? Math.max(
+                                  0,
+                                  diffDaysFromToday(normStart, timelineBounds.rangeStart)
+                                )
+                              : 0;
+                            const durationDays = hasSchedule
+                              ? Math.max(1, diffDaysFromToday(normEnd, normStart) + 1)
+                              : 0;
+                            const leftPct = hasSchedule
+                              ? (offsetDays / timelineBounds.totalDays) * 100
+                              : 0;
+                            const widthPct = hasSchedule
+                              ? Math.max(
+                                  (durationDays / timelineBounds.totalDays) * 100,
+                                  (1 / timelineBounds.totalDays) * 100
+                                )
+                              : 0;
 
                             const isDone = task.status === 'done';
-                            const isOverdue = !isDone && normEnd < todayISO;
+                            const isOverdue =
+                              !isDone &&
+                              isISODate(task.deadlineDate) &&
+                              task.deadlineDate < todayISO;
                             const barTone = isDone
                               ? 'bg-emerald-600 text-white'
                               : isOverdue
@@ -503,6 +520,13 @@ export const GlobalProjectsGanttModal: React.FC<GlobalProjectsGanttModalProps> =
                             const statusText = isOverdue
                               ? 'Overdue'
                               : taskStatusLabel(task.status);
+                            const subtitleDates = hasSchedule
+                              ? `${formatTaskPlanDates(planDates, 'No plan')} → ${
+                                  isISODate(task.deadlineDate)
+                                    ? formatShortDate(task.deadlineDate)
+                                    : 'No deadline'
+                                }`
+                              : 'Unscheduled';
 
                             return (
                               <div key={task.id} className="flex bg-white">
@@ -519,9 +543,7 @@ export const GlobalProjectsGanttModal: React.FC<GlobalProjectsGanttModalProps> =
                                       {task.title}
                                     </div>
                                     <div className="mt-0.5 flex items-center gap-1.5 font-mono text-[10px] text-slate-500 tabular-nums truncate">
-                                      <span>
-                                        {formatShortDate(normStart)} → {formatShortDate(normEnd)}
-                                      </span>
+                                      <span>{subtitleDates}</span>
                                       <span aria-hidden="true">·</span>
                                       <span
                                         className={
@@ -581,19 +603,33 @@ export const GlobalProjectsGanttModal: React.FC<GlobalProjectsGanttModalProps> =
                                     />
                                   )}
 
-                                  <div
-                                    style={{
-                                      left: `${leftPct}%`,
-                                      width: `${widthPct}%`,
-                                    }}
-                                    title={`${project.code} · ${task.title} | ${formatShortDate(normStart)} → ${formatShortDate(normEnd)} (${durationDays}d) · ${statusText}`}
-                                    className={`absolute z-10 h-5 rounded px-2 flex items-center justify-between gap-1 text-[10px] font-medium overflow-hidden select-none ${barTone}`}
-                                  >
-                                    <span className="truncate">{task.title}</span>
-                                    <span className="font-mono text-[9px] opacity-90 tabular-nums shrink-0">
-                                      {durationDays}d
+                                  {hasSchedule ? (
+                                    <div
+                                      style={{
+                                        left: `${leftPct}%`,
+                                        width: `${widthPct}%`,
+                                      }}
+                                      title={`${project.code} · ${task.title} | Plan: ${
+                                        planDates.length > 0
+                                          ? planDates.map(formatShortDate).join(', ')
+                                          : 'None'
+                                      } | Deadline: ${
+                                        isISODate(task.deadlineDate)
+                                          ? formatShortDate(task.deadlineDate)
+                                          : 'None'
+                                      } (${durationDays}d) · ${statusText}`}
+                                      className={`absolute z-10 h-5 rounded px-2 flex items-center justify-between gap-1 text-[10px] font-medium overflow-hidden select-none ${barTone}`}
+                                    >
+                                      <span className="truncate">{task.title}</span>
+                                      <span className="font-mono text-[9px] opacity-90 tabular-nums shrink-0">
+                                        {durationDays}d
+                                      </span>
+                                    </div>
+                                  ) : (
+                                    <span className="relative z-10 ml-3 rounded border border-dashed border-slate-200 bg-slate-50 px-2 py-0.5 text-[10px] text-slate-400">
+                                      No schedule dates
                                     </span>
-                                  </div>
+                                  )}
                                 </div>
                               </div>
                             );

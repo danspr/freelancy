@@ -22,11 +22,15 @@ import {
   WorkTrack,
 } from '../types';
 import {
-  addDaysISO,
+  compareOptionalDateAsc,
   diffDaysFromToday,
   formatRelativeDeadline,
   formatShortDate,
+  formatTaskPlanDates,
+  getTaskPlanDates,
   getTodayISO,
+  isValidISODate,
+  normalizePlanDates,
   priorityLabel,
   sortMaintenanceProjects,
   splitAndSortProjects,
@@ -47,7 +51,7 @@ interface TasksViewProps {
   onDeleteTask: (task: Task) => void;
   onQuickUpdateTask: (
     task: Task,
-    updates: Partial<Pick<Task, 'status' | 'priority' | 'planDate' | 'deadlineDate'>>
+    updates: Partial<Pick<Task, 'status' | 'priority' | 'planDate' | 'planDates' | 'deadlineDate'>>
   ) => void;
   onSyncTaskCalendar: (task: Task) => void;
   onSelectProject: (projectId: string) => void;
@@ -125,8 +129,9 @@ export const TasksView: React.FC<TasksViewProps> = ({
   const [qaProjectId, setQaProjectId] = useState('');
   const [qaMaintenanceProjectId, setQaMaintenanceProjectId] = useState('');
   const [qaTitle, setQaTitle] = useState('');
-  const [qaPlanDate, setQaPlanDate] = useState(todayISO);
-  const [qaDeadlineDate, setQaDeadlineDate] = useState(addDaysISO(todayISO, 2));
+  const [qaPlanDates, setQaPlanDates] = useState<string[]>([]);
+  const [qaPendingPlanDate, setQaPendingPlanDate] = useState('');
+  const [qaDeadlineDate, setQaDeadlineDate] = useState('');
   const [qaPriority, setQaPriority] = useState<PriorityLevel>('medium');
   const [qaStatus, setQaStatus] = useState<TaskStatus>('todo');
   const [qaError, setQaError] = useState('');
@@ -149,12 +154,20 @@ export const TasksView: React.FC<TasksViewProps> = ({
         : sortedMaintenanceProjects[0]?.id ?? ''
     );
     setQaTitle('');
-    setQaPlanDate(todayISO);
-    setQaDeadlineDate(addDaysISO(todayISO, 2));
+    setQaPlanDates([]);
+    setQaPendingPlanDate('');
+    setQaDeadlineDate('');
     setQaPriority('medium');
     setQaStatus('todo');
     setQaError('');
     setQuickAddOpen(true);
+  };
+
+  const handleAddQuickPlanDate = () => {
+    if (!isValidISODate(qaPendingPlanDate)) return;
+    setQaPlanDates((prev) => normalizePlanDates([...prev, qaPendingPlanDate]));
+    setQaPendingPlanDate('');
+    setQaError('');
   };
 
   const handleQuickAddSubmit = (e: React.FormEvent) => {
@@ -173,12 +186,15 @@ export const TasksView: React.FC<TasksViewProps> = ({
       setQaError('Task title is required.');
       return;
     }
-    if (!qaPlanDate || !qaDeadlineDate) {
-      setQaError('Both plan date and deadline date are required.');
-      return;
-    }
-    if (qaDeadlineDate < qaPlanDate) {
-      setQaError('Deadline date cannot be earlier than the plan date.');
+
+    const finalPlanDates = normalizePlanDates([
+      ...qaPlanDates,
+      ...(isValidISODate(qaPendingPlanDate) ? [qaPendingPlanDate] : []),
+    ]);
+    const finalDeadlineDate = isValidISODate(qaDeadlineDate) ? qaDeadlineDate.trim() : '';
+
+    if (finalDeadlineDate && finalPlanDates.some((d) => d > finalDeadlineDate)) {
+      setQaError('Deadline date cannot be earlier than a planned date.');
       return;
     }
 
@@ -189,41 +205,72 @@ export const TasksView: React.FC<TasksViewProps> = ({
       notes: '',
       priority: qaPriority,
       status: qaStatus,
-      planDate: qaPlanDate,
-      deadlineDate: qaDeadlineDate,
+      planDate: finalPlanDates[0] ?? '',
+      planDates: finalPlanDates,
+      deadlineDate: finalDeadlineDate,
       completedAt: qaStatus === 'done' ? todayISO : undefined,
     });
 
     setQaTitle('');
+    setQaPlanDates([]);
+    setQaPendingPlanDate('');
+    setQaDeadlineDate('');
     setQaError('');
     setQuickAddOpen(false);
   };
 
-  const handleInlinePlanDateChange = (task: Task, nextPlanDate: string) => {
-    if (isReadOnly || !nextPlanDate) return;
-    if (nextPlanDate > task.deadlineDate) {
+  const handleAddInlinePlanDate = (task: Task, nextPlanDate: string) => {
+    if (isReadOnly || !isValidISODate(nextPlanDate)) return;
+    const nextPlanDates = normalizePlanDates([...getTaskPlanDates(task), nextPlanDate]);
+    if (isValidISODate(task.deadlineDate) && nextPlanDate > task.deadlineDate) {
       onQuickUpdateTask(task, {
-        planDate: nextPlanDate,
+        planDates: nextPlanDates,
+        planDate: nextPlanDates[0] ?? '',
         deadlineDate: nextPlanDate,
       });
       setDateNotice(
-        `Aligned "${task.title}" deadline to ${nextPlanDate} so it stays on or after the plan date.`
+        `Aligned "${task.title}" deadline to ${nextPlanDate} so it stays on or after the planned date.`
       );
       return;
     }
     setDateNotice(null);
-    onQuickUpdateTask(task, { planDate: nextPlanDate });
+    onQuickUpdateTask(task, {
+      planDates: nextPlanDates,
+      planDate: nextPlanDates[0] ?? '',
+    });
+  };
+
+  const handleRemoveInlinePlanDate = (task: Task, dateToRemove: string) => {
+    if (isReadOnly) return;
+    const nextPlanDates = getTaskPlanDates(task).filter((d) => d !== dateToRemove);
+    setDateNotice(null);
+    onQuickUpdateTask(task, {
+      planDates: nextPlanDates,
+      planDate: nextPlanDates[0] ?? '',
+    });
   };
 
   const handleInlineDeadlineChange = (task: Task, nextDeadlineDate: string) => {
-    if (isReadOnly || !nextDeadlineDate) return;
-    if (nextDeadlineDate < task.planDate) {
+    if (isReadOnly) return;
+    if (!nextDeadlineDate) {
+      setDateNotice(null);
+      onQuickUpdateTask(task, { deadlineDate: '' });
+      return;
+    }
+    if (!isValidISODate(nextDeadlineDate)) return;
+
+    const currentPlanDates = getTaskPlanDates(task);
+    if (currentPlanDates.some((d) => d > nextDeadlineDate)) {
+      const clampedPlanDates = normalizePlanDates(
+        currentPlanDates.map((d) => (d > nextDeadlineDate ? nextDeadlineDate : d))
+      );
       onQuickUpdateTask(task, {
-        planDate: nextDeadlineDate,
+        planDates: clampedPlanDates,
+        planDate: clampedPlanDates[0] ?? '',
         deadlineDate: nextDeadlineDate,
       });
       setDateNotice(
-        `Aligned "${task.title}" plan date to ${nextDeadlineDate} to match the earlier deadline.`
+        `Aligned "${task.title}" planned dates to ${nextDeadlineDate} to match the earlier deadline.`
       );
       return;
     }
@@ -268,10 +315,10 @@ export const TasksView: React.FC<TasksViewProps> = ({
     const inProgress = scopedTasksBase.filter((t) => t.status === 'in_progress').length;
     const todo = scopedTasksBase.filter((t) => t.status === 'todo').length;
     const overdue = scopedTasksBase.filter(
-      (t) => t.status !== 'done' && t.deadlineDate < todayISO
+      (t) => t.status !== 'done' && isValidISODate(t.deadlineDate) && t.deadlineDate < todayISO
     ).length;
     const dueSoon = scopedTasksBase.filter((t) => {
-      if (t.status === 'done') return false;
+      if (t.status === 'done' || !isValidISODate(t.deadlineDate)) return false;
       const diff = diffDaysFromToday(t.deadlineDate, todayISO);
       return diff >= 0 && diff <= deadlineLeadDays;
     }).length;
@@ -283,9 +330,10 @@ export const TasksView: React.FC<TasksViewProps> = ({
     const q = search.trim().toLowerCase();
     const list = scopedTasksBase.filter((task) => {
       const isDone = task.status === 'done';
-      const isOverdue = !isDone && task.deadlineDate < todayISO;
-      const diff = diffDaysFromToday(task.deadlineDate, todayISO);
-      const isDueSoon = !isDone && diff >= 0 && diff <= deadlineLeadDays;
+      const hasDeadline = isValidISODate(task.deadlineDate);
+      const isOverdue = !isDone && hasDeadline && task.deadlineDate < todayISO;
+      const diff = hasDeadline ? diffDaysFromToday(task.deadlineDate, todayISO) : Number.NaN;
+      const isDueSoon = !isDone && hasDeadline && diff >= 0 && diff <= deadlineLeadDays;
 
       if (focusFilter === 'open' && isDone) return false;
       if (focusFilter === 'overdue' && !isOverdue) return false;
@@ -321,12 +369,19 @@ export const TasksView: React.FC<TasksViewProps> = ({
       if (a.status !== 'done' && b.status === 'done') return -1;
 
       if (sortBy === 'plan') {
-        const byPlan = a.planDate.localeCompare(b.planDate);
-        return byPlan !== 0 ? byPlan : a.deadlineDate.localeCompare(b.deadlineDate);
+        const byPlan = compareOptionalDateAsc(
+          getTaskPlanDates(a)[0],
+          getTaskPlanDates(b)[0]
+        );
+        return byPlan !== 0
+          ? byPlan
+          : compareOptionalDateAsc(a.deadlineDate, b.deadlineDate);
       }
       if (sortBy === 'priority') {
         const byPrio = PRIORITY_RANK[a.priority] - PRIORITY_RANK[b.priority];
-        return byPrio !== 0 ? byPrio : a.deadlineDate.localeCompare(b.deadlineDate);
+        return byPrio !== 0
+          ? byPrio
+          : compareOptionalDateAsc(a.deadlineDate, b.deadlineDate);
       }
       if (sortBy === 'project') {
         const pA =
@@ -338,9 +393,11 @@ export const TasksView: React.FC<TasksViewProps> = ({
           maintenanceMap.get(b.maintenanceProjectId ?? '')?.code ??
           '';
         const byProj = pA.localeCompare(pB);
-        return byProj !== 0 ? byProj : a.deadlineDate.localeCompare(b.deadlineDate);
+        return byProj !== 0
+          ? byProj
+          : compareOptionalDateAsc(a.deadlineDate, b.deadlineDate);
       }
-      const byDeadline = a.deadlineDate.localeCompare(b.deadlineDate);
+      const byDeadline = compareOptionalDateAsc(a.deadlineDate, b.deadlineDate);
       return byDeadline !== 0 ? byDeadline : PRIORITY_RANK[a.priority] - PRIORITY_RANK[b.priority];
     });
   }, [
@@ -520,34 +577,89 @@ export const TasksView: React.FC<TasksViewProps> = ({
               />
             </label>
 
-            <label className="block text-xs font-medium text-slate-700 lg:col-span-2">
-              Plan Date
-              <input
-                type="date"
-                value={qaPlanDate}
-                onChange={(e) => {
-                  const val = e.target.value;
-                  setQaPlanDate(val);
-                  if (val && qaDeadlineDate && val > qaDeadlineDate) {
-                    setQaDeadlineDate(val);
-                  }
-                }}
-                required
-                className="mt-1 w-full min-h-[40px] sm:min-h-0 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 font-mono text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
-              />
-            </label>
+            <div className="block text-xs font-medium text-slate-700 lg:col-span-2 space-y-1.5">
+              <div className="flex items-center justify-between gap-1">
+                <span>
+                  Plan Dates <span className="font-normal text-slate-400">(Opt.)</span>
+                </span>
+                {qaPlanDates.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setQaPlanDates([]);
+                      setQaPendingPlanDate('');
+                    }}
+                    className="text-[10px] font-medium text-slate-500 hover:text-red-600"
+                  >
+                    Clear
+                  </button>
+                )}
+              </div>
+              <div className="flex items-center gap-1">
+                <input
+                  type="date"
+                  value={qaPendingPlanDate}
+                  onChange={(e) => setQaPendingPlanDate(e.target.value)}
+                  aria-label="Add planned date"
+                  className="min-w-0 flex-1 min-h-[40px] sm:min-h-0 rounded-md border border-slate-200 bg-white px-2 py-1.5 font-mono text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
+                />
+                <button
+                  type="button"
+                  onClick={handleAddQuickPlanDate}
+                  disabled={!isValidISODate(qaPendingPlanDate)}
+                  className="inline-flex shrink-0 min-h-[40px] sm:min-h-0 items-center justify-center rounded-md border border-slate-200 bg-white px-2 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-40"
+                  title="Add planned date"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                </button>
+              </div>
+              {qaPlanDates.length > 0 && (
+                <div className="flex flex-wrap gap-1">
+                  {qaPlanDates.map((d) => (
+                    <span
+                      key={d}
+                      className="inline-flex items-center gap-1 rounded border border-blue-200 bg-blue-50 px-1.5 py-0.5 font-mono text-[10px] font-medium text-blue-800"
+                    >
+                      <span>{formatShortDate(d)}</span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setQaPlanDates((prev) => prev.filter((item) => item !== d))
+                        }
+                        className="text-blue-600 hover:text-blue-900"
+                        aria-label={`Remove planned date ${d}`}
+                      >
+                        <X className="h-2.5 w-2.5" />
+                      </button>
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
 
-            <label className="block text-xs font-medium text-slate-700 lg:col-span-2">
-              Deadline Date
+            <div className="block text-xs font-medium text-slate-700 lg:col-span-2 space-y-1.5">
+              <div className="flex items-center justify-between gap-1">
+                <label htmlFor="qa-deadline-input">
+                  Deadline <span className="font-normal text-slate-400">(Opt.)</span>
+                </label>
+                {qaDeadlineDate && (
+                  <button
+                    type="button"
+                    onClick={() => setQaDeadlineDate('')}
+                    className="text-[10px] font-medium text-slate-500 hover:text-red-600"
+                  >
+                    Clear
+                  </button>
+                )}
+              </div>
               <input
+                id="qa-deadline-input"
                 type="date"
                 value={qaDeadlineDate}
-                min={qaPlanDate || undefined}
                 onChange={(e) => setQaDeadlineDate(e.target.value)}
-                required
-                className="mt-1 w-full min-h-[40px] sm:min-h-0 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 font-mono text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
+                className="w-full min-h-[40px] sm:min-h-0 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 font-mono text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
               />
-            </label>
+            </div>
 
             <div className="grid grid-cols-2 gap-2 lg:col-span-2">
               <label className="block text-xs font-medium text-slate-700">
@@ -1055,7 +1167,14 @@ export const TasksView: React.FC<TasksViewProps> = ({
                           {priorityLabel(task.priority)}
                         </span>
                         <span className="font-mono text-slate-500 tabular-nums">
-                          {formatShortDate(task.planDate)} → {formatShortDate(task.deadlineDate)}
+                          {(() => {
+                            const taskPlans = getTaskPlanDates(task);
+                            const planStr = formatTaskPlanDates(taskPlans, 'No plan');
+                            const dueStr = isValidISODate(task.deadlineDate)
+                              ? formatShortDate(task.deadlineDate)
+                              : 'No deadline';
+                            return `${planStr} → ${dueStr}`;
+                          })()}
                         </span>
                       </div>
                     </button>
@@ -1134,32 +1253,83 @@ export const TasksView: React.FC<TasksViewProps> = ({
                           </div>
                         </div>
 
-                        <div className="grid grid-cols-2 gap-2.5">
-                          <label className="block text-[11px] font-medium text-slate-500">
-                            Plan Date
-                            <input
-                              type="date"
-                              value={task.planDate}
-                              disabled={isReadOnly}
-                              onChange={(e) => handleInlinePlanDateChange(task, e.target.value)}
-                              className="mt-1 w-full min-h-[42px] rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1.5 font-mono text-xs text-slate-900 focus:border-blue-600 focus:bg-white focus:outline-none disabled:opacity-60"
-                            />
-                          </label>
+                        <div className="space-y-2.5">
+                          <div>
+                            <div className="flex items-center justify-between gap-2 text-[11px] font-medium text-slate-500">
+                              <span>Planned Dates</span>
+                              {getTaskPlanDates(task).length > 0 && !isReadOnly && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    onQuickUpdateTask(task, { planDates: [], planDate: '' })
+                                  }
+                                  className="text-[11px] font-medium text-slate-500 hover:text-red-600"
+                                >
+                                  Clear all
+                                </button>
+                              )}
+                            </div>
+                            <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                              {getTaskPlanDates(task).map((d) => (
+                                <span
+                                  key={d}
+                                  className="inline-flex items-center gap-1 rounded border border-blue-200 bg-blue-50 px-2 py-1 font-mono text-[11px] font-medium text-blue-800"
+                                >
+                                  <span>{formatShortDate(d)}</span>
+                                  {!isReadOnly && (
+                                    <button
+                                      type="button"
+                                      onClick={() => handleRemoveInlinePlanDate(task, d)}
+                                      className="text-blue-600 hover:text-blue-900"
+                                      aria-label={`Remove planned date ${d}`}
+                                    >
+                                      <X className="h-3 w-3" />
+                                    </button>
+                                  )}
+                                </span>
+                              ))}
+                              {!isReadOnly && (
+                                <input
+                                  type="date"
+                                  value=""
+                                  disabled={isReadOnly}
+                                  onChange={(e) => {
+                                    if (isValidISODate(e.target.value)) {
+                                      handleAddInlinePlanDate(task, e.target.value);
+                                    }
+                                  }}
+                                  aria-label={`Add planned date for ${task.title}`}
+                                  className="min-h-[38px] rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1 font-mono text-xs text-slate-900 focus:border-blue-600 focus:bg-white focus:outline-none disabled:opacity-60"
+                                />
+                              )}
+                            </div>
+                          </div>
 
-                          <label className="block text-[11px] font-medium text-slate-500">
-                            Deadline Date
+                          <div>
+                            <div className="flex items-center justify-between gap-2 text-[11px] font-medium text-slate-500">
+                              <span>Deadline Date</span>
+                              {task.deadlineDate && !isReadOnly && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleInlineDeadlineChange(task, '')}
+                                  className="text-[11px] font-medium text-slate-500 hover:text-red-600"
+                                >
+                                  Clear
+                                </button>
+                              )}
+                            </div>
                             <input
                               type="date"
                               value={task.deadlineDate}
                               disabled={isReadOnly}
                               onChange={(e) => handleInlineDeadlineChange(task, e.target.value)}
                               className={`mt-1 w-full min-h-[42px] rounded-md border bg-slate-50 px-2.5 py-1.5 font-mono text-xs focus:border-blue-600 focus:bg-white focus:outline-none disabled:opacity-60 ${
-                                !isDone && task.deadlineDate < todayISO
+                                !isDone && isValidISODate(task.deadlineDate) && task.deadlineDate < todayISO
                                   ? 'border-red-200 text-red-700 font-semibold'
                                   : 'border-slate-200 text-slate-900'
                               }`}
                             />
-                          </label>
+                          </div>
                         </div>
 
                         {task.notes && (
@@ -1180,22 +1350,24 @@ export const TasksView: React.FC<TasksViewProps> = ({
                                 <span>Project</span>
                               </button>
                             )}
-                            {!isReadOnly && externalCalendarSyncEnabled && (
-                              <button
-                                type="button"
-                                onClick={() => onSyncTaskCalendar(task)}
-                                className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs font-medium ${
-                                  task.googleEventId || task.outlookEventId
-                                    ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
-                                    : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
-                                }`}
-                              >
-                                <Calendar className="h-3.5 w-3.5" />
-                                <span>
-                                  {task.googleEventId || task.outlookEventId ? 'Synced' : 'Sync'}
-                                </span>
-                              </button>
-                            )}
+                            {!isReadOnly &&
+                              externalCalendarSyncEnabled &&
+                              isValidISODate(task.deadlineDate) && (
+                                <button
+                                  type="button"
+                                  onClick={() => onSyncTaskCalendar(task)}
+                                  className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs font-medium ${
+                                    task.googleEventId || task.outlookEventId
+                                      ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                                      : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                                  }`}
+                                >
+                                  <Calendar className="h-3.5 w-3.5" />
+                                  <span>
+                                    {task.googleEventId || task.outlookEventId ? 'Synced' : 'Sync'}
+                                  </span>
+                                </button>
+                              )}
                           </div>
 
                           {!isReadOnly && (
@@ -1368,30 +1540,95 @@ export const TasksView: React.FC<TasksViewProps> = ({
                       </td>
 
                       <td className="px-3 py-3 align-top">
-                        <input
-                          type="date"
-                          value={task.planDate}
-                          disabled={isReadOnly}
-                          onChange={(e) => handleInlinePlanDateChange(task, e.target.value)}
-                          aria-label={`Plan date for ${task.title}`}
-                          className="rounded-md border border-slate-200 bg-white px-2 py-1 font-mono text-xs text-slate-800 focus:border-blue-600 focus:outline-none disabled:opacity-60"
-                        />
+                        <div className="space-y-1.5 min-w-[140px]">
+                          {getTaskPlanDates(task).length > 0 && (
+                            <div className="flex flex-wrap gap-1">
+                              {getTaskPlanDates(task).map((d) => (
+                                <span
+                                  key={d}
+                                  className="inline-flex items-center gap-1 rounded border border-blue-200 bg-blue-50 px-1.5 py-0.5 font-mono text-[11px] font-medium text-blue-800"
+                                >
+                                  <span>{formatShortDate(d)}</span>
+                                  {!isReadOnly && (
+                                    <button
+                                      type="button"
+                                      onClick={() => handleRemoveInlinePlanDate(task, d)}
+                                      className="text-blue-600 hover:text-blue-900"
+                                      aria-label={`Remove planned date ${d} for ${task.title}`}
+                                      title="Remove planned date"
+                                    >
+                                      <X className="h-3 w-3" />
+                                    </button>
+                                  )}
+                                </span>
+                              ))}
+                            </div>
+                          )}
+                          {!isReadOnly && (
+                            <div className="flex items-center gap-1">
+                              <input
+                                type="date"
+                                value=""
+                                disabled={isReadOnly}
+                                onChange={(e) => {
+                                  if (isValidISODate(e.target.value)) {
+                                    handleAddInlinePlanDate(task, e.target.value);
+                                  }
+                                }}
+                                aria-label={`Add planned date for ${task.title}`}
+                                title="Add planned date"
+                                className="w-[128px] rounded-md border border-slate-200 bg-white px-2 py-1 font-mono text-[11px] text-slate-700 focus:border-blue-600 focus:outline-none disabled:opacity-60"
+                              />
+                              {getTaskPlanDates(task).length > 1 && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    onQuickUpdateTask(task, { planDates: [], planDate: '' })
+                                  }
+                                  className="rounded p-1 text-slate-400 hover:bg-red-50 hover:text-red-600"
+                                  title="Clear all planned dates"
+                                  aria-label={`Clear all planned dates for ${task.title}`}
+                                >
+                                  <X className="h-3 w-3" />
+                                </button>
+                              )}
+                            </div>
+                          )}
+                          {isReadOnly && getTaskPlanDates(task).length === 0 && (
+                            <span className="text-[11px] text-slate-400">No plan date</span>
+                          )}
+                        </div>
                       </td>
 
                       <td className="px-3 py-3 align-top">
                         <div className="space-y-1">
-                          <input
-                            type="date"
-                            value={task.deadlineDate}
-                            disabled={isReadOnly}
-                            onChange={(e) => handleInlineDeadlineChange(task, e.target.value)}
-                            aria-label={`Deadline date for ${task.title}`}
-                            className={`rounded-md border bg-white px-2 py-1 font-mono text-xs focus:border-blue-600 focus:outline-none disabled:opacity-60 ${
-                              !isDone && task.deadlineDate < todayISO
-                                ? 'border-red-200 text-red-700 font-semibold'
-                                : 'border-slate-200 text-slate-800'
-                            }`}
-                          />
+                          <div className="flex items-center gap-1">
+                            <input
+                              type="date"
+                              value={task.deadlineDate}
+                              disabled={isReadOnly}
+                              onChange={(e) => handleInlineDeadlineChange(task, e.target.value)}
+                              aria-label={`Deadline date for ${task.title}`}
+                              className={`rounded-md border bg-white px-2 py-1 font-mono text-xs focus:border-blue-600 focus:outline-none disabled:opacity-60 ${
+                                !isDone &&
+                                isValidISODate(task.deadlineDate) &&
+                                task.deadlineDate < todayISO
+                                  ? 'border-red-200 text-red-700 font-semibold'
+                                  : 'border-slate-200 text-slate-800'
+                              }`}
+                            />
+                            {!isReadOnly && task.deadlineDate && (
+                              <button
+                                type="button"
+                                onClick={() => handleInlineDeadlineChange(task, '')}
+                                className="rounded p-1 text-slate-400 hover:bg-red-50 hover:text-red-600"
+                                title="Clear deadline date"
+                                aria-label={`Clear deadline date for ${task.title}`}
+                              >
+                                <X className="h-3 w-3" />
+                              </button>
+                            )}
+                          </div>
                           {!isDone && (
                             <div
                               className={`font-mono text-[11px] tabular-nums ${
@@ -1411,7 +1648,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
                       <td className="px-4 py-3 align-top text-right">
                         {!isReadOnly && (
                           <div className="inline-flex items-center justify-end gap-1">
-                            {externalCalendarSyncEnabled && (
+                            {externalCalendarSyncEnabled && isValidISODate(task.deadlineDate) && (
                               <button
                                 type="button"
                                 onClick={() => onSyncTaskCalendar(task)}

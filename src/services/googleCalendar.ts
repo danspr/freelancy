@@ -15,7 +15,13 @@ import {
   Project,
   Task,
 } from '../types';
-import { addDaysISO, formatCurrency, priorityLabel, trackLabel } from '../utils/format';
+import {
+  addDaysISO,
+  formatCurrency,
+  getTaskPlanDates,
+  priorityLabel,
+  trackLabel,
+} from '../utils/format';
 
 export const SCOPES = ['https://www.googleapis.com/auth/calendar.events'];
 
@@ -147,10 +153,11 @@ function buildCalendarEventBody(
       ? ` — ${maintenanceProject.name}`
       : '';
   const summary = `[Deadline] ${task.title}${summarySuffix}`;
+  const planDates = getTaskPlanDates(task);
   const descriptionLines = [
     `Project: ${projectLabel}`,
     `Priority: ${priorityLabel(task.priority)}`,
-    `Planned Do Date: ${task.planDate}`,
+    planDates.length > 0 ? `Planned Do Date(s): ${planDates.join(', ')}` : '',
     `Deadline Date: ${task.deadlineDate}`,
     task.notes ? `Notes: ${task.notes}` : '',
     'Synced from Freelancy Productivity Workspace',

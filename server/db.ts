@@ -74,6 +74,7 @@ export interface DbTask {
   priority: 'low' | 'medium' | 'high' | 'urgent';
   status: 'todo' | 'in_progress' | 'done';
   planDate: string;
+  planDates?: string[];
   deadlineDate: string;
   googleEventId?: string;
   googleSyncedAt?: string;
@@ -285,6 +286,7 @@ const EXPECTED_TABLE_COLUMNS: Record<string, ColumnSpec[]> = {
     { name: 'priority', definition: "TEXT NOT NULL DEFAULT 'medium'" },
     { name: 'status', definition: "TEXT NOT NULL DEFAULT 'todo'" },
     { name: 'plan_date', definition: "TEXT NOT NULL DEFAULT ''" },
+    { name: 'plan_dates', definition: "TEXT NOT NULL DEFAULT '[]'" },
     { name: 'deadline_date', definition: "TEXT NOT NULL DEFAULT ''" },
     { name: 'google_event_id', definition: 'TEXT' },
     { name: 'google_synced_at', definition: 'TEXT' },
@@ -430,8 +432,9 @@ function createBaseSchemaTables(database: Database.Database): void {
       notes TEXT NOT NULL DEFAULT '',
       priority TEXT NOT NULL,
       status TEXT NOT NULL,
-      plan_date TEXT NOT NULL,
-      deadline_date TEXT NOT NULL,
+      plan_date TEXT NOT NULL DEFAULT '',
+      plan_dates TEXT NOT NULL DEFAULT '[]',
+      deadline_date TEXT NOT NULL DEFAULT '',
       google_event_id TEXT,
       google_synced_at TEXT,
       outlook_event_id TEXT,
@@ -660,6 +663,40 @@ const MIGRATIONS: MigrationSpec[] = [
         CREATE INDEX IF NOT EXISTS idx_meetings_project ON meetings (project_id);
         CREATE INDEX IF NOT EXISTS idx_meetings_maintenance_project ON meetings (maintenance_project_id);
       `);
+    },
+  },
+  {
+    version: 5,
+    name: '005_task_plan_dates',
+    up: (database) => {
+      const taskCols = database
+        .prepare('PRAGMA table_info("tasks")')
+        .all() as Array<{ name: string }>;
+      const colNames = new Set(taskCols.map((c) => c.name));
+      if (!colNames.has('plan_dates')) {
+        database.exec(
+          `ALTER TABLE "tasks" ADD COLUMN "plan_dates" TEXT NOT NULL DEFAULT '[]'`
+        );
+      }
+
+      const existingRows = database
+        .prepare('SELECT id, plan_date, plan_dates FROM tasks')
+        .all() as Array<{ id: string; plan_date: string; plan_dates: string }>;
+      const updateStmt = database.prepare('UPDATE tasks SET plan_dates = ? WHERE id = ?');
+      for (const row of existingRows) {
+        const trimmedPlan = typeof row.plan_date === 'string' ? row.plan_date.trim() : '';
+        if (/^\d{4}-\d{2}-\d{2}$/.test(trimmedPlan)) {
+          let parsed: unknown = [];
+          try {
+            parsed = JSON.parse(row.plan_dates || '[]');
+          } catch {
+            parsed = [];
+          }
+          if (!Array.isArray(parsed) || parsed.length === 0) {
+            updateStmt.run(JSON.stringify([trimmedPlan]), row.id);
+          }
+        }
+      }
     },
   },
 ];
@@ -1118,7 +1155,7 @@ export function readWorkspaceFromDb(): DbWorkspaceState {
 
   const taskRows = db
     .prepare(
-      `SELECT id, project_id, maintenance_project_id, title, notes, priority, status, plan_date, deadline_date,
+      `SELECT id, project_id, maintenance_project_id, title, notes, priority, status, plan_date, plan_dates, deadline_date,
               google_event_id, google_synced_at, outlook_event_id, outlook_synced_at,
               created_at, completed_at
        FROM tasks ORDER BY sort_order ASC, created_at ASC`
@@ -1132,6 +1169,7 @@ export function readWorkspaceFromDb(): DbWorkspaceState {
     priority: string;
     status: string;
     plan_date: string;
+    plan_dates: string;
     deadline_date: string;
     google_event_id: string | null;
     google_synced_at: string | null;
@@ -1304,29 +1342,59 @@ export function readWorkspaceFromDb(): DbWorkspaceState {
       notes: r.notes || '',
       createdAt: r.created_at,
     })),
-    tasks: taskRows.map((r) => ({
-      id: r.id,
-      projectId: r.project_id ?? '',
-      ...(r.maintenance_project_id ? { maintenanceProjectId: r.maintenance_project_id } : {}),
-      title: r.title,
-      notes: r.notes || '',
-      priority:
-        r.priority === 'low' ||
-        r.priority === 'medium' ||
-        r.priority === 'high' ||
-        r.priority === 'urgent'
-          ? r.priority
-          : 'medium',
-      status: r.status === 'in_progress' || r.status === 'done' ? r.status : 'todo',
-      planDate: r.plan_date,
-      deadlineDate: r.deadline_date,
-      ...(r.google_event_id ? { googleEventId: r.google_event_id } : {}),
-      ...(r.google_synced_at ? { googleSyncedAt: r.google_synced_at } : {}),
-      ...(r.outlook_event_id ? { outlookEventId: r.outlook_event_id } : {}),
-      ...(r.outlook_synced_at ? { outlookSyncedAt: r.outlook_synced_at } : {}),
-      createdAt: r.created_at,
-      ...(r.completed_at ? { completedAt: r.completed_at } : {}),
-    })),
+    tasks: taskRows.map((r) => {
+      const isoPattern = /^\d{4}-\d{2}-\d{2}$/;
+      let parsedPlanDates: string[] = [];
+      try {
+        const rawArr = JSON.parse(r.plan_dates || '[]');
+        if (Array.isArray(rawArr)) {
+          parsedPlanDates = Array.from(
+            new Set(
+              rawArr
+                .filter((d): d is string => typeof d === 'string' && isoPattern.test(d.trim()))
+                .map((d) => d.trim())
+            )
+          ).sort((a, b) => a.localeCompare(b));
+        }
+      } catch {
+        parsedPlanDates = [];
+      }
+      const singlePlan =
+        typeof r.plan_date === 'string' && isoPattern.test(r.plan_date.trim())
+          ? r.plan_date.trim()
+          : '';
+      const planDates =
+        parsedPlanDates.length > 0 ? parsedPlanDates : singlePlan ? [singlePlan] : [];
+      const deadlineDate =
+        typeof r.deadline_date === 'string' && isoPattern.test(r.deadline_date.trim())
+          ? r.deadline_date.trim()
+          : '';
+
+      return {
+        id: r.id,
+        projectId: r.project_id ?? '',
+        ...(r.maintenance_project_id ? { maintenanceProjectId: r.maintenance_project_id } : {}),
+        title: r.title,
+        notes: r.notes || '',
+        priority:
+          r.priority === 'low' ||
+          r.priority === 'medium' ||
+          r.priority === 'high' ||
+          r.priority === 'urgent'
+            ? r.priority
+            : 'medium',
+        status: r.status === 'in_progress' || r.status === 'done' ? r.status : 'todo',
+        planDate: planDates[0] ?? '',
+        planDates,
+        deadlineDate,
+        ...(r.google_event_id ? { googleEventId: r.google_event_id } : {}),
+        ...(r.google_synced_at ? { googleSyncedAt: r.google_synced_at } : {}),
+        ...(r.outlook_event_id ? { outlookEventId: r.outlook_event_id } : {}),
+        ...(r.outlook_synced_at ? { outlookSyncedAt: r.outlook_synced_at } : {}),
+        createdAt: r.created_at,
+        ...(r.completed_at ? { completedAt: r.completed_at } : {}),
+      };
+    }),
     expenses: expenseRows.map((r) => ({
       id: r.id,
       projectId: r.project_id,
@@ -1482,6 +1550,7 @@ export function sanitizeWorkspacePayload(raw: unknown): DbWorkspaceState {
   const rawTasks = Array.isArray(obj.tasks) ? obj.tasks : [];
   const tasks: DbTask[] = [];
   const seenTaskIds = new Set<string>();
+  const isoDatePattern = /^\d{4}-\d{2}-\d{2}$/;
 
   for (const item of rawTasks) {
     if (!item || typeof item !== 'object') continue;
@@ -1503,6 +1572,23 @@ export function sanitizeWorkspacePayload(raw: unknown): DbWorkspaceState {
         : 'medium';
     const status =
       t.status === 'in_progress' || t.status === 'done' ? t.status : 'todo';
+
+    const rawSinglePlan = typeof t.planDate === 'string' ? t.planDate.trim() : '';
+    const validSinglePlan = isoDatePattern.test(rawSinglePlan) ? rawSinglePlan : '';
+    const planDates = Array.isArray(t.planDates)
+      ? Array.from(
+          new Set(
+            t.planDates
+              .filter((d): d is string => typeof d === 'string' && isoDatePattern.test(d.trim()))
+              .map((d) => d.trim())
+          )
+        ).sort((a, b) => a.localeCompare(b))
+      : validSinglePlan
+        ? [validSinglePlan]
+        : [];
+    const rawDeadline = typeof t.deadlineDate === 'string' ? t.deadlineDate.trim() : '';
+    const deadlineDate = isoDatePattern.test(rawDeadline) ? rawDeadline : '';
+
     tasks.push({
       id,
       projectId: hasRegularProject ? rawProjectId : '',
@@ -1511,8 +1597,9 @@ export function sanitizeWorkspacePayload(raw: unknown): DbWorkspaceState {
       notes: str(t.notes, '', 4000),
       priority,
       status,
-      planDate: str(t.planDate, nowISO.slice(0, 10), 20),
-      deadlineDate: str(t.deadlineDate, nowISO.slice(0, 10), 20),
+      planDate: planDates[0] ?? '',
+      planDates,
+      deadlineDate,
       googleEventId: typeof t.googleEventId === 'string' ? t.googleEventId.slice(0, 512) : undefined,
       googleSyncedAt: typeof t.googleSyncedAt === 'string' ? t.googleSyncedAt.slice(0, 64) : undefined,
       outlookEventId: typeof t.outlookEventId === 'string' ? t.outlookEventId.slice(0, 512) : undefined,
@@ -1798,12 +1885,17 @@ const writeWorkspaceTransaction = db.transaction((state: DbWorkspaceState) => {
 
   const insertTask = db.prepare(`
     INSERT INTO tasks
-    (id, project_id, maintenance_project_id, title, notes, priority, status, plan_date, deadline_date,
+    (id, project_id, maintenance_project_id, title, notes, priority, status, plan_date, plan_dates, deadline_date,
      google_event_id, google_synced_at, outlook_event_id, outlook_synced_at, created_at, completed_at, sort_order)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
 
   state.tasks.forEach((t, idx) => {
+    const normalizedPlanDates = Array.isArray(t.planDates)
+      ? t.planDates
+      : t.planDate
+        ? [t.planDate]
+        : [];
     insertTask.run(
       t.id,
       t.projectId ? t.projectId : null,
@@ -1812,8 +1904,9 @@ const writeWorkspaceTransaction = db.transaction((state: DbWorkspaceState) => {
       t.notes,
       t.priority,
       t.status,
-      t.planDate,
-      t.deadlineDate,
+      normalizedPlanDates[0] ?? t.planDate ?? '',
+      JSON.stringify(normalizedPlanDates),
+      t.deadlineDate ?? '',
       t.googleEventId ?? null,
       t.googleSyncedAt ?? null,
       t.outlookEventId ?? null,
