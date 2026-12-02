@@ -7,23 +7,33 @@ import http from 'http';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import {
+  deleteApiTokenRecord,
+  deleteApiTokensForUser,
   deleteLocalSession,
   deleteLocalSessionsForUser,
   deleteLocalUserRecord,
+  findActiveApiTokenByHash,
   getAllLocalUsers,
+  getApiTokenById,
   getLocalSession,
   getLocalUserById,
   getLocalUserByUsername,
   getLocalUserCount,
   initDatabase,
+  insertApiToken,
   insertLocalUser,
   isWorkspaceInitialized,
+  listApiTokens,
   pruneExpiredLocalSessions,
   readWorkspaceFromDb,
+  revokeApiTokenRecord,
   type LocalUserRole,
   type LocalUserStatus,
+  type StoredApiToken,
   type StoredLocalUser,
   type WorkspaceSection,
+  toPublicApiToken,
+  touchApiTokenLastUsed,
   updateLocalUserRecord,
   upsertLocalSession,
   writeWorkspaceToDb,
@@ -103,6 +113,7 @@ interface AuthedRequest extends Request {
   outlookSessionToken?: string;
   localUser?: PublicLocalUser;
   localSessionToken?: string;
+  apiToken?: StoredApiToken;
 }
 
 const oauthStates = new Map<string, { expiresAt: number }>();
@@ -538,6 +549,149 @@ function isValidISODate(val: string): boolean {
   return /^\d{4}-\d{2}-\d{2}$/.test(val);
 }
 
+function isStrictCalendarISODate(val: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(val)) return false;
+  const [y, m, d] = val.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  return (
+    dt.getUTCFullYear() === y &&
+    dt.getUTCMonth() === m - 1 &&
+    dt.getUTCDate() === d
+  );
+}
+
+function getTodayLocalISODate(): string {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+type OpenApiWorkTrack =
+  | 'fulltime_maintenance'
+  | 'all'
+  | 'fulltime'
+  | 'maintenance'
+  | 'freelance';
+
+const WORK_TRACK_LABELS: Record<OpenApiWorkTrack, string> = {
+  fulltime_maintenance: 'Full-time & Maintenance',
+  all: 'All Track',
+  fulltime: 'Full-time Only',
+  maintenance: 'Maintenance Only',
+  freelance: 'Freelance Only',
+};
+
+function parseOpenApiWorkTrack(raw: unknown): OpenApiWorkTrack | null {
+  if (raw === undefined || raw === null) return 'fulltime_maintenance';
+  const normalized = String(raw).trim().toLowerCase();
+  if (!normalized) return 'fulltime_maintenance';
+  if (
+    normalized === 'fulltime_maintenance' ||
+    normalized === 'fulltime_and_maintenance' ||
+    normalized === 'fulltime & maintenance' ||
+    normalized === 'full-time & maintenance'
+  ) {
+    return 'fulltime_maintenance';
+  }
+  if (normalized === 'all' || normalized === 'all_track' || normalized === 'all_tracks') {
+    return 'all';
+  }
+  if (normalized === 'fulltime' || normalized === 'full-time' || normalized === 'fulltime_only') {
+    return 'fulltime';
+  }
+  if (normalized === 'maintenance' || normalized === 'maintenance_only') {
+    return 'maintenance';
+  }
+  if (normalized === 'freelance' || normalized === 'freelance_only') {
+    return 'freelance';
+  }
+  return null;
+}
+
+function calculateEndTimeHHMM(startTime: string | undefined, durationMinutes: number): string | null {
+  if (!startTime || !/^([01]\d|2[0-3]):([0-5]\d)$/.test(startTime)) {
+    return null;
+  }
+  const [h, m] = startTime.split(':').map(Number);
+  const total = h * 60 + m + Math.max(0, Math.round(durationMinutes));
+  const wrapped = ((total % (24 * 60)) + 24 * 60) % (24 * 60);
+  const endH = String(Math.floor(wrapped / 60)).padStart(2, '0');
+  const endM = String(wrapped % 60).padStart(2, '0');
+  return `${endH}:${endM}`;
+}
+
+function hashApiToken(rawToken: string): string {
+  return crypto.createHash('sha256').update(rawToken).digest('hex');
+}
+
+function generateApiToken(): {
+  plaintextToken: string;
+  tokenPrefix: string;
+  tokenHash: string;
+} {
+  const rawHex = crypto.randomBytes(24).toString('hex');
+  const plaintextToken = `flc_live_${rawHex}`;
+  const tokenPrefix = plaintextToken.slice(0, 17);
+  const tokenHash = hashApiToken(plaintextToken);
+  return { plaintextToken, tokenPrefix, tokenHash };
+}
+
+function extractOpenApiToken(req: Request): string {
+  const xApiKey = req.headers['x-api-key'];
+  if (typeof xApiKey === 'string' && xApiKey.trim()) {
+    return xApiKey.trim();
+  }
+  const authHeader = req.headers.authorization;
+  if (typeof authHeader === 'string' && /^Bearer\s+/i.test(authHeader)) {
+    return authHeader.replace(/^Bearer\s+/i, '').trim();
+  }
+  return '';
+}
+
+function requireApiTokenAuth(
+  req: AuthedRequest,
+  res: Response,
+  next: NextFunction
+) {
+  const rawToken = extractOpenApiToken(req);
+  if (!rawToken) {
+    res.status(401).json({
+      error: 'API key required. Send Authorization: Bearer <api_key> or X-API-Key: <api_key>.',
+    });
+    return;
+  }
+
+  if (rawToken.length > 200 || !/^flc_live_[a-f0-9]{48}$/.test(rawToken)) {
+    res.status(401).json({ error: 'Invalid or malformed API key.' });
+    return;
+  }
+
+  const tokenRecord = findActiveApiTokenByHash(hashApiToken(rawToken));
+  if (!tokenRecord) {
+    res.status(401).json({ error: 'Invalid or revoked API key.' });
+    return;
+  }
+
+  if (tokenRecord.userId === 'env_admin') {
+    if (!getEnvAdminConfig()) {
+      res.status(403).json({ error: 'API key owner account is unavailable.' });
+      return;
+    }
+  } else {
+    const owner = getLocalUserById(tokenRecord.userId);
+    if (!owner || owner.status !== 'active') {
+      res.status(403).json({ error: 'API key owner account is disabled or unavailable.' });
+      return;
+    }
+  }
+
+  touchApiTokenLastUsed(tokenRecord.id, new Date().toISOString());
+  req.apiToken = tokenRecord;
+  next();
+}
+
 async function startServer() {
   initDatabase();
 
@@ -944,7 +1098,290 @@ async function startServer() {
 
       deleteLocalUserRecord(targetId);
       deleteLocalSessionsForUser(targetId);
+      deleteApiTokensForUser(targetId);
       res.json({ ok: true });
+    }
+  );
+
+  // API Token Management (for Open API access)
+  app.get(
+    '/api/auth/tokens',
+    requireLocalAuth,
+    requireUsersManageAuth,
+    (_req: AuthedRequest, res: Response) => {
+      res.json({ tokens: listApiTokens() });
+    }
+  );
+
+  app.post(
+    '/api/auth/tokens',
+    requireLocalAuth,
+    requireUsersManageAuth,
+    (req: AuthedRequest, res: Response) => {
+      const rawName = typeof req.body?.name === 'string' ? req.body.name.trim() : '';
+      if (rawName.length < 2 || rawName.length > 80) {
+        res.status(400).json({
+          error: 'Token name must be between 2 and 80 characters.',
+        });
+        return;
+      }
+
+      const requestedUserId =
+        typeof req.body?.userId === 'string' && req.body.userId.trim()
+          ? req.body.userId.trim()
+          : req.localUser!.id;
+
+      let ownerUserId = req.localUser!.id;
+      let ownerUsername = req.localUser!.username;
+
+      if (requestedUserId === 'env_admin') {
+        const envAdmin = getEnvAdminConfig();
+        if (!envAdmin) {
+          res.status(400).json({ error: 'Environment admin account is not configured.' });
+          return;
+        }
+        if (req.localUser!.role !== 'admin') {
+          res.status(403).json({
+            error: 'Only administrators can issue API keys linked to the environment admin.',
+          });
+          return;
+        }
+        ownerUserId = 'env_admin';
+        ownerUsername = envAdmin.username;
+      } else {
+        const targetUser = getLocalUserById(requestedUserId);
+        if (!targetUser) {
+          res.status(404).json({ error: 'Selected user account not found.' });
+          return;
+        }
+        if (targetUser.status !== 'active') {
+          res.status(400).json({
+            error: 'Cannot issue an API key for a disabled user account.',
+          });
+          return;
+        }
+        ownerUserId = targetUser.id;
+        ownerUsername = targetUser.username;
+      }
+
+      const { plaintextToken, tokenPrefix, tokenHash } = generateApiToken();
+      const storedToken: StoredApiToken = {
+        id: `tok_${crypto.randomBytes(8).toString('hex')}`,
+        name: rawName,
+        tokenPrefix,
+        tokenHash,
+        userId: ownerUserId,
+        username: ownerUsername,
+        createdByUserId: req.localUser!.id,
+        createdByUsername: req.localUser!.username,
+        createdAt: new Date().toISOString(),
+      };
+
+      insertApiToken(storedToken);
+      res.status(201).json({
+        token: toPublicApiToken(storedToken),
+        plaintextToken,
+      });
+    }
+  );
+
+  app.patch(
+    '/api/auth/tokens/:tokenId/revoke',
+    requireLocalAuth,
+    requireUsersManageAuth,
+    (req: AuthedRequest, res: Response) => {
+      const tokenId = String(req.params.tokenId || '');
+      const existing = getApiTokenById(tokenId);
+      if (!existing) {
+        res.status(404).json({ error: 'API key not found.' });
+        return;
+      }
+      const revokedAt = existing.revokedAt || new Date().toISOString();
+      revokeApiTokenRecord(tokenId, revokedAt);
+      const updated = getApiTokenById(tokenId)!;
+      res.json({ token: toPublicApiToken(updated) });
+    }
+  );
+
+  app.delete(
+    '/api/auth/tokens/:tokenId',
+    requireLocalAuth,
+    requireUsersManageAuth,
+    (req: AuthedRequest, res: Response) => {
+      const tokenId = String(req.params.tokenId || '');
+      const deleted = deleteApiTokenRecord(tokenId);
+      if (!deleted) {
+        res.status(404).json({ error: 'API key not found.' });
+        return;
+      }
+      res.json({ ok: true });
+    }
+  );
+
+  // Open API v1: Work Logs Export (Authenticated via API Key)
+  app.get(
+    '/api/v1/work-logs',
+    requireApiTokenAuth,
+    (req: AuthedRequest, res: Response) => {
+      res.setHeader('Cache-Control', 'no-store');
+
+      const rawFrom =
+        req.query.from_date ?? req.query.from ?? req.query.fromDate;
+      const rawTo =
+        req.query.to_date ?? req.query.to ?? req.query.toDate;
+      const rawTrack = req.query.work_track ?? req.query.workTrack;
+
+      const todayISO = getTodayLocalISODate();
+      const fromStr = typeof rawFrom === 'string' ? rawFrom.trim() : '';
+      const toStr = typeof rawTo === 'string' ? rawTo.trim() : '';
+
+      if (fromStr && !isStrictCalendarISODate(fromStr)) {
+        res.status(400).json({
+          error: 'Invalid from_date. Expected valid YYYY-MM-DD calendar date.',
+        });
+        return;
+      }
+      if (toStr && !isStrictCalendarISODate(toStr)) {
+        res.status(400).json({
+          error: 'Invalid to_date. Expected valid YYYY-MM-DD calendar date.',
+        });
+        return;
+      }
+
+      let fromDate = fromStr;
+      let toDate = toStr;
+
+      if (!fromDate && !toDate) {
+        fromDate = todayISO;
+        toDate = todayISO;
+      } else if (fromDate && !toDate) {
+        toDate = fromDate <= todayISO ? todayISO : fromDate;
+      } else if (!fromDate && toDate) {
+        fromDate = toDate;
+      }
+
+      if (fromDate > toDate) {
+        res.status(400).json({
+          error: 'from_date must be less than or equal to to_date.',
+        });
+        return;
+      }
+
+      const workTrack = parseOpenApiWorkTrack(rawTrack);
+      if (!workTrack) {
+        res.status(400).json({
+          error:
+            'Invalid work_track. Allowed values: fulltime_maintenance (default), all, fulltime, maintenance, freelance.',
+        });
+        return;
+      }
+
+      const workspace = readWorkspaceFromDb();
+      const projectMap = new Map(workspace.projects.map((p) => [p.id, p]));
+      const maintenanceMap = new Map(
+        workspace.maintenanceProjects.map((m) => [m.id, m])
+      );
+
+      const filteredLogs = workspace.workLogs
+        .filter((log) => {
+          if (log.date < fromDate || log.date > toDate) {
+            return false;
+          }
+
+          if (log.projectId) {
+            const proj = projectMap.get(log.projectId);
+            if (workTrack === 'maintenance') return false;
+            if (workTrack === 'fulltime_maintenance' || workTrack === 'fulltime') {
+              return proj?.track === 'fulltime';
+            }
+            if (workTrack === 'freelance') {
+              return proj?.track === 'freelance';
+            }
+            return true;
+          }
+
+          if (log.maintenanceProjectId) {
+            return (
+              workTrack === 'all' ||
+              workTrack === 'maintenance' ||
+              workTrack === 'fulltime_maintenance'
+            );
+          }
+
+          // Standalone custom entry (no project or maintenance project)
+          return workTrack === 'all';
+        })
+        .sort((a, b) => {
+          const byDate = b.date.localeCompare(a.date);
+          if (byDate !== 0) return byDate;
+          const byTime = (b.startTime ?? '').localeCompare(a.startTime ?? '');
+          if (byTime !== 0) return byTime;
+          return b.createdAt.localeCompare(a.createdAt);
+        });
+
+      const totalMinutes = filteredLogs.reduce(
+        (sum, log) => sum + log.durationMinutes,
+        0
+      );
+      const doneEntries = filteredLogs.filter((l) => l.status === 'done').length;
+      const doingEntries = filteredLogs.length - doneEntries;
+
+      const data = filteredLogs.map((log) => {
+        const project = log.projectId ? projectMap.get(log.projectId) : undefined;
+        const maintenance = log.maintenanceProjectId
+          ? maintenanceMap.get(log.maintenanceProjectId)
+          : undefined;
+
+        const resolvedEndTime =
+          log.endTime || calculateEndTimeHHMM(log.startTime, log.durationMinutes);
+
+        let entryTrack: 'fulltime' | 'freelance' | 'maintenance' | 'custom' = 'custom';
+        let projectType: 'project' | 'maintenance' | 'custom' = 'custom';
+        if (project) {
+          entryTrack = project.track;
+          projectType = 'project';
+        } else if (maintenance) {
+          entryTrack = 'maintenance';
+          projectType = 'maintenance';
+        }
+
+        return {
+          id: log.id,
+          date: log.date,
+          start_time: log.startTime ?? null,
+          end_time: resolvedEndTime ?? null,
+          duration_minutes: log.durationMinutes,
+          duration_hours: Number((log.durationMinutes / 60).toFixed(2)),
+          title: log.title,
+          status: log.status,
+          notes: log.notes,
+          work_track: entryTrack,
+          project_type: projectType,
+          project_id: project?.id ?? null,
+          project_code: project?.code ?? maintenance?.code ?? null,
+          project_name: project?.name ?? maintenance?.name ?? null,
+          client_or_dept: project?.clientOrDept ?? maintenance?.clientOrSite ?? null,
+          maintenance_project_id: maintenance?.id ?? null,
+          created_at: log.createdAt,
+        };
+      });
+
+      res.json({
+        filters: {
+          from_date: fromDate,
+          to_date: toDate,
+          work_track: workTrack,
+          work_track_label: WORK_TRACK_LABELS[workTrack],
+        },
+        summary: {
+          total_entries: filteredLogs.length,
+          done_entries: doneEntries,
+          doing_entries: doingEntries,
+          total_duration_minutes: totalMinutes,
+          total_duration_hours: Number((totalMinutes / 60).toFixed(2)),
+        },
+        data,
+      });
     }
   );
 

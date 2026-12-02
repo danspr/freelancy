@@ -244,3 +244,19 @@ export interface AuthStatusResponse {
   envAdminConfigured: boolean;
   envAdminUsername?: string;
 }
+
+export type ApiTokenStatus = 'active' | 'revoked';
+
+export interface ApiTokenSummary {
+  id: string;
+  name: string;
+  tokenPrefix: string;
+  userId: string;
+  username: string;
+  createdByUserId: string;
+  createdByUsername: string;
+  createdAt: string;
+  lastUsedAt?: string;
+  revokedAt?: string;
+  status: ApiTokenStatus;
+}

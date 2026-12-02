@@ -1,26 +1,35 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
+  Ban,
   Check,
+  Copy,
   Edit2,
   KeyRound,
   Plus,
   RefreshCw,
+  ShieldAlert,
   ShieldCheck,
+  Terminal,
   Trash2,
   UserCheck,
   UserX,
   X,
 } from 'lucide-react';
 import {
+  ApiTokenSummary,
   LocalUser,
   LocalUserRole,
   LocalUserStatus,
   WorkspaceSection,
 } from '../types';
 import {
+  createApiToken,
   createLocalUser,
+  deleteApiToken,
   deleteLocalUser,
+  listApiTokens,
   listLocalUsers,
+  revokeApiToken,
   updateLocalUser,
 } from '../services/localAuth';
 import { formatShortDate } from '../utils/format';
@@ -84,16 +93,36 @@ export const UsersAccessView: React.FC<UsersAccessViewProps> = ({
 
   const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
 
-  useBodyScrollLock(modalOpen);
+  // API Token state
+  const [apiTokens, setApiTokens] = useState<ApiTokenSummary[]>([]);
+  const [tokensLoading, setTokensLoading] = useState(true);
+  const [tokenModalOpen, setTokenModalOpen] = useState(false);
+  const [tokenName, setTokenName] = useState('');
+  const [tokenOwnerUserId, setTokenOwnerUserId] = useState(currentUser.id);
+  const [tokenFormError, setTokenFormError] = useState<string | null>(null);
+  const [creatingToken, setCreatingToken] = useState(false);
+  const [newlyCreatedSecret, setNewlyCreatedSecret] = useState<{
+    name: string;
+    plaintextToken: string;
+  } | null>(null);
+  const [copiedToken, setCopiedToken] = useState(false);
+  const [pendingTokenDeleteId, setPendingTokenDeleteId] = useState<string | null>(null);
+
+  useBodyScrollLock(modalOpen || tokenModalOpen);
 
   const loadUsers = useCallback(async () => {
     setLoading(true);
+    setTokensLoading(true);
     setError(null);
     try {
-      const data = await listLocalUsers();
-      setUsers(data.users);
-      setEnvAdminConfigured(data.envAdminConfigured);
-      setEnvAdminUsername(data.envAdminUsername);
+      const [usersData, tokensData] = await Promise.all([
+        listLocalUsers(),
+        listApiTokens(),
+      ]);
+      setUsers(usersData.users);
+      setEnvAdminConfigured(usersData.envAdminConfigured);
+      setEnvAdminUsername(usersData.envAdminUsername);
+      setApiTokens(tokensData);
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Failed to load users';
       if (msg === 'LOCAL_AUTH_EXPIRED') {
@@ -103,6 +132,7 @@ export const UsersAccessView: React.FC<UsersAccessViewProps> = ({
       setError(msg);
     } finally {
       setLoading(false);
+      setTokensLoading(false);
     }
   }, [onSessionExpired]);
 
@@ -241,6 +271,7 @@ export const UsersAccessView: React.FC<UsersAccessViewProps> = ({
     try {
       await deleteLocalUser(user.id);
       setUsers((prev) => prev.filter((u) => u.id !== user.id));
+      setApiTokens((prev) => prev.filter((t) => t.userId !== user.id));
       setPendingDeleteId(null);
       setStatusMessage(`Removed account @${user.username}.`);
     } catch (err: unknown) {
@@ -251,6 +282,102 @@ export const UsersAccessView: React.FC<UsersAccessViewProps> = ({
       }
       setError(msg);
       setPendingDeleteId(null);
+    }
+  };
+
+  const openCreateTokenModal = () => {
+    const activeNonDisabled = users.filter((u) => u.status === 'active');
+    const defaultOwnerId =
+      currentUser.id === 'env_admin' ||
+      activeNonDisabled.some((u) => u.id === currentUser.id)
+        ? currentUser.id
+        : activeNonDisabled[0]?.id || currentUser.id;
+    setTokenName('');
+    setTokenOwnerUserId(defaultOwnerId);
+    setTokenFormError(null);
+    setTokenModalOpen(true);
+  };
+
+  const handleCreateToken = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setTokenFormError(null);
+    const trimmed = tokenName.trim();
+    if (trimmed.length < 2 || trimmed.length > 80) {
+      setTokenFormError('API key name must be between 2 and 80 characters.');
+      return;
+    }
+
+    setCreatingToken(true);
+    try {
+      const res = await createApiToken({
+        name: trimmed,
+        userId: tokenOwnerUserId || currentUser.id,
+      });
+      setApiTokens((prev) => [res.token, ...prev]);
+      setNewlyCreatedSecret({
+        name: res.token.name,
+        plaintextToken: res.plaintextToken,
+      });
+      setCopiedToken(false);
+      setTokenModalOpen(false);
+      setStatusMessage(
+        `Generated new API key "${res.token.name}" for @${res.token.username}.`
+      );
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Failed to create API key';
+      if (msg === 'LOCAL_AUTH_EXPIRED') {
+        onSessionExpired();
+        return;
+      }
+      setTokenFormError(msg);
+    } finally {
+      setCreatingToken(false);
+    }
+  };
+
+  const handleRevokeToken = async (token: ApiTokenSummary) => {
+    setError(null);
+    setStatusMessage(null);
+    try {
+      const updated = await revokeApiToken(token.id);
+      setApiTokens((prev) => prev.map((t) => (t.id === updated.id ? updated : t)));
+      setStatusMessage(`Revoked API key "${token.name}".`);
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Failed to revoke API key';
+      if (msg === 'LOCAL_AUTH_EXPIRED') {
+        onSessionExpired();
+        return;
+      }
+      setError(msg);
+    }
+  };
+
+  const handleDeleteToken = async (token: ApiTokenSummary) => {
+    setError(null);
+    setStatusMessage(null);
+    try {
+      await deleteApiToken(token.id);
+      setApiTokens((prev) => prev.filter((t) => t.id !== token.id));
+      setPendingTokenDeleteId(null);
+      setStatusMessage(`Deleted API key "${token.name}".`);
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Failed to delete API key';
+      if (msg === 'LOCAL_AUTH_EXPIRED') {
+        onSessionExpired();
+        return;
+      }
+      setError(msg);
+      setPendingTokenDeleteId(null);
+    }
+  };
+
+  const handleCopyPlaintextToken = async (value: string) => {
+    try {
+      await navigator.clipboard.writeText(value);
+      setCopiedToken(true);
+      window.setTimeout(() => setCopiedToken(false), 2500);
+    } catch {
+      setError('Unable to access clipboard. Please copy the token manually.');
     }
   };
 
@@ -650,6 +777,282 @@ export const UsersAccessView: React.FC<UsersAccessViewProps> = ({
         )}
       </div>
 
+      {/* Open API Keys & External Integrations */}
+      <div className="rounded-lg border border-slate-200 bg-white overflow-hidden">
+        <div className="border-b border-slate-200 px-4 py-4 sm:px-6 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <h2 className="font-display text-base font-semibold text-slate-900">
+              Open API Keys & External Integrations
+            </h2>
+            <p className="mt-0.5 text-xs text-slate-500">
+              Issue bearer API keys for external apps to read Work Log JSON via{' '}
+              <span className="font-mono text-slate-700">GET /api/v1/work-logs</span>.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={openCreateTokenModal}
+            className="inline-flex min-h-[40px] sm:min-h-0 items-center justify-center gap-1.5 rounded-md bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white hover:bg-slate-800 whitespace-nowrap shrink-0"
+          >
+            <KeyRound className="h-3.5 w-3.5" />
+            <span>Generate API Key</span>
+          </button>
+        </div>
+
+        {/* One-time plaintext token reveal banner */}
+        {newlyCreatedSecret && (
+          <div className="border-b border-amber-200 bg-amber-50/90 px-4 py-4 sm:px-6 space-y-2.5">
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-start gap-2.5">
+                <ShieldAlert className="h-4 w-4 text-amber-700 shrink-0 mt-0.5" />
+                <div className="text-xs text-amber-950">
+                  <span className="font-semibold">
+                    Save your API key for &ldquo;{newlyCreatedSecret.name}&rdquo; now.
+                  </span>{' '}
+                  For security, the full secret is only displayed once and cannot be retrieved again after closing.
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setNewlyCreatedSecret(null)}
+                className="rounded p-1 text-amber-700 hover:bg-amber-100"
+                aria-label="Dismiss API key reveal"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+              <code className="block flex-1 overflow-x-auto rounded-md border border-amber-300 bg-white px-3 py-2 font-mono text-xs text-slate-900 select-all">
+                {newlyCreatedSecret.plaintextToken}
+              </code>
+              <button
+                type="button"
+                onClick={() =>
+                  void handleCopyPlaintextToken(newlyCreatedSecret.plaintextToken)
+                }
+                className="inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-md bg-amber-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-amber-800 whitespace-nowrap shrink-0"
+              >
+                {copiedToken ? (
+                  <>
+                    <Check className="h-3.5 w-3.5" />
+                    <span>Copied</span>
+                  </>
+                ) : (
+                  <>
+                    <Copy className="h-3.5 w-3.5" />
+                    <span>Copy Key</span>
+                  </>
+                )}
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Quick API reference bar */}
+        <div className="border-b border-slate-200 bg-slate-50/80 px-4 py-3 sm:px-6 flex flex-col gap-1.5 sm:flex-row sm:items-center sm:justify-between text-[11px] text-slate-600">
+          <div className="flex items-center gap-2 min-w-0">
+            <Terminal className="h-3.5 w-3.5 text-slate-500 shrink-0" />
+            <span className="font-mono truncate">
+              GET /api/v1/work-logs?from_date=YYYY-MM-DD&amp;to_date=YYYY-MM-DD&amp;work_track=fulltime_maintenance
+            </span>
+          </div>
+          <div className="font-mono text-slate-500 shrink-0">
+            Header: Authorization: Bearer &lt;api_key&gt; · Docs: docs/open-api.md
+          </div>
+        </div>
+
+        {tokensLoading && apiTokens.length === 0 ? (
+          <div className="p-6 space-y-3">
+            <div className="h-10 rounded bg-slate-100 animate-pulse" />
+          </div>
+        ) : apiTokens.length === 0 ? (
+          <div className="p-8 text-center">
+            <p className="text-sm font-medium text-slate-900">
+              No API keys created yet
+            </p>
+            <p className="mt-1 text-xs text-slate-500">
+              Generate an API key to allow external integrations to query Work Log data securely.
+            </p>
+          </div>
+        ) : (
+          <>
+            {/* Mobile API Token Cards */}
+            <div className="md:hidden divide-y divide-slate-200">
+              {apiTokens.map((tok) => (
+                <div key={tok.id} className="p-4 space-y-2.5">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="text-sm font-semibold text-slate-900 break-words">
+                        {tok.name}
+                      </div>
+                      <div className="font-mono text-xs text-slate-500">
+                        {tok.tokenPrefix}••••••••
+                      </div>
+                    </div>
+                    <span
+                      className={`text-xs font-semibold shrink-0 ${
+                        tok.status === 'active'
+                          ? 'text-emerald-700'
+                          : 'text-slate-500'
+                      }`}
+                    >
+                      {tok.status === 'active' ? 'Active' : 'Revoked'}
+                    </span>
+                  </div>
+
+                  <div className="text-xs text-slate-600 space-y-0.5">
+                    <div>
+                      Owner: <span className="font-mono">@{tok.username}</span>
+                    </div>
+                    <div className="font-mono text-[11px] text-slate-500 tabular-nums">
+                      Created: {formatShortDate(tok.createdAt.slice(0, 10))} · Last used:{' '}
+                      {tok.lastUsedAt
+                        ? formatShortDate(tok.lastUsedAt.slice(0, 10))
+                        : 'Never'}
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2 pt-1">
+                    {tok.status === 'active' && (
+                      <button
+                        type="button"
+                        onClick={() => void handleRevokeToken(tok)}
+                        className="inline-flex min-h-[36px] items-center gap-1.5 rounded-md border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-amber-700 hover:bg-amber-50"
+                      >
+                        <Ban className="h-3.5 w-3.5" />
+                        <span>Revoke</span>
+                      </button>
+                    )}
+
+                    {pendingTokenDeleteId === tok.id ? (
+                      <div className="inline-flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => void handleDeleteToken(tok)}
+                          className="min-h-[36px] rounded-md bg-red-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-red-700"
+                        >
+                          Confirm Delete
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setPendingTokenDeleteId(null)}
+                          className="min-h-[36px] rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-600 hover:bg-slate-50"
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setPendingTokenDeleteId(tok.id)}
+                        className="inline-flex h-[36px] w-[36px] items-center justify-center rounded-md border border-slate-200 bg-white text-slate-500 hover:border-red-200 hover:bg-red-50 hover:text-red-600"
+                        aria-label={`Delete API key ${tok.name}`}
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            {/* Desktop API Token Table */}
+            <div className="hidden md:block overflow-x-auto">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                    <th className="py-3 px-6">Key Name</th>
+                    <th className="py-3 px-4">Token Prefix</th>
+                    <th className="py-3 px-4">Assigned User</th>
+                    <th className="py-3 px-4">Status</th>
+                    <th className="py-3 px-4">Created</th>
+                    <th className="py-3 px-4">Last Used</th>
+                    <th className="py-3 px-6 text-right">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-200 text-xs">
+                  {apiTokens.map((tok) => (
+                    <tr key={tok.id} className="hover:bg-slate-50/70">
+                      <td className="py-3.5 px-6 font-semibold text-slate-900">
+                        {tok.name}
+                      </td>
+                      <td className="py-3.5 px-4 font-mono text-slate-600 whitespace-nowrap">
+                        {tok.tokenPrefix}••••••••
+                      </td>
+                      <td className="py-3.5 px-4 font-mono text-slate-700 whitespace-nowrap">
+                        @{tok.username}
+                      </td>
+                      <td className="py-3.5 px-4">
+                        <span
+                          className={`font-medium ${
+                            tok.status === 'active'
+                              ? 'text-emerald-700'
+                              : 'text-slate-500'
+                          }`}
+                        >
+                          {tok.status === 'active' ? 'Active' : 'Revoked'}
+                        </span>
+                      </td>
+                      <td className="py-3.5 px-4 font-mono tabular-nums text-slate-500 whitespace-nowrap">
+                        {formatShortDate(tok.createdAt.slice(0, 10))}
+                      </td>
+                      <td className="py-3.5 px-4 font-mono tabular-nums text-slate-500 whitespace-nowrap">
+                        {tok.lastUsedAt
+                          ? formatShortDate(tok.lastUsedAt.slice(0, 10))
+                          : 'Never'}
+                      </td>
+                      <td className="py-3.5 px-6 text-right">
+                        <div className="inline-flex items-center justify-end gap-1.5">
+                          {tok.status === 'active' && (
+                            <button
+                              type="button"
+                              onClick={() => void handleRevokeToken(tok)}
+                              className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-amber-700 hover:bg-amber-50 whitespace-nowrap"
+                            >
+                              <Ban className="h-3.5 w-3.5" />
+                              <span>Revoke</span>
+                            </button>
+                          )}
+
+                          {pendingTokenDeleteId === tok.id ? (
+                            <div className="inline-flex items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() => void handleDeleteToken(tok)}
+                                className="rounded-md bg-red-600 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-red-700 whitespace-nowrap"
+                              >
+                                Confirm Delete
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setPendingTokenDeleteId(null)}
+                                className="rounded-md border border-slate-200 bg-white px-2 py-1.5 text-xs text-slate-600 hover:bg-slate-50"
+                              >
+                                Cancel
+                              </button>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => setPendingTokenDeleteId(tok.id)}
+                              className="rounded-md border border-slate-200 bg-white p-1.5 text-slate-500 hover:border-red-200 hover:bg-red-50 hover:text-red-600"
+                              title="Delete API key"
+                              aria-label={`Delete API key ${tok.name}`}
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </>
+        )}
+      </div>
+
       {/* Create / Edit User & Permissions Modal */}
       {modalOpen && (
         <div
@@ -842,6 +1245,106 @@ export const UsersAccessView: React.FC<UsersAccessViewProps> = ({
                     : editingUser
                       ? 'Save Access Changes'
                       : 'Create User'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Generate API Key Modal */}
+      {tokenModalOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-stretch sm:items-center justify-center bg-slate-900/40 p-0 sm:p-4 overflow-hidden"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="token-modal-title"
+        >
+          <div className="flex h-full w-full max-w-none flex-col overflow-hidden bg-white sm:h-auto sm:max-h-[90dvh] sm:max-w-md sm:rounded-xl sm:border sm:border-slate-200">
+            <div className="flex shrink-0 items-center justify-between border-b border-slate-200 px-4 py-3.5 sm:px-6 sm:py-4">
+              <div className="min-w-0">
+                <h2
+                  id="token-modal-title"
+                  className="font-display text-base font-semibold text-slate-900 truncate"
+                >
+                  Generate Open API Key
+                </h2>
+                <p className="text-xs text-slate-500">
+                  Create a token for external systems to read Work Log data.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setTokenModalOpen(false)}
+                className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-md text-slate-500 hover:bg-slate-100 hover:text-slate-700"
+                aria-label="Close dialog"
+              >
+                <X className="h-5 w-5 sm:h-4 sm:w-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleCreateToken} className="flex min-h-0 flex-1 flex-col">
+              <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-4 sm:p-6 space-y-4">
+                {tokenFormError && (
+                  <div className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-red-700">
+                    {tokenFormError}
+                  </div>
+                )}
+
+                <label className="block text-xs text-slate-700">
+                  <span className="font-medium">Integration / Key Name *</span>
+                  <input
+                    type="text"
+                    value={tokenName}
+                    onChange={(e) => setTokenName(e.target.value)}
+                    placeholder="e.g., Timesheet Sync / n8n Export"
+                    required
+                    minLength={2}
+                    maxLength={80}
+                    className="mt-1.5 w-full rounded-md border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+                  />
+                </label>
+
+                <label className="block text-xs text-slate-700">
+                  <span className="font-medium">Linked Local Account *</span>
+                  <select
+                    value={tokenOwnerUserId}
+                    onChange={(e) => setTokenOwnerUserId(e.target.value)}
+                    className="mt-1.5 w-full rounded-md border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+                  >
+                    {envAdminConfigured && currentUser.role === 'admin' && (
+                      <option value="env_admin">
+                        @{envAdminUsername} (Environment Admin)
+                      </option>
+                    )}
+                    {users
+                      .filter((u) => u.status === 'active')
+                      .map((u) => (
+                        <option key={u.id} value={u.id}>
+                          @{u.username} — {u.displayName} ({u.role})
+                        </option>
+                      ))}
+                  </select>
+                  <span className="mt-1 block text-[11px] text-slate-500">
+                    If the linked account is disabled or deleted, its API keys immediately stop working.
+                  </span>
+                </label>
+              </div>
+
+              <div className="flex shrink-0 flex-col-reverse gap-2.5 border-t border-slate-200 bg-white px-4 py-3.5 sm:flex-row sm:items-center sm:justify-end sm:gap-3 sm:px-6 sm:py-4">
+                <button
+                  type="button"
+                  onClick={() => setTokenModalOpen(false)}
+                  className="inline-flex min-h-[44px] sm:min-h-0 w-full sm:w-auto items-center justify-center rounded-md border border-slate-200 bg-white px-4 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={creatingToken}
+                  className="inline-flex min-h-[44px] sm:min-h-0 w-full sm:w-auto items-center justify-center rounded-md bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
+                >
+                  {creatingToken ? 'Generating...' : 'Generate Key'}
                 </button>
               </div>
             </form>

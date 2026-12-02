@@ -41,6 +41,36 @@ export interface LocalAuthSession {
   expiresAt: number;
 }
 
+export type ApiTokenStatus = 'active' | 'revoked';
+
+export interface StoredApiToken {
+  id: string;
+  name: string;
+  tokenPrefix: string;
+  tokenHash: string;
+  userId: string;
+  username: string;
+  createdByUserId: string;
+  createdByUsername: string;
+  createdAt: string;
+  lastUsedAt?: string;
+  revokedAt?: string;
+}
+
+export interface PublicApiToken {
+  id: string;
+  name: string;
+  tokenPrefix: string;
+  userId: string;
+  username: string;
+  createdByUserId: string;
+  createdByUsername: string;
+  createdAt: string;
+  lastUsedAt?: string;
+  revokedAt?: string;
+  status: ApiTokenStatus;
+}
+
 export interface DbProject {
   id: string;
   code: string;
@@ -367,6 +397,19 @@ const EXPECTED_TABLE_COLUMNS: Record<string, ColumnSpec[]> = {
     { name: 'value_json', definition: "TEXT NOT NULL DEFAULT '{}'" },
     { name: 'updated_at', definition: "TEXT NOT NULL DEFAULT ''" },
   ],
+  api_tokens: [
+    { name: 'id', definition: 'TEXT' },
+    { name: 'name', definition: "TEXT NOT NULL DEFAULT ''" },
+    { name: 'token_prefix', definition: "TEXT NOT NULL DEFAULT ''" },
+    { name: 'token_hash', definition: "TEXT NOT NULL DEFAULT ''" },
+    { name: 'user_id', definition: "TEXT NOT NULL DEFAULT ''" },
+    { name: 'username', definition: "TEXT NOT NULL DEFAULT ''" },
+    { name: 'created_by_user_id', definition: "TEXT NOT NULL DEFAULT ''" },
+    { name: 'created_by_username', definition: "TEXT NOT NULL DEFAULT ''" },
+    { name: 'created_at', definition: "TEXT NOT NULL DEFAULT ''" },
+    { name: 'last_used_at', definition: 'TEXT' },
+    { name: 'revoked_at', definition: 'TEXT' },
+  ],
 };
 
 function createBaseSchemaTables(database: Database.Database): void {
@@ -518,6 +561,20 @@ function createBaseSchemaTables(database: Database.Database): void {
       key TEXT PRIMARY KEY,
       value_json TEXT NOT NULL,
       updated_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS api_tokens (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      token_prefix TEXT NOT NULL,
+      token_hash TEXT NOT NULL UNIQUE,
+      user_id TEXT NOT NULL,
+      username TEXT NOT NULL,
+      created_by_user_id TEXT NOT NULL,
+      created_by_username TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      last_used_at TEXT,
+      revoked_at TEXT
     );
   `);
 }
@@ -697,6 +754,29 @@ const MIGRATIONS: MigrationSpec[] = [
           }
         }
       }
+    },
+  },
+  {
+    version: 6,
+    name: '006_api_tokens',
+    up: (database) => {
+      database.exec(`
+        CREATE TABLE IF NOT EXISTS api_tokens (
+          id TEXT PRIMARY KEY,
+          name TEXT NOT NULL,
+          token_prefix TEXT NOT NULL,
+          token_hash TEXT NOT NULL UNIQUE,
+          user_id TEXT NOT NULL,
+          username TEXT NOT NULL,
+          created_by_user_id TEXT NOT NULL,
+          created_by_username TEXT NOT NULL,
+          created_at TEXT NOT NULL,
+          last_used_at TEXT,
+          revoked_at TEXT
+        );
+        CREATE INDEX IF NOT EXISTS idx_api_tokens_hash ON api_tokens (token_hash);
+        CREATE INDEX IF NOT EXISTS idx_api_tokens_user_id ON api_tokens (user_id);
+      `);
     },
   },
 ];
@@ -1106,6 +1186,130 @@ export function deleteLocalSessionsForUser(userId: string): void {
 
 export function pruneExpiredLocalSessions(now = Date.now()): void {
   db.prepare('DELETE FROM local_sessions WHERE expires_at < ?').run(now);
+}
+
+// ---- API Tokens Queries ----
+
+interface ApiTokenRow {
+  id: string;
+  name: string;
+  token_prefix: string;
+  token_hash: string;
+  user_id: string;
+  username: string;
+  created_by_user_id: string;
+  created_by_username: string;
+  created_at: string;
+  last_used_at: string | null;
+  revoked_at: string | null;
+}
+
+function mapApiTokenRow(row: ApiTokenRow): StoredApiToken {
+  return {
+    id: row.id,
+    name: row.name,
+    tokenPrefix: row.token_prefix,
+    tokenHash: row.token_hash,
+    userId: row.user_id,
+    username: row.username,
+    createdByUserId: row.created_by_user_id,
+    createdByUsername: row.created_by_username,
+    createdAt: row.created_at,
+    lastUsedAt: row.last_used_at ?? undefined,
+    revokedAt: row.revoked_at ?? undefined,
+  };
+}
+
+export function toPublicApiToken(token: StoredApiToken): PublicApiToken {
+  return {
+    id: token.id,
+    name: token.name,
+    tokenPrefix: token.tokenPrefix,
+    userId: token.userId,
+    username: token.username,
+    createdByUserId: token.createdByUserId,
+    createdByUsername: token.createdByUsername,
+    createdAt: token.createdAt,
+    lastUsedAt: token.lastUsedAt,
+    revokedAt: token.revokedAt,
+    status: token.revokedAt ? 'revoked' : 'active',
+  };
+}
+
+export function listApiTokens(): PublicApiToken[] {
+  const rows = db
+    .prepare(
+      `SELECT id, name, token_prefix, token_hash, user_id, username,
+              created_by_user_id, created_by_username, created_at, last_used_at, revoked_at
+       FROM api_tokens
+       ORDER BY created_at DESC`
+    )
+    .all() as ApiTokenRow[];
+  return rows.map((row) => toPublicApiToken(mapApiTokenRow(row)));
+}
+
+export function getApiTokenById(id: string): StoredApiToken | null {
+  const row = db
+    .prepare(
+      `SELECT id, name, token_prefix, token_hash, user_id, username,
+              created_by_user_id, created_by_username, created_at, last_used_at, revoked_at
+       FROM api_tokens
+       WHERE id = ?`
+    )
+    .get(id) as ApiTokenRow | undefined;
+  return row ? mapApiTokenRow(row) : null;
+}
+
+export function findActiveApiTokenByHash(tokenHash: string): StoredApiToken | null {
+  const row = db
+    .prepare(
+      `SELECT id, name, token_prefix, token_hash, user_id, username,
+              created_by_user_id, created_by_username, created_at, last_used_at, revoked_at
+       FROM api_tokens
+       WHERE token_hash = ? AND revoked_at IS NULL`
+    )
+    .get(tokenHash) as ApiTokenRow | undefined;
+  return row ? mapApiTokenRow(row) : null;
+}
+
+export function insertApiToken(token: StoredApiToken): void {
+  db.prepare(
+    `INSERT INTO api_tokens
+     (id, name, token_prefix, token_hash, user_id, username, created_by_user_id, created_by_username, created_at, last_used_at, revoked_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  ).run(
+    token.id,
+    token.name,
+    token.tokenPrefix,
+    token.tokenHash,
+    token.userId,
+    token.username,
+    token.createdByUserId,
+    token.createdByUsername,
+    token.createdAt,
+    token.lastUsedAt ?? null,
+    token.revokedAt ?? null
+  );
+}
+
+export function touchApiTokenLastUsed(id: string, lastUsedAt: string): void {
+  db.prepare('UPDATE api_tokens SET last_used_at = ? WHERE id = ?').run(lastUsedAt, id);
+}
+
+export function revokeApiTokenRecord(id: string, revokedAt: string): boolean {
+  const info = db
+    .prepare('UPDATE api_tokens SET revoked_at = COALESCE(revoked_at, ?) WHERE id = ?')
+    .run(revokedAt, id);
+  return info.changes > 0;
+}
+
+export function deleteApiTokenRecord(id: string): boolean {
+  const info = db.prepare('DELETE FROM api_tokens WHERE id = ?').run(id);
+  return info.changes > 0;
+}
+
+export function deleteApiTokensForUser(userId: string): void {
+  db.prepare('DELETE FROM api_tokens WHERE user_id = ?').run(userId);
 }
 
 // ---- Workspace Data Queries ----

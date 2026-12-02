@@ -1,4 +1,5 @@
 import {
+  ApiTokenSummary,
   AuthStatusResponse,
   LocalUser,
   LocalUserRole,
@@ -190,6 +191,43 @@ export async function updateLocalUser(
 export async function deleteLocalUser(userId: string): Promise<void> {
   await localAuthFetch<{ ok: boolean }>(
     `/api/auth/users/${encodeURIComponent(userId)}`,
+    {
+      method: 'DELETE',
+    }
+  );
+}
+
+export async function listApiTokens(): Promise<ApiTokenSummary[]> {
+  const data = await localAuthFetch<{ tokens: ApiTokenSummary[] }>('/api/auth/tokens');
+  return data.tokens;
+}
+
+export async function createApiToken(payload: {
+  name: string;
+  userId?: string;
+}): Promise<{ token: ApiTokenSummary; plaintextToken: string }> {
+  return localAuthFetch<{ token: ApiTokenSummary; plaintextToken: string }>(
+    '/api/auth/tokens',
+    {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }
+  );
+}
+
+export async function revokeApiToken(tokenId: string): Promise<ApiTokenSummary> {
+  const data = await localAuthFetch<{ token: ApiTokenSummary }>(
+    `/api/auth/tokens/${encodeURIComponent(tokenId)}/revoke`,
+    {
+      method: 'PATCH',
+    }
+  );
+  return data.token;
+}
+
+export async function deleteApiToken(tokenId: string): Promise<void> {
+  await localAuthFetch<{ ok: boolean }>(
+    `/api/auth/tokens/${encodeURIComponent(tokenId)}`,
     {
       method: 'DELETE',
     }
