@@ -52,6 +52,8 @@ export interface StoredApiToken {
   username: string;
   createdByUserId: string;
   createdByUsername: string;
+  allowHttpLocalhost: boolean;
+  allowedOrigins: string[];
   createdAt: string;
   lastUsedAt?: string;
   revokedAt?: string;
@@ -65,10 +67,17 @@ export interface PublicApiToken {
   username: string;
   createdByUserId: string;
   createdByUsername: string;
+  allowHttpLocalhost: boolean;
+  allowedOrigins: string[];
   createdAt: string;
   lastUsedAt?: string;
   revokedAt?: string;
   status: ApiTokenStatus;
+}
+
+export interface ApiTokenAccessPolicy {
+  allowHttpLocalhost: boolean;
+  allowedOrigins: string[];
 }
 
 export interface DbProject {
@@ -406,6 +415,8 @@ const EXPECTED_TABLE_COLUMNS: Record<string, ColumnSpec[]> = {
     { name: 'username', definition: "TEXT NOT NULL DEFAULT ''" },
     { name: 'created_by_user_id', definition: "TEXT NOT NULL DEFAULT ''" },
     { name: 'created_by_username', definition: "TEXT NOT NULL DEFAULT ''" },
+    { name: 'allow_http_localhost', definition: 'INTEGER NOT NULL DEFAULT 0' },
+    { name: 'allowed_origins_json', definition: "TEXT NOT NULL DEFAULT '[]'" },
     { name: 'created_at', definition: "TEXT NOT NULL DEFAULT ''" },
     { name: 'last_used_at', definition: 'TEXT' },
     { name: 'revoked_at', definition: 'TEXT' },
@@ -572,6 +583,8 @@ function createBaseSchemaTables(database: Database.Database): void {
       username TEXT NOT NULL,
       created_by_user_id TEXT NOT NULL,
       created_by_username TEXT NOT NULL,
+      allow_http_localhost INTEGER NOT NULL DEFAULT 0,
+      allowed_origins_json TEXT NOT NULL DEFAULT '[]',
       created_at TEXT NOT NULL,
       last_used_at TEXT,
       revoked_at TEXT
@@ -777,6 +790,26 @@ const MIGRATIONS: MigrationSpec[] = [
         CREATE INDEX IF NOT EXISTS idx_api_tokens_hash ON api_tokens (token_hash);
         CREATE INDEX IF NOT EXISTS idx_api_tokens_user_id ON api_tokens (user_id);
       `);
+    },
+  },
+  {
+    version: 7,
+    name: '007_api_token_http_access',
+    up: (database) => {
+      const cols = database
+        .prepare('PRAGMA table_info("api_tokens")')
+        .all() as Array<{ name: string }>;
+      const colNames = new Set(cols.map((c) => c.name));
+      if (!colNames.has('allow_http_localhost')) {
+        database.exec(
+          'ALTER TABLE "api_tokens" ADD COLUMN "allow_http_localhost" INTEGER NOT NULL DEFAULT 0'
+        );
+      }
+      if (!colNames.has('allowed_origins_json')) {
+        database.exec(
+          `ALTER TABLE "api_tokens" ADD COLUMN "allowed_origins_json" TEXT NOT NULL DEFAULT '[]'`
+        );
+      }
     },
   },
 ];
@@ -1199,9 +1232,23 @@ interface ApiTokenRow {
   username: string;
   created_by_user_id: string;
   created_by_username: string;
+  allow_http_localhost: number;
+  allowed_origins_json: string;
   created_at: string;
   last_used_at: string | null;
   revoked_at: string | null;
+}
+
+function parseAllowedOriginsJson(raw: string): string[] {
+  try {
+    const parsed = JSON.parse(raw || '[]');
+    if (Array.isArray(parsed)) {
+      return parsed.filter((item): item is string => typeof item === 'string');
+    }
+  } catch {
+    // ignore malformed json
+  }
+  return [];
 }
 
 function mapApiTokenRow(row: ApiTokenRow): StoredApiToken {
@@ -1214,6 +1261,8 @@ function mapApiTokenRow(row: ApiTokenRow): StoredApiToken {
     username: row.username,
     createdByUserId: row.created_by_user_id,
     createdByUsername: row.created_by_username,
+    allowHttpLocalhost: row.allow_http_localhost === 1,
+    allowedOrigins: parseAllowedOriginsJson(row.allowed_origins_json),
     createdAt: row.created_at,
     lastUsedAt: row.last_used_at ?? undefined,
     revokedAt: row.revoked_at ?? undefined,
@@ -1229,6 +1278,8 @@ export function toPublicApiToken(token: StoredApiToken): PublicApiToken {
     username: token.username,
     createdByUserId: token.createdByUserId,
     createdByUsername: token.createdByUsername,
+    allowHttpLocalhost: token.allowHttpLocalhost,
+    allowedOrigins: token.allowedOrigins,
     createdAt: token.createdAt,
     lastUsedAt: token.lastUsedAt,
     revokedAt: token.revokedAt,
@@ -1236,11 +1287,17 @@ export function toPublicApiToken(token: StoredApiToken): PublicApiToken {
   };
 }
 
+const API_TOKEN_SELECT_COLS = `
+  id, name, token_prefix, token_hash, user_id, username,
+  created_by_user_id, created_by_username,
+  allow_http_localhost, allowed_origins_json,
+  created_at, last_used_at, revoked_at
+`;
+
 export function listApiTokens(): PublicApiToken[] {
   const rows = db
     .prepare(
-      `SELECT id, name, token_prefix, token_hash, user_id, username,
-              created_by_user_id, created_by_username, created_at, last_used_at, revoked_at
+      `SELECT ${API_TOKEN_SELECT_COLS}
        FROM api_tokens
        ORDER BY created_at DESC`
     )
@@ -1248,11 +1305,24 @@ export function listApiTokens(): PublicApiToken[] {
   return rows.map((row) => toPublicApiToken(mapApiTokenRow(row)));
 }
 
+export function listActiveApiTokenPolicies(): ApiTokenAccessPolicy[] {
+  const rows = db
+    .prepare(
+      `SELECT allow_http_localhost, allowed_origins_json
+       FROM api_tokens
+       WHERE revoked_at IS NULL`
+    )
+    .all() as Array<{ allow_http_localhost: number; allowed_origins_json: string }>;
+  return rows.map((row) => ({
+    allowHttpLocalhost: row.allow_http_localhost === 1,
+    allowedOrigins: parseAllowedOriginsJson(row.allowed_origins_json),
+  }));
+}
+
 export function getApiTokenById(id: string): StoredApiToken | null {
   const row = db
     .prepare(
-      `SELECT id, name, token_prefix, token_hash, user_id, username,
-              created_by_user_id, created_by_username, created_at, last_used_at, revoked_at
+      `SELECT ${API_TOKEN_SELECT_COLS}
        FROM api_tokens
        WHERE id = ?`
     )
@@ -1263,8 +1333,7 @@ export function getApiTokenById(id: string): StoredApiToken | null {
 export function findActiveApiTokenByHash(tokenHash: string): StoredApiToken | null {
   const row = db
     .prepare(
-      `SELECT id, name, token_prefix, token_hash, user_id, username,
-              created_by_user_id, created_by_username, created_at, last_used_at, revoked_at
+      `SELECT ${API_TOKEN_SELECT_COLS}
        FROM api_tokens
        WHERE token_hash = ? AND revoked_at IS NULL`
     )
@@ -1275,8 +1344,9 @@ export function findActiveApiTokenByHash(tokenHash: string): StoredApiToken | nu
 export function insertApiToken(token: StoredApiToken): void {
   db.prepare(
     `INSERT INTO api_tokens
-     (id, name, token_prefix, token_hash, user_id, username, created_by_user_id, created_by_username, created_at, last_used_at, revoked_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+     (id, name, token_prefix, token_hash, user_id, username, created_by_user_id, created_by_username,
+      allow_http_localhost, allowed_origins_json, created_at, last_used_at, revoked_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   ).run(
     token.id,
     token.name,
@@ -1286,10 +1356,27 @@ export function insertApiToken(token: StoredApiToken): void {
     token.username,
     token.createdByUserId,
     token.createdByUsername,
+    token.allowHttpLocalhost ? 1 : 0,
+    JSON.stringify(token.allowedOrigins),
     token.createdAt,
     token.lastUsedAt ?? null,
     token.revokedAt ?? null
   );
+}
+
+export function updateApiTokenPolicyRecord(
+  id: string,
+  allowHttpLocalhost: boolean,
+  allowedOrigins: string[]
+): boolean {
+  const info = db
+    .prepare(
+      `UPDATE api_tokens
+       SET allow_http_localhost = ?, allowed_origins_json = ?
+       WHERE id = ?`
+    )
+    .run(allowHttpLocalhost ? 1 : 0, JSON.stringify(allowedOrigins), id);
+  return info.changes > 0;
 }
 
 export function touchApiTokenLastUsed(id: string, lastUsedAt: string): void {

@@ -4,6 +4,7 @@ import {
   Check,
   Copy,
   Edit2,
+  Globe,
   KeyRound,
   Plus,
   RefreshCw,
@@ -30,6 +31,7 @@ import {
   listApiTokens,
   listLocalUsers,
   revokeApiToken,
+  updateApiTokenPolicy,
   updateLocalUser,
 } from '../services/localAuth';
 import { formatShortDate } from '../utils/format';
@@ -97,8 +99,11 @@ export const UsersAccessView: React.FC<UsersAccessViewProps> = ({
   const [apiTokens, setApiTokens] = useState<ApiTokenSummary[]>([]);
   const [tokensLoading, setTokensLoading] = useState(true);
   const [tokenModalOpen, setTokenModalOpen] = useState(false);
+  const [editingToken, setEditingToken] = useState<ApiTokenSummary | null>(null);
   const [tokenName, setTokenName] = useState('');
   const [tokenOwnerUserId, setTokenOwnerUserId] = useState(currentUser.id);
+  const [tokenAllowHttpLocalhost, setTokenAllowHttpLocalhost] = useState(false);
+  const [tokenAllowedOriginsText, setTokenAllowedOriginsText] = useState('');
   const [tokenFormError, setTokenFormError] = useState<string | null>(null);
   const [creatingToken, setCreatingToken] = useState(false);
   const [newlyCreatedSecret, setNewlyCreatedSecret] = useState<{
@@ -292,15 +297,65 @@ export const UsersAccessView: React.FC<UsersAccessViewProps> = ({
       activeNonDisabled.some((u) => u.id === currentUser.id)
         ? currentUser.id
         : activeNonDisabled[0]?.id || currentUser.id;
+    setEditingToken(null);
     setTokenName('');
     setTokenOwnerUserId(defaultOwnerId);
+    setTokenAllowHttpLocalhost(false);
+    setTokenAllowedOriginsText('');
     setTokenFormError(null);
     setTokenModalOpen(true);
   };
 
-  const handleCreateToken = async (e: React.FormEvent) => {
+  const openEditTokenPolicyModal = (token: ApiTokenSummary) => {
+    setEditingToken(token);
+    setTokenName(token.name);
+    setTokenOwnerUserId(token.userId);
+    setTokenAllowHttpLocalhost(token.allowHttpLocalhost);
+    setTokenAllowedOriginsText(token.allowedOrigins.join(', '));
+    setTokenFormError(null);
+    setTokenModalOpen(true);
+  };
+
+  const parseOriginsText = (raw: string): string[] =>
+    raw
+      .split(/[\n,]+/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+
+  const handleSaveToken = async (e: React.FormEvent) => {
     e.preventDefault();
     setTokenFormError(null);
+
+    const allowedOrigins = parseOriginsText(tokenAllowedOriginsText);
+
+    if (editingToken) {
+      setCreatingToken(true);
+      try {
+        const updated = await updateApiTokenPolicy(editingToken.id, {
+          allowHttpLocalhost: tokenAllowHttpLocalhost,
+          allowedOrigins,
+        });
+        setApiTokens((prev) =>
+          prev.map((t) => (t.id === updated.id ? updated : t))
+        );
+        setTokenModalOpen(false);
+        setStatusMessage(
+          `Updated HTTP / origin access settings for API key "${updated.name}".`
+        );
+      } catch (err: unknown) {
+        const msg =
+          err instanceof Error ? err.message : 'Failed to update API key settings';
+        if (msg === 'LOCAL_AUTH_EXPIRED') {
+          onSessionExpired();
+          return;
+        }
+        setTokenFormError(msg);
+      } finally {
+        setCreatingToken(false);
+      }
+      return;
+    }
+
     const trimmed = tokenName.trim();
     if (trimmed.length < 2 || trimmed.length > 80) {
       setTokenFormError('API key name must be between 2 and 80 characters.');
@@ -312,6 +367,8 @@ export const UsersAccessView: React.FC<UsersAccessViewProps> = ({
       const res = await createApiToken({
         name: trimmed,
         userId: tokenOwnerUserId || currentUser.id,
+        allowHttpLocalhost: tokenAllowHttpLocalhost,
+        allowedOrigins,
       });
       setApiTokens((prev) => [res.token, ...prev]);
       setNewlyCreatedSecret({
@@ -904,6 +961,25 @@ export const UsersAccessView: React.FC<UsersAccessViewProps> = ({
                     <div>
                       Owner: <span className="font-mono">@{tok.username}</span>
                     </div>
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                      <span
+                        className={`font-medium ${
+                          tok.allowHttpLocalhost
+                            ? 'text-blue-700'
+                            : 'text-slate-600'
+                        }`}
+                      >
+                        {tok.allowHttpLocalhost
+                          ? 'HTTP Localhost Allowed'
+                          : 'HTTPS / Same-Origin Only'}
+                      </span>
+                      {tok.allowedOrigins.length > 0 && (
+                        <span className="text-[11px] text-slate-500">
+                          · {tok.allowedOrigins.length} custom origin
+                          {tok.allowedOrigins.length === 1 ? '' : 's'}
+                        </span>
+                      )}
+                    </div>
                     <div className="font-mono text-[11px] text-slate-500 tabular-nums">
                       Created: {formatShortDate(tok.createdAt.slice(0, 10))} · Last used:{' '}
                       {tok.lastUsedAt
@@ -914,14 +990,24 @@ export const UsersAccessView: React.FC<UsersAccessViewProps> = ({
 
                   <div className="flex flex-wrap items-center gap-2 pt-1">
                     {tok.status === 'active' && (
-                      <button
-                        type="button"
-                        onClick={() => void handleRevokeToken(tok)}
-                        className="inline-flex min-h-[36px] items-center gap-1.5 rounded-md border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-amber-700 hover:bg-amber-50"
-                      >
-                        <Ban className="h-3.5 w-3.5" />
-                        <span>Revoke</span>
-                      </button>
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => openEditTokenPolicyModal(tok)}
+                          className="inline-flex min-h-[36px] items-center gap-1.5 rounded-md border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                        >
+                          <Globe className="h-3.5 w-3.5 text-blue-600" />
+                          <span>HTTP / Origins</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void handleRevokeToken(tok)}
+                          className="inline-flex min-h-[36px] items-center gap-1.5 rounded-md border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-amber-700 hover:bg-amber-50"
+                        >
+                          <Ban className="h-3.5 w-3.5" />
+                          <span>Revoke</span>
+                        </button>
+                      </>
                     )}
 
                     {pendingTokenDeleteId === tok.id ? (
@@ -964,8 +1050,8 @@ export const UsersAccessView: React.FC<UsersAccessViewProps> = ({
                     <th className="py-3 px-6">Key Name</th>
                     <th className="py-3 px-4">Token Prefix</th>
                     <th className="py-3 px-4">Assigned User</th>
+                    <th className="py-3 px-4">HTTP / Origins</th>
                     <th className="py-3 px-4">Status</th>
-                    <th className="py-3 px-4">Created</th>
                     <th className="py-3 px-4">Last Used</th>
                     <th className="py-3 px-6 text-right">Actions</th>
                   </tr>
@@ -973,14 +1059,38 @@ export const UsersAccessView: React.FC<UsersAccessViewProps> = ({
                 <tbody className="divide-y divide-slate-200 text-xs">
                   {apiTokens.map((tok) => (
                     <tr key={tok.id} className="hover:bg-slate-50/70">
-                      <td className="py-3.5 px-6 font-semibold text-slate-900">
-                        {tok.name}
+                      <td className="py-3.5 px-6">
+                        <div className="font-semibold text-slate-900">{tok.name}</div>
+                        <div className="font-mono text-[11px] text-slate-400 tabular-nums">
+                          Created {formatShortDate(tok.createdAt.slice(0, 10))}
+                        </div>
                       </td>
                       <td className="py-3.5 px-4 font-mono text-slate-600 whitespace-nowrap">
                         {tok.tokenPrefix}••••••••
                       </td>
                       <td className="py-3.5 px-4 font-mono text-slate-700 whitespace-nowrap">
                         @{tok.username}
+                      </td>
+                      <td className="py-3.5 px-4">
+                        <div
+                          className={`font-medium whitespace-nowrap ${
+                            tok.allowHttpLocalhost
+                              ? 'text-blue-700'
+                              : 'text-slate-600'
+                          }`}
+                        >
+                          {tok.allowHttpLocalhost
+                            ? 'HTTP Localhost Allowed'
+                            : 'HTTPS / Same-Origin'}
+                        </div>
+                        {tok.allowedOrigins.length > 0 && (
+                          <div
+                            className="max-w-[200px] truncate font-mono text-[11px] text-slate-500"
+                            title={tok.allowedOrigins.join(', ')}
+                          >
+                            {tok.allowedOrigins.join(', ')}
+                          </div>
+                        )}
                       </td>
                       <td className="py-3.5 px-4">
                         <span
@@ -994,9 +1104,6 @@ export const UsersAccessView: React.FC<UsersAccessViewProps> = ({
                         </span>
                       </td>
                       <td className="py-3.5 px-4 font-mono tabular-nums text-slate-500 whitespace-nowrap">
-                        {formatShortDate(tok.createdAt.slice(0, 10))}
-                      </td>
-                      <td className="py-3.5 px-4 font-mono tabular-nums text-slate-500 whitespace-nowrap">
                         {tok.lastUsedAt
                           ? formatShortDate(tok.lastUsedAt.slice(0, 10))
                           : 'Never'}
@@ -1004,14 +1111,25 @@ export const UsersAccessView: React.FC<UsersAccessViewProps> = ({
                       <td className="py-3.5 px-6 text-right">
                         <div className="inline-flex items-center justify-end gap-1.5">
                           {tok.status === 'active' && (
-                            <button
-                              type="button"
-                              onClick={() => void handleRevokeToken(tok)}
-                              className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-amber-700 hover:bg-amber-50 whitespace-nowrap"
-                            >
-                              <Ban className="h-3.5 w-3.5" />
-                              <span>Revoke</span>
-                            </button>
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => openEditTokenPolicyModal(tok)}
+                                className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap"
+                                title="Configure HTTP / localhost and allowed origins"
+                              >
+                                <Globe className="h-3.5 w-3.5 text-blue-600" />
+                                <span>HTTP / Origins</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => void handleRevokeToken(tok)}
+                                className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-amber-700 hover:bg-amber-50 whitespace-nowrap"
+                              >
+                                <Ban className="h-3.5 w-3.5" />
+                                <span>Revoke</span>
+                              </button>
+                            </>
                           )}
 
                           {pendingTokenDeleteId === tok.id ? (
@@ -1252,7 +1370,7 @@ export const UsersAccessView: React.FC<UsersAccessViewProps> = ({
         </div>
       )}
 
-      {/* Generate API Key Modal */}
+      {/* Generate / Configure API Key Modal */}
       {tokenModalOpen && (
         <div
           className="fixed inset-0 z-50 flex items-stretch sm:items-center justify-center bg-slate-900/40 p-0 sm:p-4 overflow-hidden"
@@ -1267,10 +1385,14 @@ export const UsersAccessView: React.FC<UsersAccessViewProps> = ({
                   id="token-modal-title"
                   className="font-display text-base font-semibold text-slate-900 truncate"
                 >
-                  Generate Open API Key
+                  {editingToken
+                    ? `HTTP & Origin Access — ${editingToken.name}`
+                    : 'Generate Open API Key'}
                 </h2>
                 <p className="text-xs text-slate-500">
-                  Create a token for external systems to read Work Log data.
+                  {editingToken
+                    ? 'Configure whether this specific API key allows HTTP and localhost origins.'
+                    : 'Create a token for external systems to read Work Log data.'}
                 </p>
               </div>
               <button
@@ -1283,7 +1405,7 @@ export const UsersAccessView: React.FC<UsersAccessViewProps> = ({
               </button>
             </div>
 
-            <form onSubmit={handleCreateToken} className="flex min-h-0 flex-1 flex-col">
+            <form onSubmit={handleSaveToken} className="flex min-h-0 flex-1 flex-col">
               <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-4 sm:p-6 space-y-4">
                 {tokenFormError && (
                   <div className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-red-700">
@@ -1291,44 +1413,94 @@ export const UsersAccessView: React.FC<UsersAccessViewProps> = ({
                   </div>
                 )}
 
-                <label className="block text-xs text-slate-700">
-                  <span className="font-medium">Integration / Key Name *</span>
-                  <input
-                    type="text"
-                    value={tokenName}
-                    onChange={(e) => setTokenName(e.target.value)}
-                    placeholder="e.g., Timesheet Sync / n8n Export"
-                    required
-                    minLength={2}
-                    maxLength={80}
-                    className="mt-1.5 w-full rounded-md border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
-                  />
-                </label>
+                {!editingToken && (
+                  <>
+                    <label className="block text-xs text-slate-700">
+                      <span className="font-medium">Integration / Key Name *</span>
+                      <input
+                        type="text"
+                        value={tokenName}
+                        onChange={(e) => setTokenName(e.target.value)}
+                        placeholder="e.g., Local App / n8n Export"
+                        required
+                        minLength={2}
+                        maxLength={80}
+                        className="mt-1.5 w-full rounded-md border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+                      />
+                    </label>
 
-                <label className="block text-xs text-slate-700">
-                  <span className="font-medium">Linked Local Account *</span>
-                  <select
-                    value={tokenOwnerUserId}
-                    onChange={(e) => setTokenOwnerUserId(e.target.value)}
-                    className="mt-1.5 w-full rounded-md border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+                    <label className="block text-xs text-slate-700">
+                      <span className="font-medium">Linked Local Account *</span>
+                      <select
+                        value={tokenOwnerUserId}
+                        onChange={(e) => setTokenOwnerUserId(e.target.value)}
+                        className="mt-1.5 w-full rounded-md border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+                      >
+                        {envAdminConfigured && currentUser.role === 'admin' && (
+                          <option value="env_admin">
+                            @{envAdminUsername} (Environment Admin)
+                          </option>
+                        )}
+                        {users
+                          .filter((u) => u.status === 'active')
+                          .map((u) => (
+                            <option key={u.id} value={u.id}>
+                              @{u.username} — {u.displayName} ({u.role})
+                            </option>
+                          ))}
+                      </select>
+                      <span className="mt-1 block text-[11px] text-slate-500">
+                        If the linked account is disabled or deleted, its API keys immediately stop working.
+                      </span>
+                    </label>
+                  </>
+                )}
+
+                <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-3.5 space-y-3">
+                  <button
+                    type="button"
+                    onClick={() => setTokenAllowHttpLocalhost((prev) => !prev)}
+                    className="flex w-full items-start gap-2.5 text-left"
                   >
-                    {envAdminConfigured && currentUser.role === 'admin' && (
-                      <option value="env_admin">
-                        @{envAdminUsername} (Environment Admin)
-                      </option>
-                    )}
-                    {users
-                      .filter((u) => u.status === 'active')
-                      .map((u) => (
-                        <option key={u.id} value={u.id}>
-                          @{u.username} — {u.displayName} ({u.role})
-                        </option>
-                      ))}
-                  </select>
-                  <span className="mt-1 block text-[11px] text-slate-500">
-                    If the linked account is disabled or deleted, its API keys immediately stop working.
-                  </span>
-                </label>
+                    <span
+                      className={`mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded border ${
+                        tokenAllowHttpLocalhost
+                          ? 'border-blue-600 bg-blue-600 text-white'
+                          : 'border-slate-300 bg-white'
+                      }`}
+                    >
+                      {tokenAllowHttpLocalhost && <Check className="h-3 w-3" />}
+                    </span>
+                    <span className="min-w-0">
+                      <span className="block text-xs font-semibold text-slate-900">
+                        Allow HTTP &amp; Localhost Requests
+                      </span>
+                      <span className="mt-0.5 block text-[11px] text-slate-600">
+                        Permits plain HTTP calls and browser CORS requests from{' '}
+                        <code className="font-mono">http://localhost:*</code>,{' '}
+                        <code className="font-mono">http://127.0.0.1:*</code>, and{' '}
+                        <code className="font-mono">http://[::1]:*</code> when using this API key.
+                      </span>
+                    </span>
+                  </button>
+
+                  <label className="block text-xs text-slate-700 pt-1 border-t border-slate-200">
+                    <span className="font-medium">
+                      Additional Allowed Origins (optional)
+                    </span>
+                    <textarea
+                      rows={2}
+                      value={tokenAllowedOriginsText}
+                      onChange={(e) => setTokenAllowedOriginsText(e.target.value)}
+                      placeholder="http://localhost:5173, http://192.168.1.50:8080, https://erp.example.com"
+                      className="mt-1.5 w-full rounded-md border border-slate-200 bg-white px-3 py-2 font-mono text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
+                    />
+                    <span className="mt-1 block text-[11px] text-slate-500">
+                      Comma or newline separated origins (supports port wildcard like{' '}
+                      <code className="font-mono">http://192.168.1.10:*</code>).
+                    </span>
+                  </label>
+                </div>
               </div>
 
               <div className="flex shrink-0 flex-col-reverse gap-2.5 border-t border-slate-200 bg-white px-4 py-3.5 sm:flex-row sm:items-center sm:justify-end sm:gap-3 sm:px-6 sm:py-4">
@@ -1344,7 +1516,11 @@ export const UsersAccessView: React.FC<UsersAccessViewProps> = ({
                   disabled={creatingToken}
                   className="inline-flex min-h-[44px] sm:min-h-0 w-full sm:w-auto items-center justify-center rounded-md bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
                 >
-                  {creatingToken ? 'Generating...' : 'Generate Key'}
+                  {creatingToken
+                    ? 'Saving...'
+                    : editingToken
+                      ? 'Save Access Policy'
+                      : 'Generate Key'}
                 </button>
               </div>
             </form>

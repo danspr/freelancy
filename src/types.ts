@@ -255,6 +255,8 @@ export interface ApiTokenSummary {
   username: string;
   createdByUserId: string;
   createdByUsername: string;
+  allowHttpLocalhost: boolean;
+  allowedOrigins: string[];
   createdAt: string;
   lastUsedAt?: string;
   revokedAt?: string;

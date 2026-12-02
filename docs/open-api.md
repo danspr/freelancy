@@ -10,11 +10,13 @@ This guide explains how external applications, scripts, and automation tools (su
 2. Open **Access & Users** from the navigation menu.
 3. Scroll to the **Open API Keys & External Integrations** section and click **Generate API Key**.
 4. Enter a descriptive **Integration / Key Name** (for example, `ERP Daily Sync`) and select the **Linked Local Account**.
-5. Copy the generated secret key (format: `flc_live_...`).
+5. *(Optional for HTTP / Localhost apps)* Check **Allow HTTP & Localhost Requests** if your external app runs on `http://localhost:*`, `http://127.0.0.1:*`, `http://[::1]:*`, or sends plain `http://` requests. You can also list specific allowed browser origins (for example `http://localhost:5173, https://erp.example.com`) under **Additional Allowed Origins**—and update these settings anytime via the **HTTP / Origins** button on an active key.
+6. Copy the generated secret key (format: `flc_live_...`).
 
 > **Security Notes:**
 > - The full API key is displayed **only once** at creation time and is stored on the server as a cryptographic SHA-256 hash.
 > - Do not commit API keys to source control or pass them in URL query strings.
+> - By default, newly generated keys only allow HTTPS / same-origin calls. Enable **Allow HTTP & Localhost Requests** only on the specific API key(s) used by local development or trusted HTTP integrations.
 > - You can revoke or delete an API key anytime from **Access & Users**. If the linked local user account is disabled or deleted, its API keys immediately stop working.
 
 ---
@@ -169,7 +171,7 @@ All error responses return JSON in the format `{ "error": "<message>" }`.
 | :--- | :--- | :--- |
 | `400 Bad Request` | Invalid query parameter | Invalid `YYYY-MM-DD` date, `from_date > to_date`, or unsupported `work_track` value |
 | `401 Unauthorized` | Authentication failed | Missing header, malformed key, invalid key, or revoked API key |
-| `403 Forbidden` | Account unavailable | The local user linked to this API key is disabled or removed |
+| `403 Forbidden` | Access denied | The linked user account is disabled/removed, or HTTP / origin access is not enabled for this API key |
 | `500 Internal Server Error` | Unexpected server error | Database read failure |
 
 Example `401` response:

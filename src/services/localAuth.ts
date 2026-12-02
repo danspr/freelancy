@@ -205,6 +205,8 @@ export async function listApiTokens(): Promise<ApiTokenSummary[]> {
 export async function createApiToken(payload: {
   name: string;
   userId?: string;
+  allowHttpLocalhost?: boolean;
+  allowedOrigins?: string[];
 }): Promise<{ token: ApiTokenSummary; plaintextToken: string }> {
   return localAuthFetch<{ token: ApiTokenSummary; plaintextToken: string }>(
     '/api/auth/tokens',
@@ -213,6 +215,23 @@ export async function createApiToken(payload: {
       body: JSON.stringify(payload),
     }
   );
+}
+
+export async function updateApiTokenPolicy(
+  tokenId: string,
+  payload: {
+    allowHttpLocalhost?: boolean;
+    allowedOrigins?: string[];
+  }
+): Promise<ApiTokenSummary> {
+  const data = await localAuthFetch<{ token: ApiTokenSummary }>(
+    `/api/auth/tokens/${encodeURIComponent(tokenId)}`,
+    {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }
+  );
+  return data.token;
 }
 
 export async function revokeApiToken(tokenId: string): Promise<ApiTokenSummary> {

@@ -23,10 +23,12 @@ import {
   insertApiToken,
   insertLocalUser,
   isWorkspaceInitialized,
+  listActiveApiTokenPolicies,
   listApiTokens,
   pruneExpiredLocalSessions,
   readWorkspaceFromDb,
   revokeApiTokenRecord,
+  type ApiTokenAccessPolicy,
   type LocalUserRole,
   type LocalUserStatus,
   type StoredApiToken,
@@ -34,6 +36,7 @@ import {
   type WorkspaceSection,
   toPublicApiToken,
   touchApiTokenLastUsed,
+  updateApiTokenPolicyRecord,
   updateLocalUserRecord,
   upsertLocalSession,
   writeWorkspaceToDb,
@@ -650,6 +653,151 @@ function extractOpenApiToken(req: Request): string {
   return '';
 }
 
+function isHttpsTransport(req: Request): boolean {
+  if (req.secure) return true;
+  const forwardedProto = req.headers['x-forwarded-proto'];
+  if (typeof forwardedProto === 'string') {
+    const first = forwardedProto.split(',')[0].trim().toLowerCase();
+    if (first === 'https') return true;
+  }
+  return false;
+}
+
+function normalizeOriginPattern(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed === '*') return null;
+
+  const hasPortWildcard = /:\*$/.test(trimmed);
+  const candidate = hasPortWildcard ? trimmed.replace(/:\*$/, ':65535') : trimmed;
+
+  try {
+    const parsed = new URL(candidate);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return null;
+    }
+    if (parsed.username || parsed.password || parsed.search || parsed.hash) {
+      return null;
+    }
+    if (parsed.pathname && parsed.pathname !== '/') {
+      return null;
+    }
+    const hostname = parsed.hostname.toLowerCase();
+    if (!hostname || hostname.includes('*')) {
+      return null;
+    }
+    if (hasPortWildcard) {
+      return `${parsed.protocol}//${hostname}:*`;
+    }
+    return parsed.origin.toLowerCase();
+  } catch {
+    return null;
+  }
+}
+
+function sanitizeAllowedOriginsInput(raw: unknown): {
+  origins: string[];
+  invalid: string[];
+} {
+  let items: string[] = [];
+  if (Array.isArray(raw)) {
+    items = raw
+      .filter((x): x is string => typeof x === 'string')
+      .map((s) => s.trim())
+      .filter(Boolean);
+  } else if (typeof raw === 'string') {
+    items = raw
+      .split(/[\n,]+/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+  }
+
+  const origins: string[] = [];
+  const invalid: string[] = [];
+  const seen = new Set<string>();
+
+  for (const item of items.slice(0, 30)) {
+    const normalized = normalizeOriginPattern(item);
+    if (!normalized) {
+      invalid.push(item);
+      continue;
+    }
+    if (!seen.has(normalized)) {
+      seen.add(normalized);
+      origins.push(normalized);
+    }
+  }
+
+  return { origins, invalid };
+}
+
+function isLoopbackHttpOrigin(origin: string): boolean {
+  try {
+    const parsed = new URL(origin);
+    if (parsed.protocol !== 'http:') return false;
+    const host = parsed.hostname.toLowerCase();
+    return host === 'localhost' || host === '127.0.0.1' || host === '[::1]' || host === '::1';
+  } catch {
+    return false;
+  }
+}
+
+function isSameOriginAsRequest(req: Request, origin: string): boolean {
+  const rawHost = req.headers['x-forwarded-host'] || req.headers.host || '';
+  const hostHeader = rawHost.toString().split(',')[0].trim().toLowerCase();
+  if (!hostHeader) return false;
+  try {
+    return new URL(origin).host.toLowerCase() === hostHeader;
+  } catch {
+    return false;
+  }
+}
+
+function isOriginAllowedForPolicy(
+  origin: string,
+  policy: ApiTokenAccessPolicy
+): boolean {
+  let parsed: URL;
+  try {
+    parsed = new URL(origin);
+  } catch {
+    return false;
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    return false;
+  }
+
+  const normalizedOrigin = parsed.origin.toLowerCase();
+  if (policy.allowHttpLocalhost && isLoopbackHttpOrigin(normalizedOrigin)) {
+    return true;
+  }
+
+  const originBaseWithoutPort = `${parsed.protocol}//${parsed.hostname.toLowerCase()}`;
+  for (const allowed of policy.allowedOrigins) {
+    if (allowed.endsWith(':*')) {
+      if (originBaseWithoutPort === allowed.slice(0, -2)) {
+        return true;
+      }
+    } else if (normalizedOrigin === allowed) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function applyApiCorsHeaders(req: Request, res: Response, origin: string): void {
+  res.setHeader('Access-Control-Allow-Origin', origin);
+  res.setHeader('Access-Control-Allow-Methods', 'GET, OPTIONS');
+  res.setHeader(
+    'Access-Control-Allow-Headers',
+    'Authorization, X-API-Key, Content-Type, Accept'
+  );
+  res.setHeader('Access-Control-Max-Age', '600');
+  res.setHeader('Vary', 'Origin');
+  if (req.headers['access-control-request-private-network'] === 'true') {
+    res.setHeader('Access-Control-Allow-Private-Network', 'true');
+  }
+}
+
 function requireApiTokenAuth(
   req: AuthedRequest,
   res: Response,
@@ -685,6 +833,36 @@ function requireApiTokenAuth(
       res.status(403).json({ error: 'API key owner account is disabled or unavailable.' });
       return;
     }
+  }
+
+  const origin = typeof req.headers.origin === 'string' ? req.headers.origin.trim() : '';
+  const hasOrigin = Boolean(origin);
+  const sameOrigin = hasOrigin && isSameOriginAsRequest(req, origin);
+  const originPermitted =
+    !hasOrigin || sameOrigin || isOriginAllowedForPolicy(origin, tokenRecord);
+
+  if (hasOrigin && !originPermitted) {
+    res.status(403).json({
+      error: `Origin "${origin}" is not allowed for this API key. Enable "Allow HTTP / Localhost Requests" or add this origin in Access & Users.`,
+    });
+    return;
+  }
+
+  if (!isHttpsTransport(req)) {
+    const httpExplicitlyAllowed =
+      tokenRecord.allowHttpLocalhost ||
+      (hasOrigin && origin.startsWith('http://') && originPermitted);
+    if (!httpExplicitlyAllowed) {
+      res.status(403).json({
+        error:
+          'Plain HTTP requests are disabled for this API key. Enable "Allow HTTP / Localhost Requests" on this key in Access & Users, or call over HTTPS.',
+      });
+      return;
+    }
+  }
+
+  if (hasOrigin && originPermitted) {
+    applyApiCorsHeaders(req, res, origin);
   }
 
   touchApiTokenLastUsed(tokenRecord.id, new Date().toISOString());
@@ -1164,6 +1342,16 @@ async function startServer() {
         ownerUsername = targetUser.username;
       }
 
+      const allowHttpLocalhost = req.body?.allowHttpLocalhost === true;
+      const { origins: allowedOrigins, invalid: invalidOrigins } =
+        sanitizeAllowedOriginsInput(req.body?.allowedOrigins);
+      if (invalidOrigins.length > 0) {
+        res.status(400).json({
+          error: `Invalid allowed origin format: ${invalidOrigins[0]}. Use full origins like http://localhost:5173 or http://localhost:*.`,
+        });
+        return;
+      }
+
       const { plaintextToken, tokenPrefix, tokenHash } = generateApiToken();
       const storedToken: StoredApiToken = {
         id: `tok_${crypto.randomBytes(8).toString('hex')}`,
@@ -1174,6 +1362,8 @@ async function startServer() {
         username: ownerUsername,
         createdByUserId: req.localUser!.id,
         createdByUsername: req.localUser!.username,
+        allowHttpLocalhost,
+        allowedOrigins,
         createdAt: new Date().toISOString(),
       };
 
@@ -1182,6 +1372,43 @@ async function startServer() {
         token: toPublicApiToken(storedToken),
         plaintextToken,
       });
+    }
+  );
+
+  app.patch(
+    '/api/auth/tokens/:tokenId',
+    requireLocalAuth,
+    requireUsersManageAuth,
+    (req: AuthedRequest, res: Response) => {
+      const tokenId = String(req.params.tokenId || '');
+      const existing = getApiTokenById(tokenId);
+      if (!existing) {
+        res.status(404).json({ error: 'API key not found.' });
+        return;
+      }
+
+      const nextAllowHttp =
+        typeof req.body?.allowHttpLocalhost === 'boolean'
+          ? req.body.allowHttpLocalhost
+          : existing.allowHttpLocalhost;
+
+      let nextOrigins = existing.allowedOrigins;
+      if (req.body?.allowedOrigins !== undefined) {
+        const { origins, invalid } = sanitizeAllowedOriginsInput(
+          req.body.allowedOrigins
+        );
+        if (invalid.length > 0) {
+          res.status(400).json({
+            error: `Invalid allowed origin format: ${invalid[0]}. Use full origins like http://localhost:5173 or http://localhost:*.`,
+          });
+          return;
+        }
+        nextOrigins = origins;
+      }
+
+      updateApiTokenPolicyRecord(tokenId, nextAllowHttp, nextOrigins);
+      const updated = getApiTokenById(tokenId)!;
+      res.json({ token: toPublicApiToken(updated) });
     }
   );
 
@@ -1217,6 +1444,33 @@ async function startServer() {
       res.json({ ok: true });
     }
   );
+
+  // Open API v1 CORS Preflight
+  app.options('/api/v1/work-logs', (req: Request, res: Response) => {
+    const origin =
+      typeof req.headers.origin === 'string' ? req.headers.origin.trim() : '';
+    if (!origin) {
+      res.status(204).end();
+      return;
+    }
+
+    const allowed =
+      isSameOriginAsRequest(req, origin) ||
+      listActiveApiTokenPolicies().some((policy) =>
+        isOriginAllowedForPolicy(origin, policy)
+      );
+
+    if (!allowed) {
+      res.status(403).json({
+        error:
+          'Origin not allowed. Enable "Allow HTTP / Localhost Requests" or add this origin on an active API key.',
+      });
+      return;
+    }
+
+    applyApiCorsHeaders(req, res, origin);
+    res.status(204).end();
+  });
 
   // Open API v1: Work Logs Export (Authenticated via API Key)
   app.get(
