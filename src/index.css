@@ -13,6 +13,9 @@
     height: 100%;
     overflow: hidden;
     overscroll-behavior: none;
+    touch-action: pan-x pan-y;
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
   }
 
   html {
@@ -21,12 +24,30 @@
     background-color: #f8fafc;
   }
 
+  button,
+  a,
+  input,
+  select,
+  textarea,
+  [role="button"] {
+    touch-action: manipulation;
+  }
+
   h1, h2, h3, h4, .font-display {
     font-family: var(--font-display);
   }
 
   .tabular-nums {
     font-variant-numeric: tabular-nums;
+  }
+}
+
+/* Prevent iOS Safari / mobile WebKit auto-zoom when focusing form inputs */
+@media (max-width: 767px), (hover: none) and (pointer: coarse) {
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]),
+  select,
+  textarea {
+    font-size: 16px !important;
   }
 }
 
