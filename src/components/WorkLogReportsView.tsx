@@ -1,9 +1,11 @@
 import React, { useMemo, useState } from 'react';
 import {
+  BarChart3,
   CalendarCheck2,
   Check,
   Clock,
   Download,
+  Edit2,
   FileSpreadsheet,
   Printer,
   Trash2,
@@ -39,8 +41,25 @@ import {
   getPlannedActivitiesForDate,
   PlannedActivitySuggestion,
 } from '../utils/plannedSuggestions';
+import { DailyEntryModal } from './DailyEntryModal';
+import { WorkLogChartModal } from './WorkLogChartModal';
 
 const MAINTENANCE_OPTION_VALUE = '__maintenance__';
+
+type ReportDatePreset =
+  | 'today'
+  | 'last_day'
+  | 'this_week'
+  | 'this_month'
+  | 'last_week'
+  | 'last_month';
+
+function formatLocalDateISO(dt: Date): string {
+  const y = dt.getFullYear();
+  const m = String(dt.getMonth() + 1).padStart(2, '0');
+  const d = String(dt.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
 
 interface WorkLogReportsViewProps {
   projects: Project[];
@@ -49,7 +68,9 @@ interface WorkLogReportsViewProps {
   meetings: Meeting[];
   visits: CustomerVisit[];
   workLogs: WorkLog[];
+  isReadOnly?: boolean;
   onAddWorkLog: (entry: Omit<WorkLog, 'id' | 'createdAt'>) => void;
+  onUpdateWorkLog: (logId: string, entry: Omit<WorkLog, 'id' | 'createdAt'>) => void;
   onToggleWorkLogStatus: (logId: string) => void;
   onDeleteWorkLog: (logId: string) => void;
   onOpenMaintenanceSettings?: () => void;
@@ -62,7 +83,9 @@ export const WorkLogReportsView: React.FC<WorkLogReportsViewProps> = ({
   meetings,
   visits,
   workLogs,
+  isReadOnly = false,
   onAddWorkLog,
+  onUpdateWorkLog,
   onToggleWorkLogStatus,
   onDeleteWorkLog,
   onOpenMaintenanceSettings,
@@ -89,6 +112,8 @@ export const WorkLogReportsView: React.FC<WorkLogReportsViewProps> = ({
   const [reportTrackFilter, setReportTrackFilter] =
     useState<ReportTrackFilter>('fulltime_maintenance');
   const [reportProjectId, setReportProjectId] = useState('all');
+  const [editingLog, setEditingLog] = useState<WorkLog | null>(null);
+  const [chartModalOpen, setChartModalOpen] = useState(false);
 
   const projectMap = useMemo(
     () => new Map(projects.map((p) => [p.id, p])),
@@ -279,21 +304,91 @@ export const WorkLogReportsView: React.FC<WorkLogReportsViewProps> = ({
     }
   };
 
-  const applyPreset = (preset: 'today' | 'this_week' | 'next_14' | 'last_30') => {
-    if (preset === 'today') {
-      setReportStart(today);
-      setReportEnd(today);
-    } else if (preset === 'this_week') {
-      setReportStart(addDaysISO(today, -6));
-      setReportEnd(today);
-    } else if (preset === 'next_14') {
-      setReportStart(today);
-      setReportEnd(addDaysISO(today, 14));
-    } else {
-      setReportStart(addDaysISO(today, -30));
-      setReportEnd(addDaysISO(today, 7));
-    }
+  const datePresetRanges = useMemo(() => {
+    const [ty, tm, td] = today.split('-').map(Number);
+    const todayDate = new Date(ty, tm - 1, td);
+    const daysSinceMonday = (todayDate.getDay() + 6) % 7;
+    const thisMonday = addDaysISO(today, -daysSinceMonday);
+    const thisFriday = addDaysISO(thisMonday, 4);
+    const lastMonday = addDaysISO(thisMonday, -7);
+    const lastFriday = addDaysISO(lastMonday, 4);
+    const yesterday = addDaysISO(today, -1);
+
+    const thisMonthStart = formatLocalDateISO(new Date(ty, tm - 2, 26));
+    const thisMonthEnd = formatLocalDateISO(new Date(ty, tm - 1, 25));
+    const lastMonthStart = formatLocalDateISO(new Date(ty, tm - 3, 26));
+    const lastMonthEnd = formatLocalDateISO(new Date(ty, tm - 2, 25));
+
+    return {
+      today: {
+        label: 'Today',
+        title: 'Today',
+        start: today,
+        end: today,
+      },
+      last_day: {
+        label: 'Last Day',
+        title: 'Yesterday',
+        start: yesterday,
+        end: yesterday,
+      },
+      this_week: {
+        label: 'This Week',
+        title: 'Monday to Friday this week',
+        start: thisMonday,
+        end: thisFriday,
+      },
+      this_month: {
+        label: 'This Month',
+        title: '26th last month to 25th this month',
+        start: thisMonthStart,
+        end: thisMonthEnd,
+      },
+      last_week: {
+        label: 'Last Week',
+        title: 'Last Monday to last Friday',
+        start: lastMonday,
+        end: lastFriday,
+      },
+      last_month: {
+        label: 'Last Month',
+        title: '26th two months ago to 25th last month',
+        start: lastMonthStart,
+        end: lastMonthEnd,
+      },
+    } satisfies Record<
+      ReportDatePreset,
+      { label: string; title: string; start: string; end: string }
+    >;
+  }, [today]);
+
+  const applyPreset = (preset: ReportDatePreset) => {
+    const range = datePresetRanges[preset];
+    setReportStart(range.start);
+    setReportEnd(range.end);
   };
+
+  const chartFilterLabel = useMemo(() => {
+    const trackText =
+      reportTrackFilter === 'all'
+        ? 'All Track'
+        : reportTrackFilter === 'fulltime_maintenance'
+          ? 'Full-time & Maintenance'
+          : reportTrackFilter === 'fulltime'
+            ? 'Full-time Only'
+            : reportTrackFilter === 'maintenance'
+              ? 'Maintenance Only'
+              : 'Freelance Only';
+    if (reportProjectId === 'all') return trackText;
+    const p = projectMap.get(reportProjectId);
+    const m = maintenanceMap.get(reportProjectId);
+    const projLabel = p
+      ? `${p.code} · ${p.name}`
+      : m
+        ? `${m.code} · ${m.name}`
+        : 'Selected Project';
+    return `${trackText} · ${projLabel}`;
+  }, [reportTrackFilter, reportProjectId, projectMap, maintenanceMap]);
 
   return (
     <div className="space-y-6">
@@ -613,34 +708,35 @@ export const WorkLogReportsView: React.FC<WorkLogReportsViewProps> = ({
                 </div>
 
                 <div className="flex flex-wrap items-center gap-1.5 text-xs">
-                  <button
-                    type="button"
-                    onClick={() => applyPreset('today')}
-                    className="min-h-[36px] sm:min-h-0 rounded border border-slate-200 bg-slate-50 px-3 sm:px-2.5 py-1 font-medium text-slate-700 hover:bg-slate-100 whitespace-nowrap"
-                  >
-                    Today
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => applyPreset('this_week')}
-                    className="min-h-[36px] sm:min-h-0 rounded border border-slate-200 bg-slate-50 px-3 sm:px-2.5 py-1 font-medium text-slate-700 hover:bg-slate-100 whitespace-nowrap"
-                  >
-                    Last 7d
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => applyPreset('next_14')}
-                    className="min-h-[36px] sm:min-h-0 rounded border border-slate-200 bg-slate-50 px-3 sm:px-2.5 py-1 font-medium text-slate-700 hover:bg-slate-100 whitespace-nowrap"
-                  >
-                    Next 14d
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => applyPreset('last_30')}
-                    className="min-h-[36px] sm:min-h-0 rounded border border-slate-200 bg-slate-50 px-3 sm:px-2.5 py-1 font-medium text-slate-700 hover:bg-slate-100 whitespace-nowrap"
-                  >
-                    30d Window
-                  </button>
+                  {(
+                    [
+                      'today',
+                      'last_day',
+                      'this_week',
+                      'this_month',
+                      'last_week',
+                      'last_month',
+                    ] as const
+                  ).map((presetKey) => {
+                    const preset = datePresetRanges[presetKey];
+                    const isActive =
+                      reportStart === preset.start && reportEnd === preset.end;
+                    return (
+                      <button
+                        key={presetKey}
+                        type="button"
+                        onClick={() => applyPreset(presetKey)}
+                        title={preset.title}
+                        className={`min-h-[36px] sm:min-h-0 rounded border px-2.5 py-1 font-medium whitespace-nowrap transition-colors ${
+                          isActive
+                            ? 'border-blue-600 bg-blue-50 text-blue-700'
+                            : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
+                        }`}
+                      >
+                        {preset.label}
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
 
@@ -796,10 +892,18 @@ export const WorkLogReportsView: React.FC<WorkLogReportsViewProps> = ({
                 <button
                   type="button"
                   onClick={() => window.print()}
-                  className="col-span-2 sm:col-span-1 inline-flex min-h-[40px] sm:min-h-0 items-center justify-center gap-1.5 rounded-md border border-slate-200 bg-white px-3.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap"
+                  className="inline-flex min-h-[40px] sm:min-h-0 items-center justify-center gap-1.5 rounded-md border border-slate-200 bg-white px-3.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap"
                 >
                   <Printer className="h-3.5 w-3.5" />
                   <span>Print Report</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setChartModalOpen(true)}
+                  className="inline-flex min-h-[40px] sm:min-h-0 items-center justify-center gap-1.5 rounded-md border border-emerald-200 bg-emerald-50 px-3.5 py-2 text-xs font-semibold text-emerald-800 hover:bg-emerald-100 whitespace-nowrap"
+                >
+                  <BarChart3 className="h-3.5 w-3.5" />
+                  <span>View Chart</span>
                 </button>
               </div>
             </div>
@@ -901,8 +1005,9 @@ export const WorkLogReportsView: React.FC<WorkLogReportsViewProps> = ({
                               <div className="flex items-center gap-1.5 shrink-0 no-print">
                                 <button
                                   type="button"
+                                  disabled={isReadOnly}
                                   onClick={() => onToggleWorkLogStatus(l.id)}
-                                  className={`inline-flex min-h-[34px] items-center gap-1.5 rounded border px-2.5 py-1 text-xs font-medium transition-colors ${
+                                  className={`inline-flex min-h-[34px] items-center gap-1.5 rounded border px-2.5 py-1 text-xs font-medium transition-colors disabled:opacity-50 ${
                                     l.status === 'done'
                                       ? 'border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100'
                                       : 'border-blue-200 bg-blue-50 text-blue-700 hover:bg-blue-100'
@@ -916,14 +1021,28 @@ export const WorkLogReportsView: React.FC<WorkLogReportsViewProps> = ({
                                   )}
                                   <span>{l.status === 'done' ? 'Done' : 'Doing'}</span>
                                 </button>
-                                <button
-                                  type="button"
-                                  onClick={() => onDeleteWorkLog(l.id)}
-                                  className="inline-flex h-9 w-9 items-center justify-center rounded-md text-slate-400 hover:bg-red-50 hover:text-red-600"
-                                  aria-label={`Delete log ${l.title}`}
-                                >
-                                  <Trash2 className="h-4 w-4" />
-                                </button>
+                                {!isReadOnly && (
+                                  <>
+                                    <button
+                                      type="button"
+                                      onClick={() => setEditingLog(l)}
+                                      className="inline-flex h-9 w-9 items-center justify-center rounded-md text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+                                      aria-label={`Edit log ${l.title}`}
+                                      title="Edit entry"
+                                    >
+                                      <Edit2 className="h-4 w-4" />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => onDeleteWorkLog(l.id)}
+                                      className="inline-flex h-9 w-9 items-center justify-center rounded-md text-slate-400 hover:bg-red-50 hover:text-red-600"
+                                      aria-label={`Delete log ${l.title}`}
+                                      title="Delete entry"
+                                    >
+                                      <Trash2 className="h-4 w-4" />
+                                    </button>
+                                  </>
+                                )}
                               </div>
                             </div>
                           </div>
@@ -948,7 +1067,7 @@ export const WorkLogReportsView: React.FC<WorkLogReportsViewProps> = ({
                           <th className="py-2.5 pr-3 font-medium">Project / Track</th>
                           <th className="py-2.5 pr-3 font-medium">Status</th>
                           <th className="py-2.5 pr-2 text-right font-medium">Duration</th>
-                          <th className="py-2.5 w-8 no-print">
+                          <th className="py-2.5 w-16 text-right font-medium no-print">
                             <span className="sr-only">Actions</span>
                           </th>
                         </tr>
@@ -1026,15 +1145,29 @@ export const WorkLogReportsView: React.FC<WorkLogReportsViewProps> = ({
                               <td className="py-3 pr-2 text-right font-mono font-medium text-slate-900 tabular-nums whitespace-nowrap align-top">
                                 {formatDuration(l.durationMinutes)}
                               </td>
-                              <td className="py-3 text-right align-top no-print">
-                                <button
-                                  type="button"
-                                  onClick={() => onDeleteWorkLog(l.id)}
-                                  className="rounded p-1 text-slate-400 hover:bg-red-50 hover:text-red-600"
-                                  aria-label={`Delete log ${l.title}`}
-                                >
-                                  <Trash2 className="h-3.5 w-3.5" />
-                                </button>
+                              <td className="py-3 text-right align-top whitespace-nowrap no-print">
+                                {!isReadOnly && (
+                                  <div className="inline-flex items-center justify-end gap-1">
+                                    <button
+                                      type="button"
+                                      onClick={() => setEditingLog(l)}
+                                      className="rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+                                      aria-label={`Edit log ${l.title}`}
+                                      title="Edit entry"
+                                    >
+                                      <Edit2 className="h-3.5 w-3.5" />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => onDeleteWorkLog(l.id)}
+                                      className="rounded p-1 text-slate-400 hover:bg-red-50 hover:text-red-600"
+                                      aria-label={`Delete log ${l.title}`}
+                                      title="Delete entry"
+                                    >
+                                      <Trash2 className="h-3.5 w-3.5" />
+                                    </button>
+                                  </div>
+                                )}
                               </td>
                             </tr>
                           );
@@ -1059,6 +1192,35 @@ export const WorkLogReportsView: React.FC<WorkLogReportsViewProps> = ({
           </section>
         </div>
       </div>
+
+      <DailyEntryModal
+        open={Boolean(editingLog)}
+        editingWorkLog={editingLog}
+        projects={projects}
+        maintenanceProjects={maintenanceProjects}
+        tasks={tasks}
+        meetings={meetings}
+        visits={visits}
+        workLogs={workLogs}
+        onClose={() => setEditingLog(null)}
+        onSave={(entry) => {
+          if (editingLog && !isReadOnly) {
+            onUpdateWorkLog(editingLog.id, entry);
+          }
+        }}
+        onOpenMaintenanceSettings={onOpenMaintenanceSettings}
+      />
+
+      <WorkLogChartModal
+        open={chartModalOpen}
+        startDate={reportStart}
+        endDate={reportEnd}
+        filterLabel={chartFilterLabel}
+        logs={reportLogs}
+        projects={projects}
+        maintenanceProjects={maintenanceProjects}
+        onClose={() => setChartModalOpen(false)}
+      />
     </div>
   );
 };

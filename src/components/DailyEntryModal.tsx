@@ -27,6 +27,7 @@ const MAINTENANCE_OPTION_VALUE = '__maintenance__';
 
 interface DailyEntryModalProps {
   open: boolean;
+  editingWorkLog?: WorkLog | null;
   projects: Project[];
   maintenanceProjects: MaintenanceProject[];
   tasks: Task[];
@@ -40,6 +41,7 @@ interface DailyEntryModalProps {
 
 export const DailyEntryModal: React.FC<DailyEntryModalProps> = ({
   open,
+  editingWorkLog = null,
   projects,
   maintenanceProjects,
   tasks,
@@ -73,6 +75,27 @@ export const DailyEntryModal: React.FC<DailyEntryModalProps> = ({
 
   useEffect(() => {
     if (!open) return;
+    if (editingWorkLog) {
+      setTitle(editingWorkLog.title);
+      if (editingWorkLog.maintenanceProjectId) {
+        setProjectSelection(MAINTENANCE_OPTION_VALUE);
+        setMaintenanceProjectId(editingWorkLog.maintenanceProjectId);
+      } else if (editingWorkLog.projectId) {
+        setProjectSelection(editingWorkLog.projectId);
+        setMaintenanceProjectId(sortedMaintenanceProjects[0]?.id ?? '');
+      } else {
+        setProjectSelection('');
+        setMaintenanceProjectId(sortedMaintenanceProjects[0]?.id ?? '');
+      }
+      setStatus(editingWorkLog.status);
+      setDate(editingWorkLog.date);
+      setStartTime(editingWorkLog.startTime ?? getCurrentTimeHHMM());
+      setDurationMinutes(String(editingWorkLog.durationMinutes || 60));
+      setNotes(editingWorkLog.notes ?? '');
+      setSelectedSuggestionId(null);
+      setError('');
+      return;
+    }
     setTitle('');
     setProjectSelection('');
     setMaintenanceProjectId(sortedMaintenanceProjects[0]?.id ?? '');
@@ -83,7 +106,7 @@ export const DailyEntryModal: React.FC<DailyEntryModalProps> = ({
     setNotes('');
     setSelectedSuggestionId(null);
     setError('');
-  }, [open, sortedMaintenanceProjects]);
+  }, [open, editingWorkLog, sortedMaintenanceProjects]);
 
   useBodyScrollLock(open);
 
@@ -166,7 +189,7 @@ export const DailyEntryModal: React.FC<DailyEntryModalProps> = ({
       <div className="flex h-full w-full max-w-none flex-col overflow-hidden bg-white sm:h-auto sm:max-h-[90dvh] sm:max-w-lg sm:rounded-xl sm:border sm:border-slate-200">
         <div className="flex shrink-0 items-center justify-between border-b border-slate-200 bg-white px-4 py-3.5 sm:px-6 sm:py-4">
           <h2 id="daily-entry-modal-title" className="font-display text-base font-semibold text-slate-900">
-            Daily Entry
+            {editingWorkLog ? 'Edit Work Log' : 'Daily Entry'}
           </h2>
           <button
             type="button"
@@ -468,7 +491,7 @@ export const DailyEntryModal: React.FC<DailyEntryModalProps> = ({
               type="submit"
               className="inline-flex min-h-[44px] sm:min-h-0 w-full sm:w-auto items-center justify-center rounded-md bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800"
             >
-              Save Daily Entry
+              {editingWorkLog ? 'Update Entry' : 'Save Daily Entry'}
             </button>
           </div>
         </form>

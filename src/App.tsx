@@ -2896,6 +2896,23 @@ export default function App() {
     }));
   };
 
+  const handleUpdateWorkLog = (
+    logId: string,
+    entry: Omit<WorkLog, 'id' | 'createdAt'>
+  ) => {
+    setWorkspace((prev) => ({
+      ...prev,
+      workLogs: prev.workLogs.map((l) =>
+        l.id === logId
+          ? {
+              ...l,
+              ...entry,
+            }
+          : l
+      ),
+    }));
+  };
+
   const handleToggleWorkLogStatus = (logId: string) => {
     setWorkspace((prev) => ({
       ...prev,
@@ -3327,8 +3344,12 @@ export default function App() {
               meetings={workspace.meetings}
               visits={workspace.visits}
               workLogs={workspace.workLogs}
+              isReadOnly={isReadOnly}
               onAddWorkLog={(entry) => {
                 if (!isReadOnly) handleAddWorkLog(entry);
+              }}
+              onUpdateWorkLog={(id, entry) => {
+                if (!isReadOnly) handleUpdateWorkLog(id, entry);
               }}
               onToggleWorkLogStatus={(id) => {
                 if (!isReadOnly) handleToggleWorkLogStatus(id);
