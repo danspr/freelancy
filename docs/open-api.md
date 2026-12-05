@@ -1,6 +1,6 @@
 # Freelancy Open API Documentation
 
-This guide explains how external applications, scripts, and automation tools (such as n8n, Zapier, BI dashboards, or ERP systems) can authenticate and retrieve **Work Log** data in JSON format.
+This guide explains how external applications, scripts, calendar clients, and automation tools (such as n8n, Zapier, BI dashboards, Google Calendar, Apple Calendar, or Outlook) can authenticate and retrieve **Work Log** JSON data or subscribe to live **iCalendar (`.ics`)** feeds.
 
 ---
 
@@ -266,3 +266,58 @@ resp.raise_for_status()
 result = resp.json()
 print(result["summary"], len(result["data"]))
 ```
+
+---
+
+## 8. Published Calendar Subscription (`.ics` Feed)
+
+Freelancy can publish read-only **iCalendar (RFC 5545 `.ics`)** subscription feeds so external calendar apps (Google Calendar, Apple Calendar, Microsoft Outlook, Thunderbird, or custom services) automatically poll and stay synced with your Freelancy schedule.
+
+### Creating a Published Calendar Feed
+
+1. Open **Calendar Timeline** in Freelancy.
+2. Click **Publish Calendar**.
+3. Configure the feed:
+   - **Feed Name** (shown as the subscribed calendar title via `X-WR-CALNAME`)
+   - **Work Track Scope**: `all`, `fulltime_maintenance`, `fulltime`, `maintenance`, or `freelance`
+   - **Project Filter**: All Projects or a specific project / maintenance project
+   - **Included Items**: Task Planned Dates, Task Deadlines, Meetings, Customer Visits, and optionally Completed Tasks/Meetings
+   - **Allow HTTP & Localhost Requests**: Enable if external tools or local apps fetch the `.ics` feed over plain `http://` or from `http://localhost:*`
+4. Click **Publish Calendar & Generate URL** and copy either the `https://` URL or `webcal://` URL.
+
+> **Security Notes:**
+> - Because standard calendar apps do not send custom `Authorization` or `X-API-Key` headers when subscribing to a URL, access is authorized by a high-entropy 192-bit capability token (`flc_cal_...`) stored as a SHA-256 hash on the server.
+> - The full subscription URL is displayed **only once** at creation or regeneration. You can **Edit** scope filters anytime without changing the URL, **Regenerate URL** to rotate the secret token, or **Revoke / Delete** a feed immediately.
+> - If the feed owner's local account is disabled, deleted, or loses `calendar` section access, the subscription feed immediately stops serving events.
+
+### Subscription Endpoint Overview
+
+| Property | Value |
+| :--- | :--- |
+| **ICS URL** | `https://your-app-domain/api/v1/calendar/subscribe/<feed_token>.ics` |
+| **Webcal URL** | `webcal://your-app-domain/api/v1/calendar/subscribe/<feed_token>.ics` |
+| **HTTP Method** | `GET` *(with `OPTIONS` CORS preflight support for same-origin and localhost when enabled)* |
+| **Response Content-Type** | `text/calendar; charset=utf-8` |
+| **Refresh Hint Headers / Properties** | `Cache-Control: no-cache, no-store, must-revalidate`, `REFRESH-INTERVAL;VALUE=DURATION:PT15M`, `X-PUBLISHED-TTL:PT15M` |
+
+### Subscribing in External Calendar Apps
+
+- **Google Calendar**: Left sidebar → **Other calendars (`+`)** → **From URL** → paste the `https://.../api/v1/calendar/subscribe/flc_cal_....ics` URL. *(Requires a publicly reachable HTTPS domain.)*
+- **Apple Calendar (macOS / iOS)**: **File** → **New Calendar Subscription...** → paste the `webcal://` or `https://` URL.
+- **Microsoft Outlook (Web / New Outlook)**: **Add calendar** → **Subscribe from web** → paste the `https://` URL.
+
+### Error Responses
+
+| HTTP Status | Meaning | Common Cause |
+| :--- | :--- | :--- |
+| `401 Unauthorized` | Invalid or inactive feed | Malformed token, unknown token, or revoked subscription feed |
+| `403 Forbidden` | Access denied | Plain HTTP request when `Allow HTTP & Localhost Requests` is disabled, disallowed Origin, or owner account disabled/unauthorized |
+
+### Example Request (`cURL`)
+
+```bash
+curl -X GET \
+  "http://localhost:3000/api/v1/calendar/subscribe/flc_cal_your_feed_token_here.ics" \
+  -H "Accept: text/calendar"
+```
+

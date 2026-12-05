@@ -7,6 +7,7 @@ import {
   ExternalLink,
   Plus,
   RefreshCw,
+  Rss,
   Trash2,
 } from 'lucide-react';
 import {
@@ -36,6 +37,7 @@ import {
   taskStatusLabel,
 } from '../utils/format';
 import { exportDeadlinesICS } from '../utils/exportReports';
+import { CalendarPublishModal } from './CalendarPublishModal';
 
 interface CalendarViewProps {
   projects: Project[];
@@ -72,6 +74,7 @@ interface CalendarViewProps {
   onDeleteMeeting: (meeting: Meeting) => void;
   onSyncSingleMeeting: (meeting: Meeting) => void;
   onSyncSingleMeetingOutlook: (meeting: Meeting) => void;
+  onSessionExpired: () => void;
 }
 
 function toISODate(year: number, monthIndex: number, day: number): string {
@@ -113,6 +116,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
   onDeleteMeeting,
   onSyncSingleMeeting,
   onSyncSingleMeetingOutlook,
+  onSessionExpired,
 }) => {
   const today = getTodayISO();
   const [todayYear, todayMonth] = today.split('-').map(Number);
@@ -125,6 +129,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
   const [showDeadlines, setShowDeadlines] = useState(true);
   const [showVisits, setShowVisits] = useState(true);
   const [showMeetings, setShowMeetings] = useState(true);
+  const [publishModalOpen, setPublishModalOpen] = useState(false);
 
   const projectMap = useMemo(
     () => new Map(projects.map((p) => [p.id, p])),
@@ -451,6 +456,18 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
             <Download className="h-3.5 w-3.5" />
             <span>Export .ICS</span>
           </button>
+
+          {!isReadOnly && (
+            <button
+              type="button"
+              onClick={() => setPublishModalOpen(true)}
+              className="inline-flex min-h-[40px] sm:min-h-0 items-center gap-1.5 rounded-md border border-blue-200 bg-blue-50 px-3 py-2 text-xs font-semibold text-blue-700 hover:bg-blue-100 whitespace-nowrap"
+              title="Publish a live .ics subscription URL for Google Calendar, Apple Calendar, or Outlook"
+            >
+              <Rss className="h-3.5 w-3.5" />
+              <span>Publish Calendar</span>
+            </button>
+          )}
         </div>
       </div>
 
@@ -1224,6 +1241,14 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
           </div>
         </aside>
       </div>
+
+      <CalendarPublishModal
+        isOpen={publishModalOpen}
+        onClose={() => setPublishModalOpen(false)}
+        projects={projects}
+        maintenanceProjects={maintenanceProjects}
+        onSessionExpired={onSessionExpired}
+      />
     </div>
   );
 };

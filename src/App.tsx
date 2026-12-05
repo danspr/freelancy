@@ -3301,6 +3301,7 @@ export default function App() {
               }}
               onSyncSingleMeeting={handleSyncSingleMeeting}
               onSyncSingleMeetingOutlook={handleSyncSingleMeetingOutlook}
+              onSessionExpired={handleLocalSessionExpired}
             />
           )}
 

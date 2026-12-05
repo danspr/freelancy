@@ -262,3 +262,33 @@ export interface ApiTokenSummary {
   revokedAt?: string;
   status: ApiTokenStatus;
 }
+
+export type CalendarFeedStatus = 'active' | 'revoked';
+export type CalendarFeedTrackFilter =
+  | 'all'
+  | 'fulltime_maintenance'
+  | 'fulltime'
+  | 'maintenance'
+  | 'freelance';
+
+export interface CalendarFeedSummary {
+  id: string;
+  name: string;
+  tokenPrefix: string;
+  userId: string;
+  username: string;
+  createdByUserId: string;
+  createdByUsername: string;
+  trackFilter: CalendarFeedTrackFilter;
+  projectId: string;
+  includePlanned: boolean;
+  includeDeadlines: boolean;
+  includeVisits: boolean;
+  includeMeetings: boolean;
+  includeCompleted: boolean;
+  allowHttpLocalhost: boolean;
+  createdAt: string;
+  lastAccessedAt?: string;
+  revokedAt?: string;
+  status: CalendarFeedStatus;
+}

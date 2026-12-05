@@ -1,6 +1,8 @@
 import {
   ApiTokenSummary,
   AuthStatusResponse,
+  CalendarFeedSummary,
+  CalendarFeedTrackFilter,
   LocalUser,
   LocalUserRole,
   LocalUserStatus,
@@ -247,6 +249,89 @@ export async function revokeApiToken(tokenId: string): Promise<ApiTokenSummary> 
 export async function deleteApiToken(tokenId: string): Promise<void> {
   await localAuthFetch<{ ok: boolean }>(
     `/api/auth/tokens/${encodeURIComponent(tokenId)}`,
+    {
+      method: 'DELETE',
+    }
+  );
+}
+
+export async function listCalendarFeeds(): Promise<CalendarFeedSummary[]> {
+  const data = await localAuthFetch<{ feeds: CalendarFeedSummary[] }>(
+    '/api/calendar/feeds'
+  );
+  return data.feeds;
+}
+
+export interface CalendarFeedPayload {
+  name: string;
+  trackFilter: CalendarFeedTrackFilter;
+  projectId: string;
+  includePlanned: boolean;
+  includeDeadlines: boolean;
+  includeVisits: boolean;
+  includeMeetings: boolean;
+  includeCompleted: boolean;
+  allowHttpLocalhost: boolean;
+}
+
+export async function createCalendarFeed(payload: CalendarFeedPayload): Promise<{
+  feed: CalendarFeedSummary;
+  feedToken: string;
+  subscribePath: string;
+}> {
+  return localAuthFetch<{
+    feed: CalendarFeedSummary;
+    feedToken: string;
+    subscribePath: string;
+  }>('/api/calendar/feeds', {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function updateCalendarFeed(
+  feedId: string,
+  payload: Partial<CalendarFeedPayload>
+): Promise<CalendarFeedSummary> {
+  const data = await localAuthFetch<{ feed: CalendarFeedSummary }>(
+    `/api/calendar/feeds/${encodeURIComponent(feedId)}`,
+    {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }
+  );
+  return data.feed;
+}
+
+export async function regenerateCalendarFeed(feedId: string): Promise<{
+  feed: CalendarFeedSummary;
+  feedToken: string;
+  subscribePath: string;
+}> {
+  return localAuthFetch<{
+    feed: CalendarFeedSummary;
+    feedToken: string;
+    subscribePath: string;
+  }>(`/api/calendar/feeds/${encodeURIComponent(feedId)}/regenerate`, {
+    method: 'POST',
+  });
+}
+
+export async function revokeCalendarFeed(
+  feedId: string
+): Promise<CalendarFeedSummary> {
+  const data = await localAuthFetch<{ feed: CalendarFeedSummary }>(
+    `/api/calendar/feeds/${encodeURIComponent(feedId)}/revoke`,
+    {
+      method: 'PATCH',
+    }
+  );
+  return data.feed;
+}
+
+export async function deleteCalendarFeed(feedId: string): Promise<void> {
+  await localAuthFetch<{ ok: boolean }>(
+    `/api/calendar/feeds/${encodeURIComponent(feedId)}`,
     {
       method: 'DELETE',
     }

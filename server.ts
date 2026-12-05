@@ -9,38 +9,53 @@ import { fileURLToPath } from 'url';
 import {
   deleteApiTokenRecord,
   deleteApiTokensForUser,
+  deleteCalendarFeedRecord,
+  deleteCalendarFeedsForUser,
   deleteLocalSession,
   deleteLocalSessionsForUser,
   deleteLocalUserRecord,
   findActiveApiTokenByHash,
+  findActiveCalendarFeedByHash,
   getAllLocalUsers,
   getApiTokenById,
+  getCalendarFeedById,
   getLocalSession,
   getLocalUserById,
   getLocalUserByUsername,
   getLocalUserCount,
   initDatabase,
   insertApiToken,
+  insertCalendarFeed,
   insertLocalUser,
   isWorkspaceInitialized,
   listActiveApiTokenPolicies,
+  listActiveCalendarFeedHttpFlags,
   listApiTokens,
+  listCalendarFeeds,
   pruneExpiredLocalSessions,
   readWorkspaceFromDb,
   revokeApiTokenRecord,
+  revokeCalendarFeedRecord,
+  rotateCalendarFeedToken,
   type ApiTokenAccessPolicy,
+  type CalendarFeedTrackFilter,
   type LocalUserRole,
   type LocalUserStatus,
   type StoredApiToken,
+  type StoredCalendarFeed,
   type StoredLocalUser,
   type WorkspaceSection,
   toPublicApiToken,
+  toPublicCalendarFeed,
   touchApiTokenLastUsed,
+  touchCalendarFeedLastAccessed,
   updateApiTokenPolicyRecord,
+  updateCalendarFeedRecord,
   updateLocalUserRecord,
   upsertLocalSession,
   writeWorkspaceToDb,
 } from './server/db.ts';
+import { buildCalendarFeedIcs } from './server/calendarIcs.ts';
 
 dotenv.config();
 
@@ -457,6 +472,63 @@ function requireUsersManageAuth(
     return;
   }
   next();
+}
+
+function requireCalendarPublishAuth(
+  req: AuthedRequest,
+  res: Response,
+  next: NextFunction
+) {
+  if (!req.localUser) {
+    res.status(401).json({ error: 'Authentication required.' });
+    return;
+  }
+  if (req.localUser.role === 'viewer') {
+    res.status(403).json({
+      error: 'Read-only accounts cannot publish or modify calendar subscriptions.',
+    });
+    return;
+  }
+  const canCalendar =
+    req.localUser.role === 'admin' ||
+    req.localUser.allowedSections.includes('calendar') ||
+    req.localUser.allowedSections.includes('settings');
+  if (!canCalendar) {
+    res.status(403).json({ error: 'Calendar permission is required.' });
+    return;
+  }
+  next();
+}
+
+function canManageCalendarFeed(
+  user: PublicLocalUser,
+  feed: StoredCalendarFeed
+): boolean {
+  if (user.role === 'admin') return true;
+  return feed.userId === user.id || feed.createdByUserId === user.id;
+}
+
+function generateCalendarFeedToken(): {
+  plaintextToken: string;
+  tokenPrefix: string;
+  tokenHash: string;
+} {
+  const rawHex = crypto.randomBytes(24).toString('hex');
+  const plaintextToken = `flc_cal_${rawHex}`;
+  const tokenPrefix = plaintextToken.slice(0, 17);
+  const tokenHash = hashApiToken(plaintextToken);
+  return { plaintextToken, tokenPrefix, tokenHash };
+}
+
+function parseCalendarFeedTrackFilter(raw: unknown): CalendarFeedTrackFilter | null {
+  if (raw === undefined || raw === null || raw === '') return 'all';
+  const val = String(raw).trim().toLowerCase();
+  if (val === 'all' || val === 'all_track') return 'all';
+  if (val === 'fulltime_maintenance') return 'fulltime_maintenance';
+  if (val === 'fulltime' || val === 'full-time') return 'fulltime';
+  if (val === 'maintenance') return 'maintenance';
+  if (val === 'freelance') return 'freelance';
+  return null;
 }
 
 async function refreshOutlookAccessToken(
@@ -1277,6 +1349,7 @@ async function startServer() {
       deleteLocalUserRecord(targetId);
       deleteLocalSessionsForUser(targetId);
       deleteApiTokensForUser(targetId);
+      deleteCalendarFeedsForUser(targetId);
       res.json({ ok: true });
     }
   );
@@ -1638,6 +1711,346 @@ async function startServer() {
       });
     }
   );
+
+  // Calendar Subscription Feed Management
+  app.get(
+    '/api/calendar/feeds',
+    requireLocalAuth,
+    requireCalendarPublishAuth,
+    (req: AuthedRequest, res: Response) => {
+      const feeds =
+        req.localUser!.role === 'admin'
+          ? listCalendarFeeds()
+          : listCalendarFeeds(req.localUser!.id);
+      res.json({ feeds });
+    }
+  );
+
+  app.post(
+    '/api/calendar/feeds',
+    requireLocalAuth,
+    requireCalendarPublishAuth,
+    (req: AuthedRequest, res: Response) => {
+      const rawName = typeof req.body?.name === 'string' ? req.body.name.trim() : '';
+      if (rawName.length < 2 || rawName.length > 80) {
+        res.status(400).json({
+          error: 'Calendar feed name must be between 2 and 80 characters.',
+        });
+        return;
+      }
+
+      const trackFilter = parseCalendarFeedTrackFilter(req.body?.trackFilter);
+      if (!trackFilter) {
+        res.status(400).json({ error: 'Invalid track filter for calendar feed.' });
+        return;
+      }
+
+      const rawProjectId =
+        typeof req.body?.projectId === 'string' && req.body.projectId.trim()
+          ? req.body.projectId.trim().slice(0, 120)
+          : 'all';
+
+      const includePlanned = req.body?.includePlanned !== false;
+      const includeDeadlines = req.body?.includeDeadlines !== false;
+      const includeVisits = req.body?.includeVisits !== false;
+      const includeMeetings = req.body?.includeMeetings !== false;
+      const includeCompleted = req.body?.includeCompleted !== false;
+      const allowHttpLocalhost = req.body?.allowHttpLocalhost === true;
+
+      if (!includePlanned && !includeDeadlines && !includeVisits && !includeMeetings) {
+        res.status(400).json({
+          error: 'Select at least one calendar item type to publish.',
+        });
+        return;
+      }
+
+      const { plaintextToken, tokenPrefix, tokenHash } = generateCalendarFeedToken();
+      const storedFeed: StoredCalendarFeed = {
+        id: `cal_${crypto.randomBytes(8).toString('hex')}`,
+        name: rawName,
+        tokenPrefix,
+        tokenHash,
+        userId: req.localUser!.id,
+        username: req.localUser!.username,
+        createdByUserId: req.localUser!.id,
+        createdByUsername: req.localUser!.username,
+        trackFilter,
+        projectId: rawProjectId,
+        includePlanned,
+        includeDeadlines,
+        includeVisits,
+        includeMeetings,
+        includeCompleted,
+        allowHttpLocalhost,
+        createdAt: new Date().toISOString(),
+      };
+
+      insertCalendarFeed(storedFeed);
+      res.status(201).json({
+        feed: toPublicCalendarFeed(storedFeed),
+        feedToken: plaintextToken,
+        subscribePath: `/api/v1/calendar/subscribe/${plaintextToken}.ics`,
+      });
+    }
+  );
+
+  app.patch(
+    '/api/calendar/feeds/:feedId',
+    requireLocalAuth,
+    requireCalendarPublishAuth,
+    (req: AuthedRequest, res: Response) => {
+      const feedId = String(req.params.feedId || '');
+      const existing = getCalendarFeedById(feedId);
+      if (!existing) {
+        res.status(404).json({ error: 'Calendar feed not found.' });
+        return;
+      }
+      if (!canManageCalendarFeed(req.localUser!, existing)) {
+        res.status(403).json({ error: 'Not authorized to modify this calendar feed.' });
+        return;
+      }
+
+      const nextName =
+        typeof req.body?.name === 'string' && req.body.name.trim()
+          ? req.body.name.trim()
+          : existing.name;
+      if (nextName.length < 2 || nextName.length > 80) {
+        res.status(400).json({
+          error: 'Calendar feed name must be between 2 and 80 characters.',
+        });
+        return;
+      }
+
+      const nextTrack =
+        req.body?.trackFilter !== undefined
+          ? parseCalendarFeedTrackFilter(req.body.trackFilter)
+          : existing.trackFilter;
+      if (!nextTrack) {
+        res.status(400).json({ error: 'Invalid track filter for calendar feed.' });
+        return;
+      }
+
+      const nextProjectId =
+        typeof req.body?.projectId === 'string' && req.body.projectId.trim()
+          ? req.body.projectId.trim().slice(0, 120)
+          : existing.projectId;
+
+      const includePlanned =
+        typeof req.body?.includePlanned === 'boolean'
+          ? req.body.includePlanned
+          : existing.includePlanned;
+      const includeDeadlines =
+        typeof req.body?.includeDeadlines === 'boolean'
+          ? req.body.includeDeadlines
+          : existing.includeDeadlines;
+      const includeVisits =
+        typeof req.body?.includeVisits === 'boolean'
+          ? req.body.includeVisits
+          : existing.includeVisits;
+      const includeMeetings =
+        typeof req.body?.includeMeetings === 'boolean'
+          ? req.body.includeMeetings
+          : existing.includeMeetings;
+      const includeCompleted =
+        typeof req.body?.includeCompleted === 'boolean'
+          ? req.body.includeCompleted
+          : existing.includeCompleted;
+      const allowHttpLocalhost =
+        typeof req.body?.allowHttpLocalhost === 'boolean'
+          ? req.body.allowHttpLocalhost
+          : existing.allowHttpLocalhost;
+
+      if (!includePlanned && !includeDeadlines && !includeVisits && !includeMeetings) {
+        res.status(400).json({
+          error: 'Select at least one calendar item type to publish.',
+        });
+        return;
+      }
+
+      updateCalendarFeedRecord(feedId, {
+        name: nextName,
+        trackFilter: nextTrack,
+        projectId: nextProjectId,
+        includePlanned,
+        includeDeadlines,
+        includeVisits,
+        includeMeetings,
+        includeCompleted,
+        allowHttpLocalhost,
+      });
+      const updated = getCalendarFeedById(feedId)!;
+      res.json({ feed: toPublicCalendarFeed(updated) });
+    }
+  );
+
+  app.post(
+    '/api/calendar/feeds/:feedId/regenerate',
+    requireLocalAuth,
+    requireCalendarPublishAuth,
+    (req: AuthedRequest, res: Response) => {
+      const feedId = String(req.params.feedId || '');
+      const existing = getCalendarFeedById(feedId);
+      if (!existing) {
+        res.status(404).json({ error: 'Calendar feed not found.' });
+        return;
+      }
+      if (!canManageCalendarFeed(req.localUser!, existing)) {
+        res.status(403).json({ error: 'Not authorized to regenerate this calendar feed.' });
+        return;
+      }
+
+      const { plaintextToken, tokenPrefix, tokenHash } = generateCalendarFeedToken();
+      rotateCalendarFeedToken(feedId, tokenPrefix, tokenHash);
+      const updated = getCalendarFeedById(feedId)!;
+      res.json({
+        feed: toPublicCalendarFeed(updated),
+        feedToken: plaintextToken,
+        subscribePath: `/api/v1/calendar/subscribe/${plaintextToken}.ics`,
+      });
+    }
+  );
+
+  app.patch(
+    '/api/calendar/feeds/:feedId/revoke',
+    requireLocalAuth,
+    requireCalendarPublishAuth,
+    (req: AuthedRequest, res: Response) => {
+      const feedId = String(req.params.feedId || '');
+      const existing = getCalendarFeedById(feedId);
+      if (!existing) {
+        res.status(404).json({ error: 'Calendar feed not found.' });
+        return;
+      }
+      if (!canManageCalendarFeed(req.localUser!, existing)) {
+        res.status(403).json({ error: 'Not authorized to revoke this calendar feed.' });
+        return;
+      }
+
+      const revokedAt = existing.revokedAt || new Date().toISOString();
+      revokeCalendarFeedRecord(feedId, revokedAt);
+      const updated = getCalendarFeedById(feedId)!;
+      res.json({ feed: toPublicCalendarFeed(updated) });
+    }
+  );
+
+  app.delete(
+    '/api/calendar/feeds/:feedId',
+    requireLocalAuth,
+    requireCalendarPublishAuth,
+    (req: AuthedRequest, res: Response) => {
+      const feedId = String(req.params.feedId || '');
+      const existing = getCalendarFeedById(feedId);
+      if (!existing) {
+        res.status(404).json({ error: 'Calendar feed not found.' });
+        return;
+      }
+      if (!canManageCalendarFeed(req.localUser!, existing)) {
+        res.status(403).json({ error: 'Not authorized to delete this calendar feed.' });
+        return;
+      }
+
+      deleteCalendarFeedRecord(feedId);
+      res.json({ ok: true });
+    }
+  );
+
+  // Public iCalendar Subscription Feed Endpoint (CORS preflight + ICS feed)
+  app.options('/api/v1/calendar/subscribe/:feedToken', (req: Request, res: Response) => {
+    const origin =
+      typeof req.headers.origin === 'string' ? req.headers.origin.trim() : '';
+    if (!origin) {
+      res.status(204).end();
+      return;
+    }
+
+    const sameOrigin = isSameOriginAsRequest(req, origin);
+    const allowLoopback =
+      isLoopbackHttpOrigin(origin) &&
+      listActiveCalendarFeedHttpFlags().some(Boolean);
+
+    if (!sameOrigin && !allowLoopback) {
+      res.status(403).json({
+        error:
+          'Origin not allowed. Enable "Allow HTTP & Localhost Requests" on this published calendar feed.',
+      });
+      return;
+    }
+
+    applyApiCorsHeaders(req, res, origin);
+    res.status(204).end();
+  });
+
+  app.get('/api/v1/calendar/subscribe/:feedToken', (req: Request, res: Response) => {
+    const rawParam = String(req.params.feedToken || '').trim();
+    const rawToken = rawParam.endsWith('.ics')
+      ? rawParam.slice(0, -4)
+      : rawParam;
+
+    if (!rawToken || rawToken.length > 160 || !/^flc_cal_[a-f0-9]{48}$/.test(rawToken)) {
+      res.status(401).type('text/plain').send('Invalid or malformed calendar subscription token.');
+      return;
+    }
+
+    const feed = findActiveCalendarFeedByHash(hashApiToken(rawToken));
+    if (!feed) {
+      res.status(401).type('text/plain').send('Calendar subscription not found or revoked.');
+      return;
+    }
+
+    if (feed.userId === 'env_admin') {
+      if (!getEnvAdminConfig()) {
+        res.status(403).type('text/plain').send('Calendar owner account is unavailable.');
+        return;
+      }
+    } else {
+      const owner = getLocalUserById(feed.userId);
+      if (
+        !owner ||
+        owner.status !== 'active' ||
+        (owner.role !== 'admin' && !owner.allowedSections.includes('calendar'))
+      ) {
+        res.status(403).type('text/plain').send('Calendar owner account is disabled or unauthorized.');
+        return;
+      }
+    }
+
+    const origin = typeof req.headers.origin === 'string' ? req.headers.origin.trim() : '';
+    const hasOrigin = Boolean(origin);
+    const sameOrigin = hasOrigin && isSameOriginAsRequest(req, origin);
+    const loopbackPermitted =
+      hasOrigin && feed.allowHttpLocalhost && isLoopbackHttpOrigin(origin);
+
+    if (hasOrigin && !sameOrigin && !loopbackPermitted) {
+      res
+        .status(403)
+        .type('text/plain')
+        .send('Origin not permitted for this calendar subscription.');
+      return;
+    }
+
+    if (!isHttpsTransport(req) && !feed.allowHttpLocalhost) {
+      res
+        .status(403)
+        .type('text/plain')
+        .send(
+          'Plain HTTP access is disabled for this calendar subscription. Use HTTPS or enable "Allow HTTP & Localhost Requests" in Publish Calendar.'
+        );
+      return;
+    }
+
+    if (hasOrigin && (sameOrigin || loopbackPermitted)) {
+      applyApiCorsHeaders(req, res, origin);
+    }
+
+    touchCalendarFeedLastAccessed(feed.id, new Date().toISOString());
+    const workspace = readWorkspaceFromDb();
+    const icsBody = buildCalendarFeedIcs(feed, workspace);
+
+    res.setHeader('Content-Type', 'text/calendar; charset=utf-8');
+    res.setHeader('Content-Disposition', 'inline; filename="freelancy-calendar.ics"');
+    res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+    res.status(200).send(icsBody);
+  });
 
   // SQLite Workspace Persistence API
   app.get('/api/workspace', requireLocalAuth, (_req: AuthedRequest, res: Response) => {

@@ -80,6 +80,58 @@ export interface ApiTokenAccessPolicy {
   allowedOrigins: string[];
 }
 
+export type CalendarFeedStatus = 'active' | 'revoked';
+export type CalendarFeedTrackFilter =
+  | 'all'
+  | 'fulltime_maintenance'
+  | 'fulltime'
+  | 'maintenance'
+  | 'freelance';
+
+export interface StoredCalendarFeed {
+  id: string;
+  name: string;
+  tokenPrefix: string;
+  tokenHash: string;
+  userId: string;
+  username: string;
+  createdByUserId: string;
+  createdByUsername: string;
+  trackFilter: CalendarFeedTrackFilter;
+  projectId: string;
+  includePlanned: boolean;
+  includeDeadlines: boolean;
+  includeVisits: boolean;
+  includeMeetings: boolean;
+  includeCompleted: boolean;
+  allowHttpLocalhost: boolean;
+  createdAt: string;
+  lastAccessedAt?: string;
+  revokedAt?: string;
+}
+
+export interface PublicCalendarFeed {
+  id: string;
+  name: string;
+  tokenPrefix: string;
+  userId: string;
+  username: string;
+  createdByUserId: string;
+  createdByUsername: string;
+  trackFilter: CalendarFeedTrackFilter;
+  projectId: string;
+  includePlanned: boolean;
+  includeDeadlines: boolean;
+  includeVisits: boolean;
+  includeMeetings: boolean;
+  includeCompleted: boolean;
+  allowHttpLocalhost: boolean;
+  createdAt: string;
+  lastAccessedAt?: string;
+  revokedAt?: string;
+  status: CalendarFeedStatus;
+}
+
 export interface DbProject {
   id: string;
   code: string;
@@ -421,6 +473,27 @@ const EXPECTED_TABLE_COLUMNS: Record<string, ColumnSpec[]> = {
     { name: 'last_used_at', definition: 'TEXT' },
     { name: 'revoked_at', definition: 'TEXT' },
   ],
+  calendar_feeds: [
+    { name: 'id', definition: 'TEXT' },
+    { name: 'name', definition: "TEXT NOT NULL DEFAULT ''" },
+    { name: 'token_prefix', definition: "TEXT NOT NULL DEFAULT ''" },
+    { name: 'token_hash', definition: "TEXT NOT NULL DEFAULT ''" },
+    { name: 'user_id', definition: "TEXT NOT NULL DEFAULT ''" },
+    { name: 'username', definition: "TEXT NOT NULL DEFAULT ''" },
+    { name: 'created_by_user_id', definition: "TEXT NOT NULL DEFAULT ''" },
+    { name: 'created_by_username', definition: "TEXT NOT NULL DEFAULT ''" },
+    { name: 'track_filter', definition: "TEXT NOT NULL DEFAULT 'all'" },
+    { name: 'project_id', definition: "TEXT NOT NULL DEFAULT 'all'" },
+    { name: 'include_planned', definition: 'INTEGER NOT NULL DEFAULT 1' },
+    { name: 'include_deadlines', definition: 'INTEGER NOT NULL DEFAULT 1' },
+    { name: 'include_visits', definition: 'INTEGER NOT NULL DEFAULT 1' },
+    { name: 'include_meetings', definition: 'INTEGER NOT NULL DEFAULT 1' },
+    { name: 'include_completed', definition: 'INTEGER NOT NULL DEFAULT 1' },
+    { name: 'allow_http_localhost', definition: 'INTEGER NOT NULL DEFAULT 0' },
+    { name: 'created_at', definition: "TEXT NOT NULL DEFAULT ''" },
+    { name: 'last_accessed_at', definition: 'TEXT' },
+    { name: 'revoked_at', definition: 'TEXT' },
+  ],
 };
 
 function createBaseSchemaTables(database: Database.Database): void {
@@ -587,6 +660,28 @@ function createBaseSchemaTables(database: Database.Database): void {
       allowed_origins_json TEXT NOT NULL DEFAULT '[]',
       created_at TEXT NOT NULL,
       last_used_at TEXT,
+      revoked_at TEXT
+    );
+
+    CREATE TABLE IF NOT EXISTS calendar_feeds (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      token_prefix TEXT NOT NULL,
+      token_hash TEXT NOT NULL UNIQUE,
+      user_id TEXT NOT NULL,
+      username TEXT NOT NULL,
+      created_by_user_id TEXT NOT NULL,
+      created_by_username TEXT NOT NULL,
+      track_filter TEXT NOT NULL DEFAULT 'all',
+      project_id TEXT NOT NULL DEFAULT 'all',
+      include_planned INTEGER NOT NULL DEFAULT 1,
+      include_deadlines INTEGER NOT NULL DEFAULT 1,
+      include_visits INTEGER NOT NULL DEFAULT 1,
+      include_meetings INTEGER NOT NULL DEFAULT 1,
+      include_completed INTEGER NOT NULL DEFAULT 1,
+      allow_http_localhost INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL,
+      last_accessed_at TEXT,
       revoked_at TEXT
     );
   `);
@@ -810,6 +905,37 @@ const MIGRATIONS: MigrationSpec[] = [
           `ALTER TABLE "api_tokens" ADD COLUMN "allowed_origins_json" TEXT NOT NULL DEFAULT '[]'`
         );
       }
+    },
+  },
+  {
+    version: 8,
+    name: '008_calendar_feeds',
+    up: (database) => {
+      database.exec(`
+        CREATE TABLE IF NOT EXISTS calendar_feeds (
+          id TEXT PRIMARY KEY,
+          name TEXT NOT NULL,
+          token_prefix TEXT NOT NULL,
+          token_hash TEXT NOT NULL UNIQUE,
+          user_id TEXT NOT NULL,
+          username TEXT NOT NULL,
+          created_by_user_id TEXT NOT NULL,
+          created_by_username TEXT NOT NULL,
+          track_filter TEXT NOT NULL DEFAULT 'all',
+          project_id TEXT NOT NULL DEFAULT 'all',
+          include_planned INTEGER NOT NULL DEFAULT 1,
+          include_deadlines INTEGER NOT NULL DEFAULT 1,
+          include_visits INTEGER NOT NULL DEFAULT 1,
+          include_meetings INTEGER NOT NULL DEFAULT 1,
+          include_completed INTEGER NOT NULL DEFAULT 1,
+          allow_http_localhost INTEGER NOT NULL DEFAULT 0,
+          created_at TEXT NOT NULL,
+          last_accessed_at TEXT,
+          revoked_at TEXT
+        );
+        CREATE INDEX IF NOT EXISTS idx_calendar_feeds_hash ON calendar_feeds (token_hash);
+        CREATE INDEX IF NOT EXISTS idx_calendar_feeds_user_id ON calendar_feeds (user_id);
+      `);
     },
   },
 ];
@@ -1397,6 +1523,256 @@ export function deleteApiTokenRecord(id: string): boolean {
 
 export function deleteApiTokensForUser(userId: string): void {
   db.prepare('DELETE FROM api_tokens WHERE user_id = ?').run(userId);
+}
+
+// ---- Calendar Subscription Feeds Queries ----
+
+interface CalendarFeedRow {
+  id: string;
+  name: string;
+  token_prefix: string;
+  token_hash: string;
+  user_id: string;
+  username: string;
+  created_by_user_id: string;
+  created_by_username: string;
+  track_filter: string;
+  project_id: string;
+  include_planned: number;
+  include_deadlines: number;
+  include_visits: number;
+  include_meetings: number;
+  include_completed: number;
+  allow_http_localhost: number;
+  created_at: string;
+  last_accessed_at: string | null;
+  revoked_at: string | null;
+}
+
+function sanitizeCalendarTrackFilter(raw: string): CalendarFeedTrackFilter {
+  if (
+    raw === 'fulltime_maintenance' ||
+    raw === 'fulltime' ||
+    raw === 'maintenance' ||
+    raw === 'freelance'
+  ) {
+    return raw;
+  }
+  return 'all';
+}
+
+function mapCalendarFeedRow(row: CalendarFeedRow): StoredCalendarFeed {
+  return {
+    id: row.id,
+    name: row.name,
+    tokenPrefix: row.token_prefix,
+    tokenHash: row.token_hash,
+    userId: row.user_id,
+    username: row.username,
+    createdByUserId: row.created_by_user_id,
+    createdByUsername: row.created_by_username,
+    trackFilter: sanitizeCalendarTrackFilter(row.track_filter),
+    projectId: row.project_id || 'all',
+    includePlanned: row.include_planned === 1,
+    includeDeadlines: row.include_deadlines === 1,
+    includeVisits: row.include_visits === 1,
+    includeMeetings: row.include_meetings === 1,
+    includeCompleted: row.include_completed === 1,
+    allowHttpLocalhost: row.allow_http_localhost === 1,
+    createdAt: row.created_at,
+    lastAccessedAt: row.last_accessed_at ?? undefined,
+    revokedAt: row.revoked_at ?? undefined,
+  };
+}
+
+export function toPublicCalendarFeed(feed: StoredCalendarFeed): PublicCalendarFeed {
+  return {
+    id: feed.id,
+    name: feed.name,
+    tokenPrefix: feed.tokenPrefix,
+    userId: feed.userId,
+    username: feed.username,
+    createdByUserId: feed.createdByUserId,
+    createdByUsername: feed.createdByUsername,
+    trackFilter: feed.trackFilter,
+    projectId: feed.projectId,
+    includePlanned: feed.includePlanned,
+    includeDeadlines: feed.includeDeadlines,
+    includeVisits: feed.includeVisits,
+    includeMeetings: feed.includeMeetings,
+    includeCompleted: feed.includeCompleted,
+    allowHttpLocalhost: feed.allowHttpLocalhost,
+    createdAt: feed.createdAt,
+    lastAccessedAt: feed.lastAccessedAt,
+    revokedAt: feed.revokedAt,
+    status: feed.revokedAt ? 'revoked' : 'active',
+  };
+}
+
+const CALENDAR_FEED_SELECT_COLS = `
+  id, name, token_prefix, token_hash, user_id, username,
+  created_by_user_id, created_by_username,
+  track_filter, project_id,
+  include_planned, include_deadlines, include_visits, include_meetings, include_completed,
+  allow_http_localhost, created_at, last_accessed_at, revoked_at
+`;
+
+export function listCalendarFeeds(forUserId?: string): PublicCalendarFeed[] {
+  const rows = forUserId
+    ? (db
+        .prepare(
+          `SELECT ${CALENDAR_FEED_SELECT_COLS}
+           FROM calendar_feeds
+           WHERE user_id = ? OR created_by_user_id = ?
+           ORDER BY created_at DESC`
+        )
+        .all(forUserId, forUserId) as CalendarFeedRow[])
+    : (db
+        .prepare(
+          `SELECT ${CALENDAR_FEED_SELECT_COLS}
+           FROM calendar_feeds
+           ORDER BY created_at DESC`
+        )
+        .all() as CalendarFeedRow[]);
+  return rows.map((row) => toPublicCalendarFeed(mapCalendarFeedRow(row)));
+}
+
+export function listActiveCalendarFeedHttpFlags(): boolean[] {
+  const rows = db
+    .prepare(
+      `SELECT allow_http_localhost
+       FROM calendar_feeds
+       WHERE revoked_at IS NULL`
+    )
+    .all() as Array<{ allow_http_localhost: number }>;
+  return rows.map((row) => row.allow_http_localhost === 1);
+}
+
+export function getCalendarFeedById(id: string): StoredCalendarFeed | null {
+  const row = db
+    .prepare(
+      `SELECT ${CALENDAR_FEED_SELECT_COLS}
+       FROM calendar_feeds
+       WHERE id = ?`
+    )
+    .get(id) as CalendarFeedRow | undefined;
+  return row ? mapCalendarFeedRow(row) : null;
+}
+
+export function findActiveCalendarFeedByHash(tokenHash: string): StoredCalendarFeed | null {
+  const row = db
+    .prepare(
+      `SELECT ${CALENDAR_FEED_SELECT_COLS}
+       FROM calendar_feeds
+       WHERE token_hash = ? AND revoked_at IS NULL`
+    )
+    .get(tokenHash) as CalendarFeedRow | undefined;
+  return row ? mapCalendarFeedRow(row) : null;
+}
+
+export function insertCalendarFeed(feed: StoredCalendarFeed): void {
+  db.prepare(
+    `INSERT INTO calendar_feeds
+     (id, name, token_prefix, token_hash, user_id, username, created_by_user_id, created_by_username,
+      track_filter, project_id, include_planned, include_deadlines, include_visits, include_meetings,
+      include_completed, allow_http_localhost, created_at, last_accessed_at, revoked_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+  ).run(
+    feed.id,
+    feed.name,
+    feed.tokenPrefix,
+    feed.tokenHash,
+    feed.userId,
+    feed.username,
+    feed.createdByUserId,
+    feed.createdByUsername,
+    feed.trackFilter,
+    feed.projectId,
+    feed.includePlanned ? 1 : 0,
+    feed.includeDeadlines ? 1 : 0,
+    feed.includeVisits ? 1 : 0,
+    feed.includeMeetings ? 1 : 0,
+    feed.includeCompleted ? 1 : 0,
+    feed.allowHttpLocalhost ? 1 : 0,
+    feed.createdAt,
+    feed.lastAccessedAt ?? null,
+    feed.revokedAt ?? null
+  );
+}
+
+export function updateCalendarFeedRecord(
+  id: string,
+  updates: {
+    name: string;
+    trackFilter: CalendarFeedTrackFilter;
+    projectId: string;
+    includePlanned: boolean;
+    includeDeadlines: boolean;
+    includeVisits: boolean;
+    includeMeetings: boolean;
+    includeCompleted: boolean;
+    allowHttpLocalhost: boolean;
+  }
+): boolean {
+  const info = db
+    .prepare(
+      `UPDATE calendar_feeds
+       SET name = ?, track_filter = ?, project_id = ?,
+           include_planned = ?, include_deadlines = ?, include_visits = ?,
+           include_meetings = ?, include_completed = ?, allow_http_localhost = ?
+       WHERE id = ?`
+    )
+    .run(
+      updates.name,
+      updates.trackFilter,
+      updates.projectId,
+      updates.includePlanned ? 1 : 0,
+      updates.includeDeadlines ? 1 : 0,
+      updates.includeVisits ? 1 : 0,
+      updates.includeMeetings ? 1 : 0,
+      updates.includeCompleted ? 1 : 0,
+      updates.allowHttpLocalhost ? 1 : 0,
+      id
+    );
+  return info.changes > 0;
+}
+
+export function rotateCalendarFeedToken(
+  id: string,
+  tokenPrefix: string,
+  tokenHash: string
+): boolean {
+  const info = db
+    .prepare(
+      `UPDATE calendar_feeds
+       SET token_prefix = ?, token_hash = ?, revoked_at = NULL
+       WHERE id = ?`
+    )
+    .run(tokenPrefix, tokenHash, id);
+  return info.changes > 0;
+}
+
+export function touchCalendarFeedLastAccessed(id: string, lastAccessedAt: string): void {
+  db.prepare('UPDATE calendar_feeds SET last_accessed_at = ? WHERE id = ?').run(
+    lastAccessedAt,
+    id
+  );
+}
+
+export function revokeCalendarFeedRecord(id: string, revokedAt: string): boolean {
+  const info = db
+    .prepare('UPDATE calendar_feeds SET revoked_at = COALESCE(revoked_at, ?) WHERE id = ?')
+    .run(revokedAt, id);
+  return info.changes > 0;
+}
+
+export function deleteCalendarFeedRecord(id: string): boolean {
+  const info = db.prepare('DELETE FROM calendar_feeds WHERE id = ?').run(id);
+  return info.changes > 0;
+}
+
+export function deleteCalendarFeedsForUser(userId: string): void {
+  db.prepare('DELETE FROM calendar_feeds WHERE user_id = ?').run(userId);
 }
 
 // ---- Workspace Data Queries ----
