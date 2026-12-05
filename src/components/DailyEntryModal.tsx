@@ -58,7 +58,8 @@ export const DailyEntryModal: React.FC<DailyEntryModalProps> = ({
   const [status, setStatus] = useState<WorkLogStatus>('doing');
   const [date, setDate] = useState(getTodayISO());
   const [startTime, setStartTime] = useState(getCurrentTimeHHMM());
-  const [durationMinutes, setDurationMinutes] = useState('60');
+  const [durationUnit, setDurationUnit] = useState<'hours' | 'minutes'>('hours');
+  const [durationValue, setDurationValue] = useState('1');
   const [notes, setNotes] = useState('');
   const [selectedSuggestionId, setSelectedSuggestionId] = useState<string | null>(null);
   const [error, setError] = useState('');
@@ -90,7 +91,14 @@ export const DailyEntryModal: React.FC<DailyEntryModalProps> = ({
       setStatus(editingWorkLog.status);
       setDate(editingWorkLog.date);
       setStartTime(editingWorkLog.startTime ?? getCurrentTimeHHMM());
-      setDurationMinutes(String(editingWorkLog.durationMinutes || 60));
+      const mins = editingWorkLog.durationMinutes || 60;
+      if (mins % 30 === 0) {
+        setDurationUnit('hours');
+        setDurationValue(String(Number((mins / 60).toFixed(2))));
+      } else {
+        setDurationUnit('minutes');
+        setDurationValue(String(mins));
+      }
       setNotes(editingWorkLog.notes ?? '');
       setSelectedSuggestionId(null);
       setError('');
@@ -102,7 +110,8 @@ export const DailyEntryModal: React.FC<DailyEntryModalProps> = ({
     setStatus('doing');
     setDate(getTodayISO());
     setStartTime(getCurrentTimeHHMM());
-    setDurationMinutes('60');
+    setDurationUnit('hours');
+    setDurationValue('1');
     setNotes('');
     setSelectedSuggestionId(null);
     setError('');
@@ -126,9 +135,33 @@ export const DailyEntryModal: React.FC<DailyEntryModalProps> = ({
 
   if (!open) return null;
 
-  const parsedMinutes = Math.max(5, Number(durationMinutes) || 60);
+  const rawDurationNum = Number(durationValue.replace(',', '.'));
+  const parsedMinutes =
+    Number.isFinite(rawDurationNum) && rawDurationNum > 0
+      ? Math.max(
+          5,
+          Math.round(
+            durationUnit === 'hours' ? rawDurationNum * 60 : rawDurationNum
+          )
+        )
+      : 60;
   const { endTime, nextDay } = calculateEndTimeHHMM(startTime, parsedMinutes);
   const isMaintenanceSelected = projectSelection === MAINTENANCE_OPTION_VALUE;
+
+  const handleChangeDurationUnit = (nextUnit: 'hours' | 'minutes') => {
+    if (nextUnit === durationUnit) return;
+    const currentNum = Number(durationValue.replace(',', '.'));
+    if (nextUnit === 'hours') {
+      const mins =
+        Number.isFinite(currentNum) && currentNum > 0 ? currentNum : 60;
+      setDurationValue(String(Number((mins / 60).toFixed(2))));
+    } else {
+      const hrs =
+        Number.isFinite(currentNum) && currentNum > 0 ? currentNum : 1;
+      setDurationValue(String(Math.max(5, Math.round(hrs * 60))));
+    }
+    setDurationUnit(nextUnit);
+  };
 
   const handleApplySuggestion = (item: PlannedActivitySuggestion) => {
     setSelectedSuggestionId(item.id);
@@ -145,7 +178,13 @@ export const DailyEntryModal: React.FC<DailyEntryModalProps> = ({
       setStartTime(item.startTime);
     }
     if (typeof item.durationMinutes === 'number' && item.durationMinutes > 0) {
-      setDurationMinutes(String(item.durationMinutes));
+      if (item.durationMinutes % 30 === 0) {
+        setDurationUnit('hours');
+        setDurationValue(String(Number((item.durationMinutes / 60).toFixed(2))));
+      } else {
+        setDurationUnit('minutes');
+        setDurationValue(String(item.durationMinutes));
+      }
     }
     if (item.notes) {
       setNotes(item.notes);
@@ -163,7 +202,21 @@ export const DailyEntryModal: React.FC<DailyEntryModalProps> = ({
       setError('Please select a maintenance project or configure one in Settings.');
       return;
     }
-    const mins = Math.max(5, Number(durationMinutes) || 60);
+    if (!Number.isFinite(rawDurationNum) || rawDurationNum <= 0) {
+      setError(
+        durationUnit === 'hours'
+          ? 'Please enter a valid duration in hours (minimum 0.5).'
+          : 'Please enter a valid duration in minutes (minimum 5).'
+      );
+      return;
+    }
+    const mins = Math.min(
+      1440,
+      Math.max(
+        5,
+        Math.round(durationUnit === 'hours' ? rawDurationNum * 60 : rawDurationNum)
+      )
+    );
     const calculated = calculateEndTimeHHMM(startTime, mins);
     onSave({
       title: title.trim(),
@@ -400,41 +453,80 @@ export const DailyEntryModal: React.FC<DailyEntryModalProps> = ({
               />
             </label>
 
-            <div className="grid grid-cols-3 gap-3">
-              <label className="block text-xs font-medium text-slate-700">
+            <div className="grid grid-cols-2 sm:grid-cols-12 gap-3">
+              <label className="col-span-1 sm:col-span-4 block text-xs font-medium text-slate-700">
                 Start Time
                 <input
                   type="time"
                   value={startTime}
                   onChange={(e) => setStartTime(e.target.value)}
-                  className="mt-1.5 w-full rounded-md border border-slate-200 bg-white px-2.5 py-2 font-mono text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
+                  className="mt-1.5 w-full min-h-[38px] sm:min-h-[36px] rounded-md border border-slate-200 bg-white px-2.5 py-2 font-mono text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
                   required
                 />
               </label>
 
-              <label className="block text-xs font-medium text-slate-700">
-                Duration (Min)
-                <input
-                  type="number"
-                  min={5}
-                  max={720}
-                  step={5}
-                  value={durationMinutes}
-                  onChange={(e) => setDurationMinutes(e.target.value)}
-                  className="mt-1.5 w-full rounded-md border border-slate-200 bg-white px-2.5 py-2 font-mono text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
-                />
-              </label>
-
-              <div className="block text-xs font-medium text-slate-700">
+              <div className="col-span-1 sm:col-span-3 sm:order-3 block text-xs font-medium text-slate-700">
                 <span>End Time</span>
                 <div
-                  className="mt-1.5 flex min-h-[34px] items-center justify-between rounded-md border border-slate-200 bg-slate-50 px-2.5 py-2 font-mono text-xs font-semibold text-slate-800 tabular-nums"
+                  className="mt-1.5 flex min-h-[38px] sm:min-h-[36px] items-center justify-between rounded-md border border-slate-200 bg-slate-50 px-2.5 py-2 font-mono text-xs font-semibold text-slate-800 tabular-nums"
                   aria-label="Calculated end time"
                 >
                   <span>{endTime || '—'}</span>
                   {nextDay && (
                     <span className="text-[10px] font-medium text-amber-700">+1d</span>
                   )}
+                </div>
+              </div>
+
+              <div className="col-span-2 sm:col-span-5 sm:order-2 block text-xs font-medium text-slate-700">
+                <div className="flex items-center justify-between gap-2">
+                  <label htmlFor="daily-entry-modal-duration">Duration</label>
+                  <div
+                    className="inline-flex rounded border border-slate-200 bg-slate-100 p-0.5 text-[10px] font-semibold"
+                    role="group"
+                    aria-label="Duration unit"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => handleChangeDurationUnit('hours')}
+                      className={`rounded px-1.5 py-0.5 transition-colors ${
+                        durationUnit === 'hours'
+                          ? 'bg-white text-slate-900 shadow-xs'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      Hours
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleChangeDurationUnit('minutes')}
+                      className={`rounded px-1.5 py-0.5 transition-colors ${
+                        durationUnit === 'minutes'
+                          ? 'bg-white text-slate-900 shadow-xs'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      Min
+                    </button>
+                  </div>
+                </div>
+                <div className="relative mt-1.5 flex items-center">
+                  <input
+                    id="daily-entry-modal-duration"
+                    type="number"
+                    inputMode="decimal"
+                    min={durationUnit === 'hours' ? 0.5 : 5}
+                    max={durationUnit === 'hours' ? 24 : 1440}
+                    step={durationUnit === 'hours' ? 0.5 : 5}
+                    value={durationValue}
+                    onChange={(e) => setDurationValue(e.target.value)}
+                    className="w-full min-h-[38px] sm:min-h-[36px] rounded-md border border-slate-200 bg-white px-2.5 pr-16 py-2 font-mono text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
+                  />
+                  <span className="pointer-events-none absolute right-2.5 font-mono text-[11px] text-slate-400">
+                    {durationUnit === 'hours'
+                      ? `${parsedMinutes}m`
+                      : `${Number((parsedMinutes / 60).toFixed(2))}h`}
+                  </span>
                 </div>
               </div>
             </div>
