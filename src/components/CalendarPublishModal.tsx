@@ -34,6 +34,7 @@ import {
   splitAndSortProjects,
 } from '../utils/format';
 import { useBodyScrollLock } from '../utils/useBodyScrollLock';
+import { useNotifications } from '../utils/notifications';
 
 interface CalendarPublishModalProps {
   isOpen: boolean;
@@ -63,6 +64,7 @@ export const CalendarPublishModal: React.FC<CalendarPublishModalProps> = ({
   onSessionExpired,
 }) => {
   useBodyScrollLock(isOpen);
+  const { notifyError, notifySuccess, setBackgroundBusy } = useNotifications();
 
   const [feeds, setFeeds] = useState<CalendarFeedSummary[]>([]);
   const [loading, setLoading] = useState(false);
@@ -132,6 +134,14 @@ export const CalendarPublishModal: React.FC<CalendarPublishModalProps> = ({
     setFormError(null);
   }, []);
 
+  useEffect(() => {
+    setBackgroundBusy(
+      'calendar-publish',
+      isOpen && (loading || saving || Boolean(actionBusyId))
+    );
+    return () => setBackgroundBusy('calendar-publish', false);
+  }, [isOpen, loading, saving, actionBusyId, setBackgroundBusy]);
+
   const loadFeeds = useCallback(async () => {
     setLoading(true);
     setError(null);
@@ -149,10 +159,11 @@ export const CalendarPublishModal: React.FC<CalendarPublishModalProps> = ({
         return;
       }
       setError(msg);
+      notifyError('Failed to load calendar feeds', msg);
     } finally {
       setLoading(false);
     }
-  }, [onSessionExpired, resetFormToCreate]);
+  }, [onSessionExpired, resetFormToCreate, notifyError]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -228,6 +239,7 @@ export const CalendarPublishModal: React.FC<CalendarPublishModalProps> = ({
         setFormOpen(false);
         setEditingFeed(null);
         setStatusMessage(`Updated subscription settings for "${updated.name}".`);
+        notifySuccess('Calendar feed updated', updated.name);
       } else {
         const created = await createCalendarFeed(payload);
         setFeeds((prev) => [created.feed, ...prev]);
@@ -240,6 +252,7 @@ export const CalendarPublishModal: React.FC<CalendarPublishModalProps> = ({
         setStatusMessage(
           `Published calendar feed "${created.feed.name}". Copy the subscription URL below before closing.`
         );
+        notifySuccess('Calendar feed published', created.feed.name);
       }
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Failed to save calendar feed.';
@@ -248,6 +261,7 @@ export const CalendarPublishModal: React.FC<CalendarPublishModalProps> = ({
         return;
       }
       setFormError(msg);
+      notifyError('Failed to save calendar feed', msg);
     } finally {
       setSaving(false);
     }
@@ -269,6 +283,7 @@ export const CalendarPublishModal: React.FC<CalendarPublishModalProps> = ({
       setStatusMessage(
         `Generated a new subscription URL for "${res.feed.name}". Previous URLs are now inactive.`
       );
+      notifySuccess('Subscription URL regenerated', res.feed.name);
     } catch (err: unknown) {
       const msg =
         err instanceof Error ? err.message : 'Failed to regenerate subscription URL.';
@@ -278,6 +293,7 @@ export const CalendarPublishModal: React.FC<CalendarPublishModalProps> = ({
       }
       setError(msg);
       setPendingRegenerateId(null);
+      notifyError('Failed to regenerate URL', msg);
     } finally {
       setActionBusyId(null);
     }
@@ -291,6 +307,7 @@ export const CalendarPublishModal: React.FC<CalendarPublishModalProps> = ({
       const updated = await revokeCalendarFeed(feed.id);
       setFeeds((prev) => prev.map((f) => (f.id === updated.id ? updated : f)));
       setStatusMessage(`Revoked subscription feed "${updated.name}".`);
+      notifySuccess('Calendar feed revoked', updated.name);
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Failed to revoke feed.';
       if (msg === 'LOCAL_AUTH_EXPIRED') {
@@ -298,6 +315,7 @@ export const CalendarPublishModal: React.FC<CalendarPublishModalProps> = ({
         return;
       }
       setError(msg);
+      notifyError('Failed to revoke feed', msg);
     } finally {
       setActionBusyId(null);
     }
@@ -312,6 +330,7 @@ export const CalendarPublishModal: React.FC<CalendarPublishModalProps> = ({
       setFeeds((prev) => prev.filter((f) => f.id !== feed.id));
       setPendingDeleteId(null);
       setStatusMessage(`Deleted published calendar feed "${feed.name}".`);
+      notifySuccess('Calendar feed deleted', feed.name);
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Failed to delete feed.';
       if (msg === 'LOCAL_AUTH_EXPIRED') {
@@ -320,6 +339,7 @@ export const CalendarPublishModal: React.FC<CalendarPublishModalProps> = ({
       }
       setError(msg);
       setPendingDeleteId(null);
+      notifyError('Failed to delete feed', msg);
     } finally {
       setActionBusyId(null);
     }
@@ -329,9 +349,15 @@ export const CalendarPublishModal: React.FC<CalendarPublishModalProps> = ({
     try {
       await navigator.clipboard.writeText(url);
       setCopiedKind(kind);
+      notifySuccess(
+        'Subscription URL copied',
+        kind === 'webcal' ? 'webcal:// link copied to clipboard' : 'HTTPS/HTTP link copied to clipboard'
+      );
       window.setTimeout(() => setCopiedKind(null), 2500);
     } catch {
-      setError('Unable to access clipboard. Please copy the URL manually.');
+      const msg = 'Unable to access clipboard. Please copy the URL manually.';
+      setError(msg);
+      notifyError('Copy failed', msg);
     }
   };
 

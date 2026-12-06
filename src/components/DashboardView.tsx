@@ -30,6 +30,7 @@ import {
   priorityLabel,
   trackLabel,
 } from '../utils/format';
+import { useNotifications } from '../utils/notifications';
 
 interface DashboardViewProps {
   projects: Project[];
@@ -74,6 +75,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   onOpenNewVisit,
   onOpenAlerts,
 }) => {
+  const { notifyFilterChange } = useNotifications();
   const [showArchived, setShowArchived] = useState(false);
 
   const today = getTodayISO();
@@ -248,7 +250,13 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 {archivedProjects.length > 0 && (
                   <button
                     type="button"
-                    onClick={() => setShowArchived((v) => !v)}
+                    onClick={() => {
+                      const next = !showArchived;
+                      setShowArchived(next);
+                      notifyFilterChange(
+                        next ? 'Archived projects shown' : 'Archived projects hidden'
+                      );
+                    }}
                     className={`rounded-md border px-2.5 py-1.5 sm:py-1 text-xs font-medium transition-colors whitespace-nowrap ${
                       showArchived
                         ? 'border-blue-200 bg-blue-50 text-blue-700'

@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Calendar,
@@ -37,6 +37,7 @@ import {
   taskStatusLabel,
   trackLabel,
 } from '../utils/format';
+import { useNotifications } from '../utils/notifications';
 
 interface TasksViewProps {
   projects: Project[];
@@ -82,6 +83,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
   onSyncTaskCalendar,
   onSelectProject,
 }) => {
+  const { notifyFilterChange, pulseProgress } = useNotifications();
   const todayISO = getTodayISO();
   const projectMap = useMemo(() => new Map(projects.map((p) => [p.id, p])), [projects]);
   const maintenanceMap = useMemo(
@@ -115,6 +117,23 @@ export const TasksView: React.FC<TasksViewProps> = ({
   const [search, setSearch] = useState('');
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
   const [expandedMobileTaskId, setExpandedMobileTaskId] = useState<string | null>(null);
+  const searchMountedRef = useRef(false);
+
+  useEffect(() => {
+    if (!searchMountedRef.current) {
+      searchMountedRef.current = true;
+      return;
+    }
+    pulseProgress(180);
+    const trimmed = search.trim();
+    const timer = window.setTimeout(() => {
+      notifyFilterChange(
+        trimmed ? 'Task search applied' : 'Task search cleared',
+        trimmed ? `Matching "${trimmed}"` : 'Showing all tasks in current filters'
+      );
+    }, 450);
+    return () => window.clearTimeout(timer);
+  }, [search, notifyFilterChange, pulseProgress]);
 
   const groupedFilterProjects = useMemo(
     () =>
@@ -422,6 +441,18 @@ export const TasksView: React.FC<TasksViewProps> = ({
     includeArchivedProjects ||
     search.trim() !== '';
 
+  const applyFocusFilter = (next: FocusFilter) => {
+    setFocusFilter(next);
+    const labels: Record<FocusFilter, string> = {
+      open: 'All Open Tasks',
+      all: 'All Tasks',
+      overdue: 'Overdue Tasks',
+      due_soon: `Due Soon (${deadlineLeadDays}d)`,
+      done: 'Completed Tasks',
+    };
+    notifyFilterChange('Task focus updated', labels[next]);
+  };
+
   const resetFilters = () => {
     setFocusFilter('open');
     setTrackFilter('all');
@@ -430,6 +461,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
     setPriorityFilter('all');
     setIncludeArchivedProjects(false);
     setSearch('');
+    notifyFilterChange('Task filters reset', 'Showing all open tasks');
   };
 
   const archivedProjectsCount = useMemo(
@@ -738,7 +770,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
 
           <button
             type="button"
-            onClick={() => setFocusFilter('due_soon')}
+            onClick={() => applyFocusFilter('due_soon')}
             className="border-r border-slate-200 p-3.5 sm:p-5 min-w-0 text-left hover:bg-slate-50/70 transition-colors"
           >
             <div className="text-[11px] sm:text-xs font-medium text-slate-500">
@@ -758,7 +790,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
 
           <button
             type="button"
-            onClick={() => setFocusFilter('overdue')}
+            onClick={() => applyFocusFilter('overdue')}
             className="p-3.5 sm:p-5 min-w-0 text-left hover:bg-slate-50/70 transition-colors"
           >
             <div className="flex items-center justify-between gap-1 text-[11px] sm:text-xs font-medium text-slate-500">
@@ -809,7 +841,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
               <button
                 key={tab.id}
                 type="button"
-                onClick={() => setFocusFilter(tab.id)}
+                onClick={() => applyFocusFilter(tab.id)}
                 className={`shrink-0 min-h-[34px] sm:min-h-0 rounded px-2.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
                   focusFilter === tab.id
                     ? 'bg-white text-slate-900 shadow-xs'
@@ -884,7 +916,22 @@ export const TasksView: React.FC<TasksViewProps> = ({
         >
           <select
             value={projectFilter}
-            onChange={(e) => setProjectFilter(e.target.value)}
+            onChange={(e) => {
+              const val = e.target.value;
+              setProjectFilter(val);
+              const proj = projectMap.get(val);
+              const mnt = maintenanceMap.get(val);
+              notifyFilterChange(
+                'Project filter updated',
+                val === 'all'
+                  ? 'All projects'
+                  : proj
+                    ? `${proj.code} · ${proj.name}`
+                    : mnt
+                      ? `${mnt.code} · ${mnt.name}`
+                      : undefined
+              );
+            }}
             aria-label="Filter tasks by project"
             className="col-span-2 sm:col-span-1 md:max-w-[220px] min-h-[40px] md:min-h-0 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 focus:border-blue-600 focus:outline-none"
           >
@@ -920,9 +967,18 @@ export const TasksView: React.FC<TasksViewProps> = ({
 
           <select
             value={trackFilter}
-            onChange={(e) =>
-              setTrackFilter(e.target.value as 'all' | WorkTrack | 'maintenance')
-            }
+            onChange={(e) => {
+              const val = e.target.value as 'all' | WorkTrack | 'maintenance';
+              setTrackFilter(val);
+              notifyFilterChange(
+                'Work track filter updated',
+                val === 'all'
+                  ? 'All tracks'
+                  : val === 'maintenance'
+                    ? 'Maintenance'
+                    : trackLabel(val)
+              );
+            }}
             aria-label="Filter tasks by work track"
             className="min-h-[40px] md:min-h-0 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 focus:border-blue-600 focus:outline-none"
           >
@@ -934,7 +990,14 @@ export const TasksView: React.FC<TasksViewProps> = ({
 
           <select
             value={statusFilter}
-            onChange={(e) => setStatusFilter(e.target.value as 'all' | TaskStatus)}
+            onChange={(e) => {
+              const val = e.target.value as 'all' | TaskStatus;
+              setStatusFilter(val);
+              notifyFilterChange(
+                'Status filter updated',
+                val === 'all' ? 'All statuses' : taskStatusLabel(val)
+              );
+            }}
             aria-label="Filter tasks by status"
             className="min-h-[40px] md:min-h-0 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 focus:border-blue-600 focus:outline-none"
           >
@@ -946,7 +1009,14 @@ export const TasksView: React.FC<TasksViewProps> = ({
 
           <select
             value={priorityFilter}
-            onChange={(e) => setPriorityFilter(e.target.value as 'all' | PriorityLevel)}
+            onChange={(e) => {
+              const val = e.target.value as 'all' | PriorityLevel;
+              setPriorityFilter(val);
+              notifyFilterChange(
+                'Priority filter updated',
+                val === 'all' ? 'All priorities' : priorityLabel(val)
+              );
+            }}
             aria-label="Filter tasks by priority"
             className="min-h-[40px] md:min-h-0 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 focus:border-blue-600 focus:outline-none"
           >
@@ -959,7 +1029,17 @@ export const TasksView: React.FC<TasksViewProps> = ({
 
           <select
             value={sortBy}
-            onChange={(e) => setSortBy(e.target.value as SortKey)}
+            onChange={(e) => {
+              const val = e.target.value as SortKey;
+              setSortBy(val);
+              const sortNames: Record<SortKey, string> = {
+                deadline: 'Deadline',
+                plan: 'Plan Date',
+                priority: 'Priority',
+                project: 'Project',
+              };
+              notifyFilterChange('Task sort updated', `Sorted by ${sortNames[val]}`);
+            }}
             aria-label="Sort tasks"
             className="min-h-[40px] md:min-h-0 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 focus:border-blue-600 focus:outline-none"
           >
@@ -974,7 +1054,13 @@ export const TasksView: React.FC<TasksViewProps> = ({
               <input
                 type="checkbox"
                 checked={includeArchivedProjects}
-                onChange={(e) => setIncludeArchivedProjects(e.target.checked)}
+                onChange={(e) => {
+                  const checked = e.target.checked;
+                  setIncludeArchivedProjects(checked);
+                  notifyFilterChange(
+                    checked ? 'Archived projects included' : 'Archived projects hidden'
+                  );
+                }}
                 className="h-4 w-4 md:h-3.5 md:w-3.5 rounded border-slate-300 text-blue-600 focus:ring-blue-600"
               />
               <span>Archived projects ({archivedProjectsCount})</span>

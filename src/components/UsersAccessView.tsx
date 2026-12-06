@@ -36,6 +36,7 @@ import {
 } from '../services/localAuth';
 import { formatShortDate } from '../utils/format';
 import { useBodyScrollLock } from '../utils/useBodyScrollLock';
+import { useNotifications } from '../utils/notifications';
 
 interface UsersAccessViewProps {
   currentUser: LocalUser;
@@ -111,11 +112,18 @@ export const UsersAccessView: React.FC<UsersAccessViewProps> = ({
     plaintextToken: string;
   } | null>(null);
   const [copiedToken, setCopiedToken] = useState(false);
+  const { notifyError, notifyInfo, notifySuccess, setBackgroundBusy } =
+    useNotifications();
   const [pendingTokenDeleteId, setPendingTokenDeleteId] = useState<string | null>(null);
 
   useBodyScrollLock(modalOpen || tokenModalOpen);
 
-  const loadUsers = useCallback(async () => {
+  useEffect(() => {
+    setBackgroundBusy('users-access', loading || tokensLoading || saving || creatingToken);
+    return () => setBackgroundBusy('users-access', false);
+  }, [loading, tokensLoading, saving, creatingToken, setBackgroundBusy]);
+
+  const loadUsers = useCallback(async (manualRefresh = false) => {
     setLoading(true);
     setTokensLoading(true);
     setError(null);
@@ -128,6 +136,9 @@ export const UsersAccessView: React.FC<UsersAccessViewProps> = ({
       setEnvAdminConfigured(usersData.envAdminConfigured);
       setEnvAdminUsername(usersData.envAdminUsername);
       setApiTokens(tokensData);
+      if (manualRefresh) {
+        notifyInfo('Access list refreshed', `${usersData.users.length} users · ${tokensData.length} API keys`);
+      }
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Failed to load users';
       if (msg === 'LOCAL_AUTH_EXPIRED') {
@@ -135,14 +146,15 @@ export const UsersAccessView: React.FC<UsersAccessViewProps> = ({
         return;
       }
       setError(msg);
+      notifyError('Failed to load users', msg);
     } finally {
       setLoading(false);
       setTokensLoading(false);
     }
-  }, [onSessionExpired]);
+  }, [onSessionExpired, notifyError, notifyInfo]);
 
   useEffect(() => {
-    void loadUsers();
+    void loadUsers(false);
   }, [loadUsers]);
 
   const openCreateModal = () => {
@@ -223,6 +235,7 @@ export const UsersAccessView: React.FC<UsersAccessViewProps> = ({
           onCurrentUserUpdated(updated);
         }
         setStatusMessage(`Updated access settings for @${updated.username}.`);
+        notifySuccess('User updated', `@${updated.username}`);
       } else {
         const created = await createLocalUser({
           username: formUsername.trim().toLowerCase(),
@@ -233,6 +246,7 @@ export const UsersAccessView: React.FC<UsersAccessViewProps> = ({
         });
         setUsers((prev) => [created, ...prev]);
         setStatusMessage(`Created local account @${created.username}.`);
+        notifySuccess('User created', `@${created.username}`);
       }
       setModalOpen(false);
     } catch (err: unknown) {
@@ -242,6 +256,7 @@ export const UsersAccessView: React.FC<UsersAccessViewProps> = ({
         return;
       }
       setFormError(msg);
+      notifyError('Failed to save user', msg);
     } finally {
       setSaving(false);
     }
@@ -252,13 +267,18 @@ export const UsersAccessView: React.FC<UsersAccessViewProps> = ({
       user.status === 'active' ? 'disabled' : 'active';
     setError(null);
     setStatusMessage(null);
+    setBackgroundBusy('users-action', true);
     try {
       const updated = await updateLocalUser(user.id, { status: nextStatus });
       setUsers((prev) => prev.map((u) => (u.id === updated.id ? updated : u)));
-      setStatusMessage(
+      const msg =
         nextStatus === 'disabled'
           ? `Disabled access for @${updated.username} and ended active sessions.`
-          : `Re-enabled access for @${updated.username}.`
+          : `Re-enabled access for @${updated.username}.`;
+      setStatusMessage(msg);
+      notifySuccess(
+        nextStatus === 'disabled' ? 'User disabled' : 'User re-enabled',
+        `@${updated.username}`
       );
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Status update failed';
@@ -267,18 +287,23 @@ export const UsersAccessView: React.FC<UsersAccessViewProps> = ({
         return;
       }
       setError(msg);
+      notifyError('User status update failed', msg);
+    } finally {
+      setBackgroundBusy('users-action', false);
     }
   };
 
   const handleDeleteUser = async (user: LocalUser) => {
     setError(null);
     setStatusMessage(null);
+    setBackgroundBusy('users-action', true);
     try {
       await deleteLocalUser(user.id);
       setUsers((prev) => prev.filter((u) => u.id !== user.id));
       setApiTokens((prev) => prev.filter((t) => t.userId !== user.id));
       setPendingDeleteId(null);
       setStatusMessage(`Removed account @${user.username}.`);
+      notifySuccess('User deleted', `@${user.username}`);
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Delete failed';
       if (msg === 'LOCAL_AUTH_EXPIRED') {
@@ -287,6 +312,9 @@ export const UsersAccessView: React.FC<UsersAccessViewProps> = ({
       }
       setError(msg);
       setPendingDeleteId(null);
+      notifyError('Failed to delete user', msg);
+    } finally {
+      setBackgroundBusy('users-action', false);
     }
   };
 
@@ -342,6 +370,7 @@ export const UsersAccessView: React.FC<UsersAccessViewProps> = ({
         setStatusMessage(
           `Updated HTTP / origin access settings for API key "${updated.name}".`
         );
+        notifySuccess('API key updated', updated.name);
       } catch (err: unknown) {
         const msg =
           err instanceof Error ? err.message : 'Failed to update API key settings';
@@ -350,6 +379,7 @@ export const UsersAccessView: React.FC<UsersAccessViewProps> = ({
           return;
         }
         setTokenFormError(msg);
+        notifyError('Failed to update API key', msg);
       } finally {
         setCreatingToken(false);
       }
@@ -380,6 +410,7 @@ export const UsersAccessView: React.FC<UsersAccessViewProps> = ({
       setStatusMessage(
         `Generated new API key "${res.token.name}" for @${res.token.username}.`
       );
+      notifySuccess('API key created', `${res.token.name} (@${res.token.username})`);
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Failed to create API key';
       if (msg === 'LOCAL_AUTH_EXPIRED') {
@@ -387,6 +418,7 @@ export const UsersAccessView: React.FC<UsersAccessViewProps> = ({
         return;
       }
       setTokenFormError(msg);
+      notifyError('Failed to create API key', msg);
     } finally {
       setCreatingToken(false);
     }
@@ -395,10 +427,12 @@ export const UsersAccessView: React.FC<UsersAccessViewProps> = ({
   const handleRevokeToken = async (token: ApiTokenSummary) => {
     setError(null);
     setStatusMessage(null);
+    setBackgroundBusy('token-action', true);
     try {
       const updated = await revokeApiToken(token.id);
       setApiTokens((prev) => prev.map((t) => (t.id === updated.id ? updated : t)));
       setStatusMessage(`Revoked API key "${token.name}".`);
+      notifySuccess('API key revoked', token.name);
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Failed to revoke API key';
       if (msg === 'LOCAL_AUTH_EXPIRED') {
@@ -406,17 +440,22 @@ export const UsersAccessView: React.FC<UsersAccessViewProps> = ({
         return;
       }
       setError(msg);
+      notifyError('Failed to revoke API key', msg);
+    } finally {
+      setBackgroundBusy('token-action', false);
     }
   };
 
   const handleDeleteToken = async (token: ApiTokenSummary) => {
     setError(null);
     setStatusMessage(null);
+    setBackgroundBusy('token-action', true);
     try {
       await deleteApiToken(token.id);
       setApiTokens((prev) => prev.filter((t) => t.id !== token.id));
       setPendingTokenDeleteId(null);
       setStatusMessage(`Deleted API key "${token.name}".`);
+      notifySuccess('API key deleted', token.name);
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Failed to delete API key';
       if (msg === 'LOCAL_AUTH_EXPIRED') {
@@ -425,6 +464,9 @@ export const UsersAccessView: React.FC<UsersAccessViewProps> = ({
       }
       setError(msg);
       setPendingTokenDeleteId(null);
+      notifyError('Failed to delete API key', msg);
+    } finally {
+      setBackgroundBusy('token-action', false);
     }
   };
 
@@ -432,9 +474,12 @@ export const UsersAccessView: React.FC<UsersAccessViewProps> = ({
     try {
       await navigator.clipboard.writeText(value);
       setCopiedToken(true);
+      notifySuccess('API key copied', 'Copied token to clipboard');
       window.setTimeout(() => setCopiedToken(false), 2500);
     } catch {
-      setError('Unable to access clipboard. Please copy the token manually.');
+      const msg = 'Unable to access clipboard. Please copy the token manually.';
+      setError(msg);
+      notifyError('Copy failed', msg);
     }
   };
 
@@ -459,7 +504,7 @@ export const UsersAccessView: React.FC<UsersAccessViewProps> = ({
         <div className="flex w-full sm:w-auto items-center gap-2.5 shrink-0">
           <button
             type="button"
-            onClick={() => void loadUsers()}
+            onClick={() => void loadUsers(true)}
             disabled={loading}
             className="inline-flex min-h-[42px] sm:min-h-0 flex-1 sm:flex-initial items-center justify-center gap-1.5 rounded-md border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap"
           >

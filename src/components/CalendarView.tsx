@@ -38,6 +38,7 @@ import {
 } from '../utils/format';
 import { exportDeadlinesICS } from '../utils/exportReports';
 import { CalendarPublishModal } from './CalendarPublishModal';
+import { useNotifications } from '../utils/notifications';
 
 interface CalendarViewProps {
   projects: Project[];
@@ -118,6 +119,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
   onSyncSingleMeetingOutlook,
   onSessionExpired,
 }) => {
+  const { notifyFilterChange, notifySuccess, pulseProgress } = useNotifications();
   const today = getTodayISO();
   const [todayYear, todayMonth] = today.split('-').map(Number);
 
@@ -230,28 +232,36 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
   });
 
   const handlePrevMonth = () => {
-    if (viewMonth === 0) {
-      setViewYear((y) => y - 1);
-      setViewMonth(11);
-    } else {
-      setViewMonth((m) => m - 1);
-    }
+    const nextYear = viewMonth === 0 ? viewYear - 1 : viewYear;
+    const nextMonth = viewMonth === 0 ? 11 : viewMonth - 1;
+    setViewYear(nextYear);
+    setViewMonth(nextMonth);
+    const nextLabel = new Date(nextYear, nextMonth, 1).toLocaleDateString('en-US', {
+      month: 'long',
+      year: 'numeric',
+    });
+    notifyFilterChange('Calendar month updated', nextLabel);
   };
 
   const handleNextMonth = () => {
-    if (viewMonth === 11) {
-      setViewYear((y) => y + 1);
-      setViewMonth(0);
-    } else {
-      setViewMonth((m) => m + 1);
-    }
+    const nextYear = viewMonth === 11 ? viewYear + 1 : viewYear;
+    const nextMonth = viewMonth === 11 ? 0 : viewMonth + 1;
+    setViewYear(nextYear);
+    setViewMonth(nextMonth);
+    const nextLabel = new Date(nextYear, nextMonth, 1).toLocaleDateString('en-US', {
+      month: 'long',
+      year: 'numeric',
+    });
+    notifyFilterChange('Calendar month updated', nextLabel);
   };
 
   const handleToday = () => {
-    const [y, m] = getTodayISO().split('-').map(Number);
+    const todayISO = getTodayISO();
+    const [y, m] = todayISO.split('-').map(Number);
     setViewYear(y);
     setViewMonth(m - 1);
-    setSelectedDate(getTodayISO());
+    setSelectedDate(todayISO);
+    notifyFilterChange('Jumped to Today', formatFullDate(todayISO));
   };
 
   // Group tasks, visits, meetings, Google events, and Outlook events by ISO date
@@ -441,15 +451,17 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
 
           <button
             type="button"
-            onClick={() =>
+            onClick={() => {
+              pulseProgress(260);
               exportDeadlinesICS(
                 projects,
                 tasks,
                 visits,
                 maintenanceProjects,
                 meetings
-              )
-            }
+              );
+              notifySuccess('Calendar exported (.ics)', 'Downloaded iCalendar schedule file');
+            }}
             className="inline-flex min-h-[40px] sm:min-h-0 items-center gap-1.5 rounded-md border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap"
             title="Download .ics calendar file with deadlines, meetings, and customer visits"
           >
@@ -521,7 +533,14 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
             <input
               type="checkbox"
               checked={showPlanned}
-              onChange={(e) => setShowPlanned(e.target.checked)}
+              onChange={(e) => {
+                const checked = e.target.checked;
+                setShowPlanned(checked);
+                notifyFilterChange(
+                  'Calendar filter updated',
+                  `${checked ? 'Showing' : 'Hid'} planned dates`
+                );
+              }}
               className="h-4 w-4 sm:h-3.5 sm:w-3.5 rounded border-slate-300 text-blue-600 focus:ring-blue-600"
             />
             <span>Plan dates</span>
@@ -530,7 +549,14 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
             <input
               type="checkbox"
               checked={showDeadlines}
-              onChange={(e) => setShowDeadlines(e.target.checked)}
+              onChange={(e) => {
+                const checked = e.target.checked;
+                setShowDeadlines(checked);
+                notifyFilterChange(
+                  'Calendar filter updated',
+                  `${checked ? 'Showing' : 'Hid'} task deadlines`
+                );
+              }}
               className="h-4 w-4 sm:h-3.5 sm:w-3.5 rounded border-slate-300 text-red-600 focus:ring-red-600"
             />
             <span>Deadlines</span>
@@ -539,7 +565,14 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
             <input
               type="checkbox"
               checked={showVisits}
-              onChange={(e) => setShowVisits(e.target.checked)}
+              onChange={(e) => {
+                const checked = e.target.checked;
+                setShowVisits(checked);
+                notifyFilterChange(
+                  'Calendar filter updated',
+                  `${checked ? 'Showing' : 'Hid'} customer visits`
+                );
+              }}
               className="h-4 w-4 sm:h-3.5 sm:w-3.5 rounded border-slate-300 text-amber-600 focus:ring-amber-600"
             />
             <span>Visits</span>
@@ -548,14 +581,36 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
             <input
               type="checkbox"
               checked={showMeetings}
-              onChange={(e) => setShowMeetings(e.target.checked)}
+              onChange={(e) => {
+                const checked = e.target.checked;
+                setShowMeetings(checked);
+                notifyFilterChange(
+                  'Calendar filter updated',
+                  `${checked ? 'Showing' : 'Hid'} meetings`
+                );
+              }}
               className="h-4 w-4 sm:h-3.5 sm:w-3.5 rounded border-slate-300 text-indigo-600 focus:ring-indigo-600"
             />
             <span>Meetings</span>
           </label>
           <select
             value={projectFilter}
-            onChange={(e) => setProjectFilter(e.target.value)}
+            onChange={(e) => {
+              const val = e.target.value;
+              setProjectFilter(val);
+              const proj = projectMap.get(val);
+              const mnt = maintenanceMap.get(val);
+              notifyFilterChange(
+                'Calendar project filter',
+                val === 'all'
+                  ? 'All Projects'
+                  : proj
+                    ? `${proj.code} · ${proj.name}`
+                    : mnt
+                      ? `${mnt.code} · ${mnt.name}`
+                      : 'Selected Project'
+              );
+            }}
             className="w-full sm:w-auto min-h-[38px] sm:min-h-0 rounded-md border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 focus:border-blue-600 focus:outline-none"
             aria-label="Filter calendar by project"
           >
@@ -628,7 +683,13 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                 <button
                   key={cell.iso}
                   type="button"
-                  onClick={() => setSelectedDate(cell.iso)}
+                  onClick={() => {
+                    setSelectedDate(cell.iso);
+                    notifyFilterChange(
+                      'Selected calendar date',
+                      `${formatFullDate(cell.iso)} (${combinedCount} ${combinedCount === 1 ? 'item' : 'items'})`
+                    );
+                  }}
                   className={`min-h-[58px] sm:min-h-[104px] p-1 sm:p-2 text-left align-top flex flex-col transition-colors ${
                     !cell.inMonth ? 'bg-slate-50/70 text-slate-400' : 'bg-white text-slate-900'
                   } ${isSelected ? 'ring-2 ring-inset ring-blue-600 bg-blue-50/20' : 'hover:bg-slate-50'}`}

@@ -1,6 +1,7 @@
 import {createRoot} from 'react-dom/client';
 import {registerSW} from 'virtual:pwa-register';
 import App from './App.tsx';
+import {NotificationProvider} from './utils/notifications.tsx';
 import './index.css';
 
 if ('serviceWorker' in navigator) {
@@ -24,4 +25,8 @@ if (typeof document !== 'undefined') {
   document.addEventListener('touchmove', preventMultiTouch, {passive: false});
 }
 
-createRoot(document.getElementById('root')!).render(<App />);
+createRoot(document.getElementById('root')!).render(
+  <NotificationProvider>
+    <App />
+  </NotificationProvider>
+);

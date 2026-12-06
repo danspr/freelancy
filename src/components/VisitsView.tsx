@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Bike,
   Calendar,
@@ -25,6 +25,7 @@ import {
   getTodayISO,
   splitAndSortProjects,
 } from '../utils/format';
+import { useNotifications } from '../utils/notifications';
 
 interface VisitsViewProps {
   projects: Project[];
@@ -92,10 +93,28 @@ export const VisitsView: React.FC<VisitsViewProps> = ({
   const [rangeStart, setRangeStart] = useState(initialWeek.start);
   const [rangeEnd, setRangeEnd] = useState(initialWeek.end);
 
+  const { notifyFilterChange, pulseProgress } = useNotifications();
   const [statusFilter, setStatusFilter] = useState<'all' | VisitStatus>('all');
   const [vehicleFilter, setVehicleFilter] = useState<'all' | VehicleType>('all');
   const [projectFilter, setProjectFilter] = useState<string>('all');
   const [search, setSearch] = useState('');
+  const searchMountedRef = useRef(false);
+
+  useEffect(() => {
+    if (!searchMountedRef.current) {
+      searchMountedRef.current = true;
+      return;
+    }
+    pulseProgress(180);
+    const trimmed = search.trim();
+    const timer = window.setTimeout(() => {
+      notifyFilterChange(
+        trimmed ? 'Visit search applied' : 'Visit search cleared',
+        trimmed ? `Matching "${trimmed}"` : 'Showing all visits in current filters'
+      );
+    }, 450);
+    return () => window.clearTimeout(timer);
+  }, [search, notifyFilterChange, pulseProgress]);
 
   const projectMap = useMemo(
     () => new Map(projects.map((p) => [p.id, p])),
@@ -109,30 +128,35 @@ export const VisitsView: React.FC<VisitsViewProps> = ({
 
   const applyPreset = (preset: PeriodPreset) => {
     setPeriodPreset(preset);
+    let nextBounds: { start: string; end: string } | null = null;
     if (preset === 'last_week') {
-      const b = getWeekBounds(today, -1);
-      setRangeStart(b.start);
-      setRangeEnd(b.end);
+      nextBounds = getWeekBounds(today, -1);
     } else if (preset === 'this_week') {
-      const b = getWeekBounds(today, 0);
-      setRangeStart(b.start);
-      setRangeEnd(b.end);
+      nextBounds = getWeekBounds(today, 0);
     } else if (preset === 'next_week') {
-      const b = getWeekBounds(today, 1);
-      setRangeStart(b.start);
-      setRangeEnd(b.end);
+      nextBounds = getWeekBounds(today, 1);
     } else if (preset === 'last_month') {
-      const b = getMonthBounds(today, -1);
-      setRangeStart(b.start);
-      setRangeEnd(b.end);
+      nextBounds = getMonthBounds(today, -1);
     } else if (preset === 'this_month') {
-      const b = getMonthBounds(today, 0);
-      setRangeStart(b.start);
-      setRangeEnd(b.end);
+      nextBounds = getMonthBounds(today, 0);
     } else if (preset === 'next_month') {
-      const b = getMonthBounds(today, 1);
-      setRangeStart(b.start);
-      setRangeEnd(b.end);
+      nextBounds = getMonthBounds(today, 1);
+    }
+    if (nextBounds) {
+      setRangeStart(nextBounds.start);
+      setRangeEnd(nextBounds.end);
+      const presetLabels: Record<Exclude<PeriodPreset, 'custom'>, string> = {
+        last_week: 'Last Week',
+        this_week: 'This Week',
+        next_week: 'Next Week',
+        last_month: 'Last Month',
+        this_month: 'This Month',
+        next_month: 'Next Month',
+      };
+      notifyFilterChange(
+        `Period: ${presetLabels[preset as Exclude<PeriodPreset, 'custom'>]}`,
+        `${formatShortDate(nextBounds.start)} — ${formatShortDate(nextBounds.end)}`
+      );
     }
   };
 
@@ -279,8 +303,15 @@ export const VisitsView: React.FC<VisitsViewProps> = ({
                 type="date"
                 value={rangeStart}
                 onChange={(e) => {
+                  const val = e.target.value;
                   setPeriodPreset('custom');
-                  setRangeStart(e.target.value);
+                  setRangeStart(val);
+                  if (val) {
+                    notifyFilterChange(
+                      'Start date updated',
+                      `${formatShortDate(val)} — ${formatShortDate(rangeEnd)}`
+                    );
+                  }
                 }}
                 className="flex-1 min-w-0 min-h-[38px] sm:min-h-0 rounded-md border border-slate-200 bg-white px-2 py-1 font-mono text-xs text-slate-800 focus:border-blue-600 focus:outline-none"
                 aria-label="Travel period start date"
@@ -290,8 +321,15 @@ export const VisitsView: React.FC<VisitsViewProps> = ({
                 type="date"
                 value={rangeEnd}
                 onChange={(e) => {
+                  const val = e.target.value;
                   setPeriodPreset('custom');
-                  setRangeEnd(e.target.value);
+                  setRangeEnd(val);
+                  if (val) {
+                    notifyFilterChange(
+                      'End date updated',
+                      `${formatShortDate(rangeStart)} — ${formatShortDate(val)}`
+                    );
+                  }
                 }}
                 className="flex-1 min-w-0 min-h-[38px] sm:min-h-0 rounded-md border border-slate-200 bg-white px-2 py-1 font-mono text-xs text-slate-800 focus:border-blue-600 focus:outline-none"
                 aria-label="Travel period end date"
@@ -362,7 +400,14 @@ export const VisitsView: React.FC<VisitsViewProps> = ({
           <div className="grid grid-cols-2 gap-2 w-full lg:w-auto sm:flex sm:flex-wrap sm:items-center sm:gap-2.5">
             <select
               value={statusFilter}
-              onChange={(e) => setStatusFilter(e.target.value as 'all' | VisitStatus)}
+              onChange={(e) => {
+                const val = e.target.value as 'all' | VisitStatus;
+                setStatusFilter(val);
+                notifyFilterChange(
+                  'Visit status filter updated',
+                  val === 'all' ? 'All statuses' : val.charAt(0).toUpperCase() + val.slice(1)
+                );
+              }}
               className="min-h-[38px] sm:min-h-0 rounded-md border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 focus:border-blue-600 focus:outline-none"
               aria-label="Filter visits by status"
             >
@@ -374,7 +419,14 @@ export const VisitsView: React.FC<VisitsViewProps> = ({
 
             <select
               value={vehicleFilter}
-              onChange={(e) => setVehicleFilter(e.target.value as 'all' | VehicleType)}
+              onChange={(e) => {
+                const val = e.target.value as 'all' | VehicleType;
+                setVehicleFilter(val);
+                notifyFilterChange(
+                  'Vehicle filter updated',
+                  val === 'all' ? 'All vehicles' : val === 'car' ? 'Car' : 'Motorcycle'
+                );
+              }}
               className="min-h-[38px] sm:min-h-0 rounded-md border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 focus:border-blue-600 focus:outline-none"
               aria-label="Filter visits by vehicle"
             >
@@ -385,7 +437,19 @@ export const VisitsView: React.FC<VisitsViewProps> = ({
 
             <select
               value={projectFilter}
-              onChange={(e) => setProjectFilter(e.target.value)}
+              onChange={(e) => {
+                const val = e.target.value;
+                setProjectFilter(val);
+                const proj = projectMap.get(val);
+                notifyFilterChange(
+                  'Visit project filter updated',
+                  val === 'all'
+                    ? 'All projects'
+                    : proj
+                      ? `${proj.code} · ${proj.name}`
+                      : undefined
+                );
+              }}
               className="col-span-2 min-h-[38px] sm:min-h-0 rounded-md border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 focus:border-blue-600 focus:outline-none"
               aria-label="Filter visits by project"
             >

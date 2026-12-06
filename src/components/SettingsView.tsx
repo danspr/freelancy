@@ -27,6 +27,7 @@ import { FormattedNumberInput } from './FormattedNumberInput';
 import { GoogleSignInButton } from './GoogleSignInButton';
 import { MicrosoftSignInButton } from './MicrosoftSignInButton';
 import { PWAInstallButton } from './PWAInstallButton';
+import { useNotifications } from '../utils/notifications';
 
 interface SettingsViewProps {
   currentUser: LocalUser;
@@ -100,6 +101,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onLogout,
   onOpenUsersAccess,
 }) => {
+  const { notifyError, notifyInfo, notifySuccess, setBackgroundBusy } =
+    useNotifications();
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmNewPassword, setConfirmNewPassword] = useState('');
@@ -220,6 +223,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const handleToggleBrowserAlerts = async () => {
     if (!settings.browserNotificationsEnabled && typeof Notification !== 'undefined') {
       const perm = await Notification.requestPermission();
+      if (perm !== 'granted') {
+        notifyError(
+          'Browser notifications blocked',
+          'Allow notifications in your browser site settings to receive desktop alerts.'
+        );
+      }
       onUpdateSettings({ browserNotificationsEnabled: perm === 'granted' });
     } else {
       onUpdateSettings({
@@ -236,6 +245,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         type: 'error',
         text: 'New password must be at least 6 characters.',
       });
+      notifyError('Password update failed', 'New password must be at least 6 characters.');
       return;
     }
     if (newPassword !== confirmNewPassword) {
@@ -243,10 +253,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         type: 'error',
         text: 'New password confirmation does not match.',
       });
+      notifyError('Password update failed', 'New password confirmation does not match.');
       return;
     }
 
     setSavingPassword(true);
+    setBackgroundBusy('change-password', true);
     try {
       await changeOwnPassword({ currentPassword, newPassword });
       setCurrentPassword('');
@@ -256,13 +268,17 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         type: 'success',
         text: 'Your password has been updated.',
       });
+      notifySuccess('Password updated', 'Your local workspace password was changed.');
     } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Failed to update password.';
       setPasswordStatus({
         type: 'error',
-        text: err instanceof Error ? err.message : 'Failed to update password.',
+        text: msg,
       });
+      notifyError('Password update failed', msg);
     } finally {
       setSavingPassword(false);
+      setBackgroundBusy('change-password', false);
     }
   };
 
@@ -371,7 +387,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 <>
                   <button
                     type="button"
-                    onClick={onRefreshGoogleEvents}
+                    onClick={() => {
+                      notifyInfo('Refreshing Google Calendar...');
+                      onRefreshGoogleEvents();
+                    }}
                     disabled={isSyncingCalendar}
                     className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap"
                   >
@@ -427,7 +446,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   <>
                     <button
                       type="button"
-                      onClick={onRefreshOutlookEvents}
+                      onClick={() => {
+                        notifyInfo('Refreshing Outlook Calendar...');
+                        onRefreshOutlookEvents();
+                      }}
                       disabled={isSyncingCalendar}
                       className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap"
                     >

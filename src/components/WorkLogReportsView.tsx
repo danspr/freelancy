@@ -43,6 +43,7 @@ import {
 } from '../utils/plannedSuggestions';
 import { DailyEntryModal } from './DailyEntryModal';
 import { WorkLogChartModal } from './WorkLogChartModal';
+import { useNotifications } from '../utils/notifications';
 
 const MAINTENANCE_OPTION_VALUE = '__maintenance__';
 
@@ -90,6 +91,8 @@ export const WorkLogReportsView: React.FC<WorkLogReportsViewProps> = ({
   onDeleteWorkLog,
   onOpenMaintenanceSettings,
 }) => {
+  const { notifyFilterChange, notifyInfo, notifySuccess, pulseProgress } =
+    useNotifications();
   const today = getTodayISO();
 
   // Custom daily work log form state
@@ -301,6 +304,7 @@ export const WorkLogReportsView: React.FC<WorkLogReportsViewProps> = ({
       setNotes(item.notes);
     }
     setFormError('');
+    notifyInfo('Planned item filled', item.fillTitle, { dedupeKey: 'suggestion-fill' });
   };
 
   const handleLogSubmit = (e: React.FormEvent) => {
@@ -411,6 +415,12 @@ export const WorkLogReportsView: React.FC<WorkLogReportsViewProps> = ({
     const range = datePresetRanges[preset];
     setReportStart(range.start);
     setReportEnd(range.end);
+    notifyFilterChange(
+      `Filter: ${range.label}`,
+      range.start === range.end
+        ? formatShortDate(range.start)
+        : `${formatShortDate(range.start)} – ${formatShortDate(range.end)}`
+    );
   };
 
   const chartFilterLabel = useMemo(() => {
@@ -830,7 +840,16 @@ export const WorkLogReportsView: React.FC<WorkLogReportsViewProps> = ({
                   <input
                     type="date"
                     value={reportStart}
-                    onChange={(e) => setReportStart(e.target.value)}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setReportStart(val);
+                      if (val) {
+                        notifyFilterChange(
+                          'Start date updated',
+                          `${formatShortDate(val)} – ${formatShortDate(reportEnd)}`
+                        );
+                      }
+                    }}
                     className="mt-1 w-full rounded-md border border-slate-200 bg-white px-3 py-1.5 font-mono text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
                   />
                 </label>
@@ -840,7 +859,16 @@ export const WorkLogReportsView: React.FC<WorkLogReportsViewProps> = ({
                   <input
                     type="date"
                     value={reportEnd}
-                    onChange={(e) => setReportEnd(e.target.value)}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setReportEnd(val);
+                      if (val) {
+                        notifyFilterChange(
+                          'End date updated',
+                          `${formatShortDate(reportStart)} – ${formatShortDate(val)}`
+                        );
+                      }
+                    }}
                     className="mt-1 w-full rounded-md border border-slate-200 bg-white px-3 py-1.5 font-mono text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
                   />
                 </label>
@@ -874,6 +902,17 @@ export const WorkLogReportsView: React.FC<WorkLogReportsViewProps> = ({
                       ) {
                         setReportProjectId('all');
                       }
+                      const label =
+                        nextTrack === 'all'
+                          ? 'All Track'
+                          : nextTrack === 'fulltime_maintenance'
+                            ? 'Full-time & Maintenance'
+                            : nextTrack === 'fulltime'
+                              ? 'Full-time Only'
+                              : nextTrack === 'maintenance'
+                                ? 'Maintenance Only'
+                                : 'Freelance Only';
+                      notifyFilterChange('Work track updated', label);
                     }}
                     className="mt-1 w-full rounded-md border border-slate-200 bg-white px-3 py-1.5 text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
                   >
@@ -889,7 +928,21 @@ export const WorkLogReportsView: React.FC<WorkLogReportsViewProps> = ({
                   Specific Project
                   <select
                     value={reportProjectId}
-                    onChange={(e) => setReportProjectId(e.target.value)}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setReportProjectId(val);
+                      const proj = projectMap.get(val);
+                      const mnt = maintenanceMap.get(val);
+                      const projName =
+                        val === 'all'
+                          ? 'All matching projects'
+                          : proj
+                            ? `${proj.code} · ${proj.name}`
+                            : mnt
+                              ? `${mnt.code} · ${mnt.name}`
+                              : 'Selected project';
+                      notifyFilterChange('Project filter updated', projName);
+                    }}
                     className="mt-1 w-full rounded-md border border-slate-200 bg-white px-3 py-1.5 text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
                   >
                     <option value="all">
@@ -935,7 +988,8 @@ export const WorkLogReportsView: React.FC<WorkLogReportsViewProps> = ({
               <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2 pt-1">
                 <button
                   type="button"
-                  onClick={() =>
+                  onClick={() => {
+                    pulseProgress(280);
                     exportPeriodReportCSV(
                       projects,
                       workLogs,
@@ -946,8 +1000,12 @@ export const WorkLogReportsView: React.FC<WorkLogReportsViewProps> = ({
                         projectId: reportProjectId,
                       },
                       maintenanceProjects
-                    )
-                  }
+                    );
+                    notifySuccess(
+                      'CSV report exported',
+                      `${reportLogs.length} entries (${formatShortDate(reportStart)} – ${formatShortDate(reportEnd)})`
+                    );
+                  }}
                   className="inline-flex min-h-[40px] sm:min-h-0 items-center justify-center gap-1.5 rounded-md bg-blue-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-blue-700 whitespace-nowrap"
                 >
                   <FileSpreadsheet className="h-3.5 w-3.5" />
@@ -955,7 +1013,8 @@ export const WorkLogReportsView: React.FC<WorkLogReportsViewProps> = ({
                 </button>
                 <button
                   type="button"
-                  onClick={() =>
+                  onClick={() => {
+                    pulseProgress(280);
                     exportPeriodReportJSON(
                       projects,
                       workLogs,
@@ -966,8 +1025,12 @@ export const WorkLogReportsView: React.FC<WorkLogReportsViewProps> = ({
                         projectId: reportProjectId,
                       },
                       maintenanceProjects
-                    )
-                  }
+                    );
+                    notifySuccess(
+                      'JSON report exported',
+                      `${reportLogs.length} entries (${formatShortDate(reportStart)} – ${formatShortDate(reportEnd)})`
+                    );
+                  }}
                   className="inline-flex min-h-[40px] sm:min-h-0 items-center justify-center gap-1.5 rounded-md border border-slate-200 bg-white px-3.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap"
                 >
                   <Download className="h-3.5 w-3.5" />
@@ -975,7 +1038,10 @@ export const WorkLogReportsView: React.FC<WorkLogReportsViewProps> = ({
                 </button>
                 <button
                   type="button"
-                  onClick={() => window.print()}
+                  onClick={() => {
+                    notifyInfo('Print dialog opened');
+                    window.print();
+                  }}
                   className="inline-flex min-h-[40px] sm:min-h-0 items-center justify-center gap-1.5 rounded-md border border-slate-200 bg-white px-3.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap"
                 >
                   <Printer className="h-3.5 w-3.5" />
@@ -983,7 +1049,10 @@ export const WorkLogReportsView: React.FC<WorkLogReportsViewProps> = ({
                 </button>
                 <button
                   type="button"
-                  onClick={() => setChartModalOpen(true)}
+                  onClick={() => {
+                    pulseProgress(240);
+                    setChartModalOpen(true);
+                  }}
                   className="inline-flex min-h-[40px] sm:min-h-0 items-center justify-center gap-1.5 rounded-md border border-emerald-200 bg-emerald-50 px-3.5 py-2 text-xs font-semibold text-emerald-800 hover:bg-emerald-100 whitespace-nowrap"
                 >
                   <BarChart3 className="h-3.5 w-3.5" />

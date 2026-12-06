@@ -73,7 +73,15 @@ import {
   setLocalSession,
 } from './services/localAuth';
 import { computeWorkspaceAlerts } from './utils/alerts';
-import { addDaysISO, createId, formatCurrency, getTodayISO } from './utils/format';
+import {
+  addDaysISO,
+  createId,
+  formatCurrency,
+  formatDuration,
+  getTodayISO,
+  taskStatusLabel,
+} from './utils/format';
+import { useNotifications } from './utils/notifications';
 import { Sidebar } from './components/Sidebar';
 import { TopBar } from './components/TopBar';
 import { MobileBottomNav } from './components/MobileBottomNav';
@@ -114,6 +122,14 @@ const SECTION_TITLES: Record<WorkspaceSection, string> = {
 };
 
 export default function App() {
+  const {
+    notifySuccess,
+    notifyInfo,
+    notifyError,
+    pulseProgress,
+    setBackgroundBusy,
+  } = useNotifications();
+
   const [workspace, setWorkspace] = useState<WorkspaceState>(() =>
     createInitialWorkspaceState()
   );
@@ -264,8 +280,9 @@ export default function App() {
       } else {
         setActiveSection('dashboard');
       }
+      notifySuccess('Signed in', `Welcome back, ${signedInUser.displayName}`);
     },
-    []
+    [notifySuccess]
   );
 
   const handleLocalSessionExpired = useCallback(() => {
@@ -275,8 +292,9 @@ export default function App() {
     queuedWorkspaceRef.current = null;
     setWorkspace(createInitialWorkspaceState());
     setAuthNotice('Your local session expired. Please sign in again.');
+    notifyError('Session expired', 'Please sign in again to continue.');
     void loadLocalAuthStatus();
-  }, [loadLocalAuthStatus]);
+  }, [loadLocalAuthStatus, notifyError]);
 
   const handleLocalLogout = useCallback(async () => {
     await logoutLocalUser();
@@ -296,8 +314,9 @@ export default function App() {
     setGoogleEvents([]);
     setCalendarStatusMessage(null);
     setAuthNotice(null);
+    notifyInfo('Signed out', 'Your local workspace session has ended.');
     void loadLocalAuthStatus();
-  }, [loadLocalAuthStatus]);
+  }, [loadLocalAuthStatus, notifyInfo]);
 
   // Load workspace data from SQLite whenever user authenticates
   const loadWorkspaceFromDatabase = useCallback(
@@ -356,6 +375,7 @@ export default function App() {
         return;
       }
       saveInFlightRef.current = true;
+      setBackgroundBusy('workspace-save', true);
       try {
         let current: WorkspaceState | null = snapshot;
         while (current) {
@@ -373,11 +393,13 @@ export default function App() {
           return;
         }
         setWorkspaceDbError(message);
+        notifyError('Database sync failed', message);
       } finally {
         saveInFlightRef.current = false;
+        setBackgroundBusy('workspace-save', false);
       }
     },
-    [handleLocalSessionExpired]
+    [handleLocalSessionExpired, notifyError, setBackgroundBusy]
   );
 
   useEffect(() => {
@@ -392,6 +414,14 @@ export default function App() {
     }, 120);
     return () => window.clearTimeout(timer);
   }, [workspace, localUser, flushWorkspaceSave]);
+
+  useEffect(() => {
+    setBackgroundBusy('workspace-load', isWorkspaceLoading);
+  }, [isWorkspaceLoading, setBackgroundBusy]);
+
+  useEffect(() => {
+    setBackgroundBusy('calendar-sync', isSyncingCalendar);
+  }, [isSyncingCalendar, setBackgroundBusy]);
 
   const fetchGoogleMonthEvents = useCallback(
     async (token: string, startISO?: string, endISO?: string) => {
@@ -412,14 +442,16 @@ export default function App() {
           setCalendarStatusMessage(
             'Google Calendar session expired. Please sign in with Google again.'
           );
+          notifyError('Google Calendar session expired', 'Please sign in again.');
         } else {
           setCalendarStatusMessage(`Google Calendar sync error: ${message}`);
+          notifyError('Google Calendar sync error', message);
         }
       } finally {
         setIsSyncingCalendar(false);
       }
     },
-    []
+    [notifyError]
   );
 
   const fetchOutlookMonthEvents = useCallback(
@@ -444,14 +476,16 @@ export default function App() {
           setCalendarStatusMessage(
             'Outlook session expired. Please sign in with Outlook again.'
           );
+          notifyError('Outlook session expired', 'Please sign in again.');
         } else {
           setCalendarStatusMessage(`Outlook Calendar sync error: ${message}`);
+          notifyError('Outlook Calendar sync error', message);
         }
       } finally {
         setIsSyncingCalendar(false);
       }
     },
-    []
+    [notifyError]
   );
 
   // Initialize Firebase Auth listener for Google Calendar OAuth
@@ -508,14 +542,19 @@ export default function App() {
         setCalendarStatusMessage(
           `Connected to Outlook (${nextUser.email || nextUser.displayName}).`
         );
+        notifySuccess(
+          'Outlook Calendar connected',
+          nextUser.email || nextUser.displayName
+        );
         void fetchOutlookMonthEvents(event.data.sessionToken);
       } else if (event.data.type === 'OUTLOOK_AUTH_ERROR') {
         setIsOutlookLoggingIn(false);
-        setCalendarStatusMessage(
+        const errMsg =
           typeof event.data.error === 'string'
             ? event.data.error
-            : 'Outlook sign-in failed.'
-        );
+            : 'Outlook sign-in failed.';
+        setCalendarStatusMessage(errMsg);
+        notifyError('Outlook sign-in failed', errMsg);
       }
     };
 
@@ -524,22 +563,26 @@ export default function App() {
       active = false;
       window.removeEventListener('message', handleOutlookMessage);
     };
-  }, [fetchOutlookMonthEvents]);
+  }, [fetchOutlookMonthEvents, notifyError, notifySuccess]);
 
   const handleGoogleSignIn = async () => {
     if (!workspace.settings.externalCalendarSyncEnabled) return;
     setIsLoggingIn(true);
     setCalendarStatusMessage(null);
+    setBackgroundBusy('google-auth', true);
     try {
       const { user: signedInUser, accessToken } = await signInWithGoogleCalendar();
       setUser(signedInUser);
       setGoogleToken(accessToken);
       await fetchGoogleMonthEvents(accessToken);
+      notifySuccess('Google Calendar connected', signedInUser.email || undefined);
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : 'Google sign-in failed';
       setCalendarStatusMessage(message);
+      notifyError('Google sign-in failed', message);
     } finally {
       setIsLoggingIn(false);
+      setBackgroundBusy('google-auth', false);
     }
   };
 
@@ -549,6 +592,7 @@ export default function App() {
     setGoogleToken(null);
     setGoogleEvents([]);
     setCalendarStatusMessage('Disconnected from Google Calendar.');
+    notifyInfo('Google Calendar disconnected');
   };
 
   const handleOutlookSignIn = async () => {
@@ -600,6 +644,7 @@ export default function App() {
     setOutlookSessionToken(null);
     setOutlookEvents([]);
     setCalendarStatusMessage('Disconnected from Outlook.');
+    notifyInfo('Outlook Calendar disconnected');
   };
 
   // Compute automated deadline, visit & budget alerts
@@ -683,6 +728,7 @@ export default function App() {
           p.id === existingId ? { ...p, ...data } : p
         ),
       }));
+      notifySuccess('Project updated', `${data.code} · ${data.name}`);
     } else {
       const newProject: Project = {
         ...data,
@@ -694,6 +740,7 @@ export default function App() {
         projects: [newProject, ...prev.projects],
       }));
       setSelectedProjectId(newProject.id);
+      notifySuccess('Project created', `${newProject.code} · ${newProject.name}`);
     }
   };
 
@@ -705,6 +752,10 @@ export default function App() {
         p.id === project.id ? { ...p, status: nextStatus } : p
       ),
     }));
+    notifySuccess(
+      nextStatus === 'archived' ? 'Project archived' : 'Project restored',
+      `${project.code} · ${project.name}`
+    );
   };
 
   const handleDeleteProject = (project: Project) => {
@@ -744,6 +795,7 @@ export default function App() {
         if (selectedProjectId === project.id) {
           setSelectedProjectId(null);
         }
+        notifySuccess('Project deleted', `${project.code} · ${project.name}`);
       },
     });
   };
@@ -763,6 +815,7 @@ export default function App() {
       ...prev,
       maintenanceProjects: [newMnt, ...prev.maintenanceProjects],
     }));
+    notifySuccess('Maintenance project added', `${newMnt.code} · ${newMnt.name}`);
   };
 
   const handleUpdateMaintenanceProject = (
@@ -775,6 +828,7 @@ export default function App() {
         m.id === id ? { ...m, ...data } : m
       ),
     }));
+    notifySuccess('Maintenance project updated', `${data.code} · ${data.name}`);
   };
 
   const handleDeleteMaintenanceProject = (mnt: MaintenanceProject) => {
@@ -807,6 +861,7 @@ export default function App() {
               : m
           ),
         }));
+        notifySuccess('Maintenance project deleted', `${mnt.code} · ${mnt.name}`);
       },
     });
   };
@@ -927,6 +982,7 @@ export default function App() {
         ...prev,
         tasks: prev.tasks.map((t) => (t.id === updatedTask.id ? updatedTask : t)),
       }));
+      notifySuccess('Task updated', updatedTask.title);
 
       if (!workspace.settings.externalCalendarSyncEnabled) return;
 
@@ -1099,6 +1155,7 @@ export default function App() {
         ...prev,
         tasks: [newTask, ...prev.tasks],
       }));
+      notifySuccess('Task created', newTask.title);
       if (
         workspace.settings.externalCalendarSyncEnabled &&
         options.syncToGoogle &&
@@ -1149,6 +1206,7 @@ export default function App() {
             ...prev,
             tasks: prev.tasks.filter((t) => t.id !== task.id),
           }));
+          notifySuccess('Task deleted', task.title);
         },
       });
       return;
@@ -1178,11 +1236,16 @@ export default function App() {
             setCalendarStatusMessage(
               `Removed "${task.title}" from Google Calendar.`
             );
+            notifySuccess(
+              hasOutlook ? 'Google Calendar event removed' : 'Task deleted',
+              task.title
+            );
             await fetchGoogleMonthEvents(googleAccess);
           } catch (err: unknown) {
             const msg = err instanceof Error ? err.message : 'Delete failed';
             if (msg === 'GOOGLE_AUTH_EXPIRED') setGoogleToken(null);
             setCalendarStatusMessage(`Google Calendar delete error: ${msg}`);
+            notifyError('Google Calendar delete failed', msg);
           }
         },
       });
@@ -1206,6 +1269,7 @@ export default function App() {
             setCalendarStatusMessage(
               `Deleted task and removed "${task.title}" from Outlook Calendar.`
             );
+            notifySuccess('Task deleted', task.title);
             await fetchOutlookMonthEvents(outlookToken);
           } catch (err: unknown) {
             const msg = err instanceof Error ? err.message : 'Outlook delete failed';
@@ -1215,6 +1279,7 @@ export default function App() {
               setOutlookUser(null);
             }
             setCalendarStatusMessage(`Outlook Calendar delete error: ${msg}`);
+            notifyError('Outlook Calendar delete failed', msg);
           }
         },
       });
@@ -1234,6 +1299,10 @@ export default function App() {
           : t
       ),
     }));
+    notifySuccess(
+      'Task status updated',
+      `"${task.title}" → ${taskStatusLabel(nextStatus)}`
+    );
   };
 
   const handleQuickCreateTask = (data: Omit<Task, 'id' | 'createdAt'>) => {
@@ -1291,6 +1360,7 @@ export default function App() {
       ...prev,
       tasks: prev.tasks.map((t) => (t.id === task.id ? updatedTask : t)),
     }));
+    notifySuccess('Task updated', updatedTask.title);
 
     if (deadlineChanged && workspace.settings.externalCalendarSyncEnabled) {
       const project = updatedTask.projectId
@@ -1760,10 +1830,14 @@ export default function App() {
         .filter(Boolean)
         .join(' & ');
 
-      setCalendarStatusMessage(
+      const msgSummary =
         syncedCount === 0
           ? `All pending deadlines, visits, and meetings are already synced to ${targets}.`
-          : `Synced ${syncedCount} pending event${syncedCount === 1 ? '' : 's'} to ${targets}.`
+          : `Synced ${syncedCount} pending event${syncedCount === 1 ? '' : 's'} to ${targets}.`;
+      setCalendarStatusMessage(msgSummary);
+      notifySuccess(
+        syncedCount === 0 ? 'Calendar already synced' : 'Calendar sync complete',
+        msgSummary
       );
 
       if (googleAccess) await fetchGoogleMonthEvents(googleAccess);
@@ -1777,6 +1851,7 @@ export default function App() {
         setOutlookUser(null);
       }
       setCalendarStatusMessage(`Sync stopped after ${syncedCount} events: ${msg}`);
+      notifyError('Calendar sync stopped', msg);
     } finally {
       setIsSyncingCalendar(false);
     }
@@ -1793,6 +1868,10 @@ export default function App() {
       ...prev,
       expenses: [newExp, ...prev.expenses],
     }));
+    notifySuccess(
+      'Expense logged',
+      `${data.title} (${formatCurrency(data.amount)})`
+    );
   };
 
   const handleDeleteExpense = (expenseId: string) => {
@@ -1816,6 +1895,10 @@ export default function App() {
               : v
           ),
         }));
+        notifySuccess(
+          'Expense deleted',
+          exp ? `${exp.title} (${formatCurrency(exp.amount)})` : undefined
+        );
       },
     });
   };
@@ -1968,6 +2051,11 @@ export default function App() {
         expenses: nextExpenses,
       };
     });
+
+    notifySuccess(
+      existingVisit ? 'Customer visit updated' : 'Customer visit scheduled',
+      `${builtVisit.customerName} (${builtVisit.visitDate} ${builtVisit.visitTime})`
+    );
 
     if (!workspace.settings.externalCalendarSyncEnabled) return;
 
@@ -2291,6 +2379,7 @@ export default function App() {
               (e) => e.id !== visit.linkedExpenseId && e.linkedVisitId !== visit.id
             ),
           }));
+          notifySuccess('Customer visit deleted', visit.customerName);
         },
       });
       return;
@@ -2326,11 +2415,16 @@ export default function App() {
             setCalendarStatusMessage(
               `Removed "${visit.customerName}" from Google Calendar.`
             );
+            notifySuccess(
+              hasOutlook ? 'Google Calendar visit removed' : 'Customer visit deleted',
+              visit.customerName
+            );
             await fetchGoogleMonthEvents(googleAccess);
           } catch (err: unknown) {
             const msg = err instanceof Error ? err.message : 'Delete failed';
             if (msg === 'GOOGLE_AUTH_EXPIRED') setGoogleToken(null);
             setCalendarStatusMessage(`Google Calendar delete error: ${msg}`);
+            notifyError('Google Calendar delete failed', msg);
           }
         },
       });
@@ -2357,6 +2451,7 @@ export default function App() {
             setCalendarStatusMessage(
               `Deleted visit and removed "${visit.customerName}" from Outlook Calendar.`
             );
+            notifySuccess('Customer visit deleted', visit.customerName);
             await fetchOutlookMonthEvents(outlookToken);
           } catch (err: unknown) {
             const msg = err instanceof Error ? err.message : 'Outlook delete failed';
@@ -2366,6 +2461,7 @@ export default function App() {
               setOutlookUser(null);
             }
             setCalendarStatusMessage(`Outlook Calendar delete error: ${msg}`);
+            notifyError('Outlook Calendar delete failed', msg);
           }
         },
       });
@@ -2502,6 +2598,10 @@ export default function App() {
         ? prev.meetings.map((m) => (m.id === builtMeeting.id ? builtMeeting : m))
         : [builtMeeting, ...prev.meetings],
     }));
+    notifySuccess(
+      existingMeeting ? 'Meeting updated' : 'Meeting scheduled',
+      `${builtMeeting.title} (${builtMeeting.meetingDate} ${builtMeeting.startTime})`
+    );
 
     if (!workspace.settings.externalCalendarSyncEnabled) return;
 
@@ -2811,6 +2911,7 @@ export default function App() {
             ...prev,
             meetings: prev.meetings.filter((m) => m.id !== meeting.id),
           }));
+          notifySuccess('Meeting deleted', meeting.title);
         },
       });
       return;
@@ -2840,11 +2941,16 @@ export default function App() {
             setCalendarStatusMessage(
               `Removed "${meeting.title}" from Google Calendar.`
             );
+            notifySuccess(
+              hasOutlook ? 'Google Calendar meeting removed' : 'Meeting deleted',
+              meeting.title
+            );
             await fetchGoogleMonthEvents(googleAccess);
           } catch (err: unknown) {
             const msg = err instanceof Error ? err.message : 'Delete failed';
             if (msg === 'GOOGLE_AUTH_EXPIRED') setGoogleToken(null);
             setCalendarStatusMessage(`Google Calendar delete error: ${msg}`);
+            notifyError('Google Calendar delete failed', msg);
           }
         },
       });
@@ -2868,6 +2974,7 @@ export default function App() {
             setCalendarStatusMessage(
               `Deleted meeting and removed "${meeting.title}" from Outlook Calendar.`
             );
+            notifySuccess('Meeting deleted', meeting.title);
             await fetchOutlookMonthEvents(outlookToken);
           } catch (err: unknown) {
             const msg = err instanceof Error ? err.message : 'Outlook delete failed';
@@ -2877,6 +2984,7 @@ export default function App() {
               setOutlookUser(null);
             }
             setCalendarStatusMessage(`Outlook Calendar delete error: ${msg}`);
+            notifyError('Outlook Calendar delete failed', msg);
           }
         },
       });
@@ -2894,6 +3002,10 @@ export default function App() {
       ...prev,
       workLogs: [newLog, ...prev.workLogs],
     }));
+    notifySuccess(
+      'Work log added',
+      `${entry.title} · ${formatDuration(entry.durationMinutes)}`
+    );
   };
 
   const handleUpdateWorkLog = (
@@ -2911,15 +3023,27 @@ export default function App() {
           : l
       ),
     }));
+    notifySuccess(
+      'Work log updated',
+      `${entry.title} · ${formatDuration(entry.durationMinutes)}`
+    );
   };
 
   const handleToggleWorkLogStatus = (logId: string) => {
+    const existing = workspace.workLogs.find((l) => l.id === logId);
+    const nextStatus = existing?.status === 'done' ? 'doing' : 'done';
     setWorkspace((prev) => ({
       ...prev,
       workLogs: prev.workLogs.map((l) =>
         l.id === logId ? { ...l, status: l.status === 'done' ? 'doing' : 'done' } : l
       ),
     }));
+    notifySuccess(
+      'Work log status updated',
+      existing
+        ? `"${existing.title}" marked ${nextStatus === 'done' ? 'Done' : 'Doing Now'}`
+        : undefined
+    );
   };
 
   const handleDeleteWorkLog = (logId: string) => {
@@ -2935,6 +3059,7 @@ export default function App() {
           ...prev,
           workLogs: prev.workLogs.filter((l) => l.id !== logId),
         }));
+        notifySuccess('Work log deleted', log?.title);
       },
     });
   };
@@ -2945,6 +3070,7 @@ export default function App() {
       ...prev,
       dismissedAlertIds: [...prev.dismissedAlertIds, alertId],
     }));
+    notifyInfo('Alert dismissed');
   };
 
   const handleClearDismissed = () => {
@@ -2952,6 +3078,7 @@ export default function App() {
       ...prev,
       dismissedAlertIds: [],
     }));
+    notifyInfo('Dismissed alerts restored');
   };
 
   const handleUpdateSettings = (next: Partial<NotificationSettings>) => {
@@ -2971,6 +3098,7 @@ export default function App() {
       ...prev,
       settings: { ...prev.settings, ...next },
     }));
+    notifySuccess('Settings updated', undefined, { dedupeKey: 'settings-save' });
   };
 
   const handleNavigateAlert = (alert: AppAlert) => {
@@ -3111,7 +3239,10 @@ export default function App() {
       <Sidebar
         activeSection={activeSection}
         onSelectSection={(section) => {
-          if (canAccessSection(section)) setActiveSection(section);
+          if (canAccessSection(section)) {
+            pulseProgress(200);
+            setActiveSection(section);
+          }
         }}
         currentUser={localUser}
         onLogout={() => void handleLocalLogout()}
@@ -3181,10 +3312,14 @@ export default function App() {
               outlookConnected={outlookConnected}
               canOpenSettings={canOpenSettings}
               onNavigate={(section) => {
-                if (canAccessSection(section)) setActiveSection(section);
+                if (canAccessSection(section)) {
+                  pulseProgress(200);
+                  setActiveSection(section);
+                }
               }}
               onSelectProject={(id) => {
                 if (!canAccessSection('projects')) return;
+                pulseProgress(200);
                 setSelectedProjectId(id);
                 setActiveSection('projects');
               }}
@@ -3251,6 +3386,7 @@ export default function App() {
               onSyncTaskCalendar={handleSyncDashboardTask}
               onSelectProject={(id) => {
                 if (!canAccessSection('projects')) return;
+                pulseProgress(200);
                 setSelectedProjectId(id);
                 setActiveSection('projects');
               }}
@@ -3422,7 +3558,10 @@ export default function App() {
       <MobileBottomNav
         activeSection={activeSection}
         onSelectSection={(section) => {
-          if (canAccessSection(section)) setActiveSection(section);
+          if (canAccessSection(section)) {
+            pulseProgress(200);
+            setActiveSection(section);
+          }
         }}
         currentUser={localUser}
         onOpenMore={() => setMobileNavOpen(true)}

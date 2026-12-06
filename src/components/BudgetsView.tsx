@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Plus, Search, Trash2 } from 'lucide-react';
 import { Expense, ExpenseCategory, Project } from '../types';
 import {
@@ -7,6 +7,7 @@ import {
   splitAndSortProjects,
   trackLabel,
 } from '../utils/format';
+import { useNotifications } from '../utils/notifications';
 
 interface BudgetsViewProps {
   projects: Project[];
@@ -23,9 +24,27 @@ export const BudgetsView: React.FC<BudgetsViewProps> = ({
   onOpenNewExpense,
   onDeleteExpense,
 }) => {
+  const { notifyFilterChange, pulseProgress } = useNotifications();
   const [projectFilter, setProjectFilter] = useState<string>('all');
   const [categoryFilter, setCategoryFilter] = useState<'all' | ExpenseCategory>('all');
   const [search, setSearch] = useState('');
+  const searchMountedRef = useRef(false);
+
+  useEffect(() => {
+    if (!searchMountedRef.current) {
+      searchMountedRef.current = true;
+      return;
+    }
+    pulseProgress(180);
+    const trimmed = search.trim();
+    const timer = window.setTimeout(() => {
+      notifyFilterChange(
+        trimmed ? 'Expense search applied' : 'Expense search cleared',
+        trimmed ? `Matching "${trimmed}"` : 'Showing all expenses in current filters'
+      );
+    }, 450);
+    return () => window.clearTimeout(timer);
+  }, [search, notifyFilterChange, pulseProgress]);
 
   const projectMap = useMemo(
     () => new Map(projects.map((p) => [p.id, p])),
@@ -246,7 +265,19 @@ export const BudgetsView: React.FC<BudgetsViewProps> = ({
           <div className="grid grid-cols-2 gap-2 w-full sm:w-auto sm:flex sm:flex-wrap sm:items-center sm:gap-2.5">
             <select
               value={projectFilter}
-              onChange={(e) => setProjectFilter(e.target.value)}
+              onChange={(e) => {
+                const val = e.target.value;
+                setProjectFilter(val);
+                const proj = projectMap.get(val);
+                notifyFilterChange(
+                  'Expense project filter updated',
+                  val === 'all'
+                    ? 'All projects'
+                    : proj
+                      ? `${proj.code} · ${proj.name}`
+                      : undefined
+                );
+              }}
               className="min-h-[38px] sm:min-h-0 rounded-md border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 focus:border-blue-600 focus:outline-none"
               aria-label="Filter expenses by project"
             >
@@ -273,9 +304,14 @@ export const BudgetsView: React.FC<BudgetsViewProps> = ({
 
             <select
               value={categoryFilter}
-              onChange={(e) =>
-                setCategoryFilter(e.target.value as 'all' | ExpenseCategory)
-              }
+              onChange={(e) => {
+                const val = e.target.value as 'all' | ExpenseCategory;
+                setCategoryFilter(val);
+                notifyFilterChange(
+                  'Expense category filter updated',
+                  val === 'all' ? 'All categories' : val.charAt(0).toUpperCase() + val.slice(1)
+                );
+              }}
               className="min-h-[38px] sm:min-h-0 rounded-md border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 focus:border-blue-600 focus:outline-none"
               aria-label="Filter expenses by category"
             >

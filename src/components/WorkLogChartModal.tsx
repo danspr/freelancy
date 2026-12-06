@@ -12,6 +12,7 @@ import {
   isValidISODate,
 } from '../utils/format';
 import { useBodyScrollLock } from '../utils/useBodyScrollLock';
+import { useNotifications } from '../utils/notifications';
 
 interface WorkLogChartModalProps {
   open: boolean;
@@ -51,6 +52,7 @@ export const WorkLogChartModal: React.FC<WorkLogChartModalProps> = ({
   maintenanceProjects,
   onClose,
 }) => {
+  const { notifyFilterChange } = useNotifications();
   const [minLimitInput, setMinLimitInput] = useState('8');
   const [selectedDayISO, setSelectedDayISO] = useState<string>('');
   const scrollContainerRef = useRef<HTMLDivElement>(null);
@@ -191,6 +193,13 @@ export const WorkLogChartModal: React.FC<WorkLogChartModalProps> = ({
 
   const selectDayAndScroll = (iso: string) => {
     setSelectedDayISO(iso);
+    const point = dayPoints.find((d) => d.iso === iso);
+    notifyFilterChange(
+      `Chart date: ${formatShortDate(iso)}`,
+      point
+        ? `${point.entries.length} ${point.entries.length === 1 ? 'entry' : 'entries'} · ${formatDuration(point.totalMinutes)}`
+        : undefined
+    );
     const container = scrollContainerRef.current;
     if (!container) return;
     const targetEl = container.querySelector<HTMLElement>(
@@ -206,6 +215,17 @@ export const WorkLogChartModal: React.FC<WorkLogChartModalProps> = ({
           targetLeft - container.clientWidth / 2 + targetEl.offsetWidth / 2;
         container.scrollTo({ left: Math.max(0, nextLeft), behavior: 'smooth' });
       }
+    }
+  };
+
+  const handleMinLimitChange = (raw: string) => {
+    setMinLimitInput(raw);
+    const num = Number(raw);
+    if (Number.isFinite(num) && num > 0) {
+      notifyFilterChange(
+        'Chart threshold updated',
+        `Minimum daily limit set to ${formatHourValue(Math.min(24, num))}`
+      );
     }
   };
 
@@ -238,7 +258,7 @@ export const WorkLogChartModal: React.FC<WorkLogChartModalProps> = ({
                 max={24}
                 step={0.5}
                 value={minLimitInput}
-                onChange={(e) => setMinLimitInput(e.target.value)}
+                onChange={(e) => handleMinLimitChange(e.target.value)}
                 className="w-16 rounded border border-slate-200 bg-white px-2 py-0.5 text-right font-mono text-xs font-semibold text-slate-900 focus:border-blue-600 focus:outline-none"
                 aria-label="Minimum logged hours limit"
               />
@@ -271,7 +291,7 @@ export const WorkLogChartModal: React.FC<WorkLogChartModalProps> = ({
               max={24}
               step={0.5}
               value={minLimitInput}
-              onChange={(e) => setMinLimitInput(e.target.value)}
+              onChange={(e) => handleMinLimitChange(e.target.value)}
               className="w-14 rounded border border-slate-200 bg-white px-1.5 py-0.5 text-right font-mono font-semibold text-slate-900 focus:border-blue-600 focus:outline-none"
               aria-label="Minimum logged hours limit"
             />

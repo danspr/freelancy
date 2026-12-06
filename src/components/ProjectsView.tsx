@@ -47,6 +47,7 @@ import {
   taskStatusLabel,
   trackLabel,
 } from '../utils/format';
+import { useNotifications } from '../utils/notifications';
 
 interface ProjectsViewProps {
   projects: Project[];
@@ -93,6 +94,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
   onOpenNewVisit,
   onEditVisit,
 }) => {
+  const { notifyFilterChange, pulseProgress } = useNotifications();
   const [trackFilter, setTrackFilter] = useState<'all' | WorkTrack>('all');
   const [statusFilter, setStatusFilter] = useState<'all' | ProjectStatus>('all');
   const [showArchived, setShowArchived] = useState(false);
@@ -104,6 +106,23 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
   const projectListRef = useRef<HTMLDivElement>(null);
   const projectDetailRef = useRef<HTMLDivElement>(null);
   const [detailTab, setDetailTab] = useState<'tasks' | 'budget' | 'visits' | 'logs'>('tasks');
+  const searchMountedRef = useRef(false);
+
+  useEffect(() => {
+    if (!searchMountedRef.current) {
+      searchMountedRef.current = true;
+      return;
+    }
+    pulseProgress(180);
+    const trimmed = search.trim();
+    const timer = window.setTimeout(() => {
+      notifyFilterChange(
+        trimmed ? 'Project search applied' : 'Project search cleared',
+        trimmed ? `Matching "${trimmed}"` : 'Showing all projects in current filters'
+      );
+    }, 450);
+    return () => window.clearTimeout(timer);
+  }, [search, notifyFilterChange, pulseProgress]);
 
   const scrollTargetWithinMain = (target: HTMLElement | null) => {
     if (!target) return;
@@ -208,6 +227,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
   const resetTaskFilters = () => {
     setTaskStatusFilter('all');
     setTaskPriorityFilter('all');
+    notifyFilterChange('Project task filters reset', activeProject?.name);
   };
 
   const projectExpenses = useMemo(() => {
@@ -295,7 +315,10 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
         <div className="flex w-full sm:w-auto flex-wrap items-center gap-2 shrink-0 self-start md:self-auto">
           <button
             type="button"
-            onClick={() => setIsGlobalGanttOpen(true)}
+            onClick={() => {
+              pulseProgress(240);
+              setIsGlobalGanttOpen(true);
+            }}
             className="inline-flex min-h-[42px] sm:min-h-0 flex-1 sm:flex-initial items-center justify-center gap-1.5 rounded-md border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap"
           >
             <ChartGantt className="h-4 w-4 text-emerald-600" />
@@ -383,7 +406,13 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
               <button
                 key={t}
                 type="button"
-                onClick={() => setTrackFilter(t)}
+                onClick={() => {
+                  setTrackFilter(t);
+                  notifyFilterChange(
+                    'Track filter updated',
+                    t === 'all' ? 'All tracks' : trackLabel(t)
+                  );
+                }}
                 className={`rounded px-2.5 sm:px-3 py-2 sm:py-1.5 text-xs font-medium transition-colors whitespace-nowrap text-center ${
                   trackFilter === t
                     ? 'bg-white text-slate-900 shadow-xs'
@@ -397,7 +426,14 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
 
           <select
             value={statusFilter}
-            onChange={(e) => setStatusFilter(e.target.value as 'all' | ProjectStatus)}
+            onChange={(e) => {
+              const val = e.target.value as 'all' | ProjectStatus;
+              setStatusFilter(val);
+              notifyFilterChange(
+                'Project status filter updated',
+                val === 'all' ? 'All statuses' : projectStatusLabel(val)
+              );
+            }}
             className="flex-1 sm:flex-initial min-h-[38px] sm:min-h-0 rounded-md border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 focus:border-blue-600 focus:outline-none"
             aria-label="Filter by project status"
           >
@@ -411,7 +447,13 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
           {statusFilter === 'all' && (
             <button
               type="button"
-              onClick={() => setShowArchived((v) => !v)}
+              onClick={() => {
+                const next = !showArchived;
+                setShowArchived(next);
+                notifyFilterChange(
+                  next ? 'Archived projects shown' : 'Archived projects hidden'
+                );
+              }}
               className={`inline-flex min-h-[38px] sm:min-h-0 items-center justify-center gap-1.5 rounded-md border px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
                 showArchived
                   ? 'border-blue-200 bg-blue-50 text-blue-700'
@@ -472,6 +514,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                   key={project.id}
                   type="button"
                   onClick={() => {
+                    pulseProgress(180);
                     onSelectProject(project.id);
                     if (typeof window !== 'undefined' && window.innerWidth < 1024) {
                       window.requestAnimationFrame(() => {
@@ -692,7 +735,10 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                   <div className="grid grid-cols-2 sm:flex items-center gap-1 rounded-md bg-slate-100 p-1">
                     <button
                       type="button"
-                      onClick={() => setDetailTab('tasks')}
+                      onClick={() => {
+                        pulseProgress(180);
+                        setDetailTab('tasks');
+                      }}
                       className={`rounded px-3 py-2 sm:py-1.5 text-xs font-medium text-center whitespace-nowrap ${
                         detailTab === 'tasks'
                           ? 'bg-white text-slate-900 shadow-xs'
@@ -703,7 +749,10 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                     </button>
                     <button
                       type="button"
-                      onClick={() => setDetailTab('budget')}
+                      onClick={() => {
+                        pulseProgress(180);
+                        setDetailTab('budget');
+                      }}
                       className={`rounded px-3 py-2 sm:py-1.5 text-xs font-medium text-center whitespace-nowrap ${
                         detailTab === 'budget'
                           ? 'bg-white text-slate-900 shadow-xs'
@@ -714,7 +763,10 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                     </button>
                     <button
                       type="button"
-                      onClick={() => setDetailTab('visits')}
+                      onClick={() => {
+                        pulseProgress(180);
+                        setDetailTab('visits');
+                      }}
                       className={`rounded px-3 py-2 sm:py-1.5 text-xs font-medium text-center whitespace-nowrap ${
                         detailTab === 'visits'
                           ? 'bg-white text-slate-900 shadow-xs'
@@ -725,7 +777,10 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                     </button>
                     <button
                       type="button"
-                      onClick={() => setDetailTab('logs')}
+                      onClick={() => {
+                        pulseProgress(180);
+                        setDetailTab('logs');
+                      }}
                       className={`rounded px-3 py-2 sm:py-1.5 text-xs font-medium text-center whitespace-nowrap ${
                         detailTab === 'logs'
                           ? 'bg-white text-slate-900 shadow-xs'
@@ -787,7 +842,13 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                               <button
                                 key={st}
                                 type="button"
-                                onClick={() => setTaskStatusFilter(st)}
+                                onClick={() => {
+                                  setTaskStatusFilter(st);
+                                  notifyFilterChange(
+                                    'Task status filter updated',
+                                    st === 'all' ? 'All statuses' : taskStatusLabel(st)
+                                  );
+                                }}
                                 className={`rounded px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap ${
                                   taskStatusFilter === st
                                     ? 'bg-white text-slate-900 shadow-xs'
@@ -801,9 +862,14 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
 
                           <select
                             value={taskPriorityFilter}
-                            onChange={(e) =>
-                              setTaskPriorityFilter(e.target.value as 'all' | PriorityLevel)
-                            }
+                            onChange={(e) => {
+                              const val = e.target.value as 'all' | PriorityLevel;
+                              setTaskPriorityFilter(val);
+                              notifyFilterChange(
+                                'Task priority filter updated',
+                                val === 'all' ? 'All priorities' : priorityLabel(val)
+                              );
+                            }}
                             aria-label="Filter project tasks by priority"
                             className="rounded-md border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 focus:border-blue-600 focus:outline-none"
                           >
