@@ -742,10 +742,10 @@ export const TasksView: React.FC<TasksViewProps> = ({
         </form>
       )}
 
-      {/* Summary Stats */}
+      {/* Summary Stats (desktop/tablet) */}
       <section
         aria-label="Tasks summary statistics"
-        className="rounded-lg border border-slate-200 bg-white overflow-hidden"
+        className="hidden sm:block rounded-lg border border-slate-200 bg-white overflow-hidden"
       >
         <div className="grid grid-cols-2 lg:grid-cols-4">
           <div className="border-b border-r border-slate-200 lg:border-b-0 p-3.5 sm:p-5 min-w-0">

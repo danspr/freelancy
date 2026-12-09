@@ -31,6 +31,7 @@ export interface Project {
   track: WorkTrack;
   status: ProjectStatus;
   budgetLimit: number;
+  allocatedMandays: number;
   description: string;
   startDate: string; // YYYY-MM-DD
   targetEndDate: string; // YYYY-MM-DD
@@ -62,6 +63,20 @@ export interface Task {
   googleSyncedAt?: string;
   outlookEventId?: string;
   outlookSyncedAt?: string;
+  createdAt: string;
+  completedAt?: string;
+}
+
+export interface DailyTask {
+  id: string;
+  date: string; // YYYY-MM-DD
+  title: string;
+  notes: string;
+  priority: PriorityLevel;
+  done: boolean;
+  projectId?: string;
+  maintenanceProjectId?: string;
+  linkedTaskId?: string;
   createdAt: string;
   completedAt?: string;
 }
@@ -135,6 +150,8 @@ export interface WorkLog {
 export interface NotificationSettings {
   deadlineLeadDays: number; // Alert when deadline is within N days
   budgetWarningPercent: number; // Alert when project spend reaches N% of budget
+  hoursPerManday: number; // Standard working hours per 1 manday (default 8)
+  notificationDurationMs: number; // Toast auto-dismiss duration in ms (default 1500)
   externalCalendarSyncEnabled: boolean;
   autoSyncGoogleCalendar: boolean;
   autoSyncOutlookCalendar: boolean;
@@ -216,6 +233,7 @@ export interface CalendarMutationRequest {
 export type WorkspaceSection =
   | 'dashboard'
   | 'projects'
+  | 'daily_tasks'
   | 'tasks'
   | 'calendar'
   | 'visits'

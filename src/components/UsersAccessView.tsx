@@ -50,6 +50,11 @@ const SECTION_OPTIONS: Array<{
   description: string;
 }> = [
   { id: 'dashboard', label: 'Dashboard', description: 'Overview KPIs and active summary' },
+  {
+    id: 'daily_tasks',
+    label: 'Daily Task',
+    description: "Today's planned tasks, deadlines, meetings, and customer visits",
+  },
   { id: 'projects', label: 'Projects & Tasks', description: 'Manage projects, tasks, and archive' },
   { id: 'tasks', label: 'All Tasks', description: 'Maintain and track tasks across all projects' },
   { id: 'calendar', label: 'Calendar Timeline', description: 'Deadlines, plans, and synced calendars' },
@@ -63,9 +68,9 @@ const SECTION_OPTIONS: Array<{
 function defaultSectionsForRole(role: LocalUserRole): WorkspaceSection[] {
   if (role === 'admin') return SECTION_OPTIONS.map((s) => s.id);
   if (role === 'viewer') {
-    return ['dashboard', 'projects', 'tasks', 'calendar', 'visits', 'budgets', 'logs'];
+    return ['dashboard', 'daily_tasks', 'projects', 'tasks', 'calendar', 'visits', 'budgets', 'logs'];
   }
-  return ['dashboard', 'projects', 'tasks', 'calendar', 'visits', 'budgets', 'logs', 'settings'];
+  return ['dashboard', 'daily_tasks', 'projects', 'tasks', 'calendar', 'visits', 'budgets', 'logs', 'settings'];
 }
 
 export const UsersAccessView: React.FC<UsersAccessViewProps> = ({
@@ -522,8 +527,8 @@ export const UsersAccessView: React.FC<UsersAccessViewProps> = ({
         </div>
       </div>
 
-      {/* KPI summary */}
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+      {/* KPI summary (desktop/tablet) */}
+      <div className="hidden sm:grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <div className="rounded-lg border border-slate-200 bg-white p-5">
           <div className="text-xs font-medium text-slate-500">Local Accounts</div>
           <div className="mt-2 font-mono text-2xl font-semibold tabular-nums text-slate-900">
@@ -563,7 +568,7 @@ export const UsersAccessView: React.FC<UsersAccessViewProps> = ({
       )}
 
       {envAdminConfigured && (
-        <div className="rounded-lg border border-slate-200 bg-white px-5 py-3.5 flex items-center justify-between gap-4 text-xs">
+        <div className="hidden sm:flex rounded-lg border border-slate-200 bg-white px-5 py-3.5 items-center justify-between gap-4 text-xs">
           <div className="flex items-center gap-2.5 text-slate-700">
             <ShieldCheck className="h-4 w-4 text-blue-600 shrink-0" />
             <span>
@@ -879,8 +884,8 @@ export const UsersAccessView: React.FC<UsersAccessViewProps> = ({
         )}
       </div>
 
-      {/* Open API Keys & External Integrations */}
-      <div className="rounded-lg border border-slate-200 bg-white overflow-hidden">
+      {/* Open API Keys & External Integrations (desktop/tablet) */}
+      <div className="hidden md:block rounded-lg border border-slate-200 bg-white overflow-hidden">
         <div className="border-b border-slate-200 px-4 py-4 sm:px-6 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div>
             <h2 className="font-display text-base font-semibold text-slate-900">

@@ -15,6 +15,7 @@ import {
   Project,
   Task,
   TaskStatus,
+  WorkLog,
   WorkspaceSection,
 } from '../types';
 import {
@@ -38,6 +39,8 @@ interface DashboardViewProps {
   tasks: Task[];
   expenses: Expense[];
   visits: CustomerVisit[];
+  workLogs?: WorkLog[];
+  hoursPerManday?: number;
   alerts: AppAlert[];
   externalCalendarSyncEnabled: boolean;
   googleConnected: boolean;
@@ -54,12 +57,19 @@ interface DashboardViewProps {
   onOpenAlerts: () => void;
 }
 
+function formatMandays(value: number): string {
+  const rounded = Math.round(value * 100) / 100;
+  return Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(2).replace(/0+$/, '').replace(/\.$/, '');
+}
+
 export const DashboardView: React.FC<DashboardViewProps> = ({
   projects,
   maintenanceProjects = [],
   tasks,
   expenses,
   visits,
+  workLogs = [],
+  hoursPerManday = 8,
   alerts,
   externalCalendarSyncEnabled,
   googleConnected,
@@ -79,6 +89,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const [showArchived, setShowArchived] = useState(false);
 
   const today = getTodayISO();
+  const safeHoursPerManday = hoursPerManday > 0 ? hoursPerManday : 8;
   const activeProjects = projects.filter((p) => p.status === 'active');
   const archivedProjects = projects.filter((p) => p.status === 'archived');
   const displayedProjects = showArchived
@@ -109,6 +120,23 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   for (const exp of expenses) {
     spendByProject.set(exp.projectId, (spendByProject.get(exp.projectId) ?? 0) + exp.amount);
   }
+  const loggedMinutesByProject = new Map<string, number>();
+  for (const log of workLogs) {
+    if (log.projectId) {
+      loggedMinutesByProject.set(
+        log.projectId,
+        (loggedMinutesByProject.get(log.projectId) ?? 0) + (log.durationMinutes || 0)
+      );
+    }
+  }
+  const totalLoggedActiveMandays = activeProjects.reduce(
+    (sum, p) => sum + (loggedMinutesByProject.get(p.id) ?? 0) / 60 / safeHoursPerManday,
+    0
+  );
+  const totalAllocatedActiveMandays = activeProjects.reduce(
+    (sum, p) => sum + (p.allocatedMandays || 0),
+    0
+  );
 
   const upcomingTasks = [...pendingTasks]
     .sort((a, b) => compareOptionalDateAsc(a.deadlineDate, b.deadlineDate))
@@ -146,8 +174,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           )}
       </div>
 
-      {/* 4-column KPI strip */}
-      <div className="grid grid-cols-1 gap-3 sm:gap-4 sm:grid-cols-2 xl:grid-cols-4">
+      {/* 4-column KPI strip (hidden on mobile so user sees interactive projects and tasks directly) */}
+      <div className="hidden sm:grid grid-cols-1 gap-3 sm:gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <div className="rounded-lg border border-slate-200 bg-white p-4 sm:p-5">
           <div className="text-xs font-medium text-slate-500">Active Projects</div>
           <div className="mt-2 flex flex-wrap items-baseline justify-between gap-x-2 gap-y-1">
@@ -242,8 +270,12 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                 <h2 className="font-display text-base font-semibold text-slate-900">
                   Active Projects & Budget Health
                 </h2>
-                <p className="text-xs text-slate-500">
-                  {formatCurrency(totalSpentActive)} spent across active allocations
+                <p className="text-xs text-slate-500 font-mono tabular-nums">
+                  {formatCurrency(totalSpentActive)} spent · {formatMandays(totalLoggedActiveMandays)}
+                  {totalAllocatedActiveMandays > 0
+                    ? ` / ${formatMandays(totalAllocatedActiveMandays)}`
+                    : ''}{' '}
+                  md logged ({safeHoursPerManday}h/md)
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2 sm:gap-3">
@@ -311,6 +343,16 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                       : 0;
                   const rawPct =
                     project.budgetLimit > 0 ? Math.round((spent / project.budgetLimit) * 100) : 0;
+                  const loggedMinutes = loggedMinutesByProject.get(project.id) ?? 0;
+                  const loggedHours = Math.round((loggedMinutes / 60) * 10) / 10;
+                  const loggedMandays = loggedMinutes / 60 / safeHoursPerManday;
+                  const allocatedMandays = project.allocatedMandays || 0;
+                  const mandayRawPct =
+                    allocatedMandays > 0
+                      ? Math.round((loggedMandays / allocatedMandays) * 100)
+                      : 0;
+                  const mandayPct =
+                    allocatedMandays > 0 ? Math.min(100, mandayRawPct) : 0;
                   const openCount = tasks.filter(
                     (t) => t.projectId === project.id && t.status !== 'done'
                   ).length;
@@ -351,34 +393,84 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                         </div>
                       </div>
 
-                      <div className="sm:w-56 shrink-0">
-                        <div className="flex items-center justify-between text-xs tabular-nums">
-                          <span className="font-mono font-medium text-slate-900">
-                            {formatCurrency(spent)}
-                          </span>
-                          <span
-                            className={`font-mono ${
-                              rawPct >= 100
-                                ? 'text-red-600 font-semibold'
-                                : rawPct >= 80
-                                  ? 'text-amber-700 font-semibold'
-                                  : 'text-slate-500'
-                            }`}
-                          >
-                            {rawPct}% of {formatCurrency(project.budgetLimit)}
-                          </span>
+                      <div className="sm:w-64 shrink-0 space-y-2.5">
+                        <div>
+                          <div className="flex items-center justify-between gap-2 text-xs tabular-nums">
+                            <span className="font-mono font-medium text-slate-900">
+                              {formatCurrency(spent)}
+                            </span>
+                            <span
+                              className={`font-mono ${
+                                rawPct >= 100
+                                  ? 'text-red-600 font-semibold'
+                                  : rawPct >= 80
+                                    ? 'text-amber-700 font-semibold'
+                                    : 'text-slate-500'
+                              }`}
+                            >
+                              {rawPct}% of {formatCurrency(project.budgetLimit)}
+                            </span>
+                          </div>
+                          <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
+                            <div
+                              className={`h-full rounded-full ${
+                                rawPct >= 100
+                                  ? 'bg-red-600'
+                                  : rawPct >= 80
+                                    ? 'bg-amber-600'
+                                    : 'bg-blue-600'
+                              }`}
+                              style={{ width: `${pct}%` }}
+                            />
+                          </div>
                         </div>
-                        <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
-                          <div
-                            className={`h-full rounded-full ${
-                              rawPct >= 100
-                                ? 'bg-red-600'
-                                : rawPct >= 80
-                                  ? 'bg-amber-600'
-                                  : 'bg-blue-600'
-                            }`}
-                            style={{ width: `${pct}%` }}
-                          />
+
+                        <div>
+                          <div className="flex items-center justify-between gap-2 text-[11px] tabular-nums">
+                            <span className="font-mono font-medium text-slate-700">
+                              {formatMandays(loggedMandays)} md{' '}
+                              <span className="text-slate-400 font-normal">({loggedHours}h)</span>
+                            </span>
+                            <span
+                              className={`font-mono ${
+                                allocatedMandays > 0
+                                  ? mandayRawPct >= 100
+                                    ? 'text-red-600 font-semibold'
+                                    : mandayRawPct >= 80
+                                      ? 'text-amber-700 font-semibold'
+                                      : 'text-slate-500'
+                                  : 'text-slate-400'
+                              }`}
+                            >
+                              {allocatedMandays > 0
+                                ? `${mandayRawPct}% of ${formatMandays(allocatedMandays)} md`
+                                : 'No mandays set'}
+                            </span>
+                          </div>
+                          <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
+                            <div
+                              className={`h-full rounded-full ${
+                                allocatedMandays <= 0
+                                  ? loggedMandays > 0
+                                    ? 'bg-slate-400'
+                                    : 'bg-slate-200'
+                                  : mandayRawPct >= 100
+                                    ? 'bg-red-600'
+                                    : mandayRawPct >= 80
+                                      ? 'bg-amber-600'
+                                      : 'bg-emerald-600'
+                              }`}
+                              style={{
+                                width: `${
+                                  allocatedMandays > 0
+                                    ? mandayPct
+                                    : loggedMandays > 0
+                                      ? 100
+                                      : 0
+                                }%`,
+                              }}
+                            />
+                          </div>
                         </div>
                       </div>
                     </button>
@@ -516,8 +608,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           </section>
         </div>
 
-        {/* Right column: Planned Schedule + Upcoming Customer Visits */}
-        <div className="space-y-6 xl:col-span-4">
+        {/* Right column: Planned Schedule + Upcoming Customer Visits (desktop/tablet; mobile uses Daily & Calendar nav) */}
+        <div className="hidden md:block space-y-6 xl:col-span-4">
           {/* Planned For Today */}
           <section className="rounded-lg border border-slate-200 bg-white p-5">
             <div className="flex items-center justify-between">

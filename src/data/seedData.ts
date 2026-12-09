@@ -1,5 +1,6 @@
 import {
   CustomerVisit,
+  DailyTask,
   Expense,
   MaintenanceProject,
   Meeting,
@@ -14,6 +15,7 @@ export interface WorkspaceState {
   projects: Project[];
   maintenanceProjects: MaintenanceProject[];
   tasks: Task[];
+  dailyTasks: DailyTask[];
   expenses: Expense[];
   visits: CustomerVisit[];
   meetings: Meeting[];
@@ -36,6 +38,7 @@ export function createInitialWorkspaceState(): WorkspaceState {
       track: 'fulltime',
       status: 'active',
       budgetLimit: 24000000,
+      allocatedMandays: 20,
       description: 'Migrate recurring subscription invoicing and audit logging for full-time engineering sprint.',
       startDate: addDaysISO(today, -14),
       targetEndDate: addDaysISO(today, 18),
@@ -50,6 +53,7 @@ export function createInitialWorkspaceState(): WorkspaceState {
       track: 'freelance',
       status: 'active',
       budgetLimit: 12000000,
+      allocatedMandays: 12,
       description: 'Client-facing portfolio dashboard, responsive design system, and interactive chart components.',
       startDate: addDaysISO(today, -10),
       targetEndDate: addDaysISO(today, 12),
@@ -64,6 +68,7 @@ export function createInitialWorkspaceState(): WorkspaceState {
       track: 'freelance',
       status: 'active',
       budgetLimit: 6500000,
+      allocatedMandays: 8,
       description: 'Custom scheduling flow and automated invoice triggers for photography studio client.',
       startDate: addDaysISO(today, -5),
       targetEndDate: addDaysISO(today, 22),
@@ -324,10 +329,36 @@ export function createInitialWorkspaceState(): WorkspaceState {
     },
   ];
 
+  const dailyTasks: DailyTask[] = [
+    {
+      id: 'dtask_1',
+      date: today,
+      title: 'Run staging webhook idempotency verification',
+      notes: 'Confirm duplicate delivery locks hold under concurrent requests.',
+      priority: 'high',
+      done: true,
+      projectId: 'proj_ft_platform',
+      linkedTaskId: 'task_1',
+      createdAt: new Date().toISOString(),
+      completedAt: new Date().toISOString(),
+    },
+    {
+      id: 'dtask_2',
+      date: today,
+      title: 'Send Kestrel portfolio export preview to client',
+      notes: 'Share updated CSV and mobile table screenshots before 16:00.',
+      priority: 'medium',
+      done: false,
+      projectId: 'proj_fl_fintech',
+      createdAt: new Date().toISOString(),
+    },
+  ];
+
   return {
     projects,
     maintenanceProjects,
     tasks,
+    dailyTasks,
     expenses,
     visits,
     meetings,
@@ -335,6 +366,8 @@ export function createInitialWorkspaceState(): WorkspaceState {
     settings: {
       deadlineLeadDays: 3,
       budgetWarningPercent: 80,
+      hoursPerManday: 8,
+      notificationDurationMs: 1500,
       externalCalendarSyncEnabled: true,
       autoSyncGoogleCalendar: true,
       autoSyncOutlookCalendar: true,
@@ -358,6 +391,10 @@ export function loadLegacyLocalWorkspace(): WorkspaceState | null {
     const loadedProjects = Array.isArray(parsed.projects)
       ? parsed.projects.map((p, idx) => ({
           ...p,
+          allocatedMandays:
+            typeof p.allocatedMandays === 'number' && Number.isFinite(p.allocatedMandays)
+              ? Math.max(0, p.allocatedMandays)
+              : 0,
           code:
             p.code && p.code.trim()
               ? p.code
@@ -384,6 +421,7 @@ export function loadLegacyLocalWorkspace(): WorkspaceState | null {
             };
           })
         : fallback.tasks,
+      dailyTasks: Array.isArray(parsed.dailyTasks) ? parsed.dailyTasks : fallback.dailyTasks,
       expenses: Array.isArray(parsed.expenses) ? parsed.expenses : fallback.expenses,
       visits: Array.isArray(parsed.visits) ? parsed.visits : fallback.visits,
       meetings: Array.isArray(parsed.meetings) ? parsed.meetings : fallback.meetings,

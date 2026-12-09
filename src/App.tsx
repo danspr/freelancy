@@ -15,6 +15,7 @@ import {
   LocalUser,
   MaintenanceProject,
   Meeting,
+  MeetingStatus,
   NotificationSettings,
   OutlookCalendarEvent,
   OutlookUser,
@@ -88,6 +89,7 @@ import { MobileBottomNav } from './components/MobileBottomNav';
 import { AuthGateView } from './components/AuthGateView';
 import { DashboardView } from './components/DashboardView';
 import { ProjectsView } from './components/ProjectsView';
+import { DailyTasksView } from './components/DailyTasksView';
 import { TasksView } from './components/TasksView';
 import { CalendarView } from './components/CalendarView';
 import { BudgetsView } from './components/BudgetsView';
@@ -98,7 +100,7 @@ import { UsersAccessView } from './components/UsersAccessView';
 import { ProjectModal } from './components/ProjectModal';
 import { TaskModal } from './components/TaskModal';
 import { ExpenseModal } from './components/ExpenseModal';
-import { DailyEntryModal } from './components/DailyEntryModal';
+import { DailyEntryDraft, DailyEntryModal } from './components/DailyEntryModal';
 import { VisitModal } from './components/VisitModal';
 import { MeetingModal } from './components/MeetingModal';
 import { NotificationsDrawer } from './components/NotificationsDrawer';
@@ -112,6 +114,7 @@ import { OfflineIndicator } from './components/OfflineIndicator';
 const SECTION_TITLES: Record<WorkspaceSection, string> = {
   dashboard: 'Dashboard',
   projects: 'Projects & Tasks',
+  daily_tasks: 'Daily Task',
   tasks: 'All Tasks',
   calendar: 'Calendar Timeline',
   visits: 'Customer Visits',
@@ -128,6 +131,7 @@ export default function App() {
     notifyError,
     pulseProgress,
     setBackgroundBusy,
+    setDefaultDurationMs,
   } = useNotifications();
 
   const [workspace, setWorkspace] = useState<WorkspaceState>(() =>
@@ -191,6 +195,7 @@ export default function App() {
   >(undefined);
 
   const [dailyEntryModalOpen, setDailyEntryModalOpen] = useState(false);
+  const [dailyEntryDraft, setDailyEntryDraft] = useState<DailyEntryDraft | null>(null);
 
   const [visitModalOpen, setVisitModalOpen] = useState(false);
   const [editingVisit, setEditingVisit] = useState<CustomerVisit | null>(null);
@@ -327,7 +332,24 @@ export default function App() {
         const res = await fetchWorkspaceFromDb();
         let nextWorkspace: WorkspaceState;
         if (res.initialized && res.workspace) {
-          nextWorkspace = res.workspace;
+          const fallbackDefaults = createInitialWorkspaceState();
+          nextWorkspace = {
+            ...res.workspace,
+            projects: (res.workspace.projects ?? []).map((p) => ({
+              ...p,
+              allocatedMandays:
+                typeof p.allocatedMandays === 'number' && Number.isFinite(p.allocatedMandays)
+                  ? p.allocatedMandays
+                  : 0,
+            })),
+            dailyTasks: Array.isArray(res.workspace.dailyTasks)
+              ? res.workspace.dailyTasks
+              : [],
+            settings: {
+              ...fallbackDefaults.settings,
+              ...(res.workspace.settings || {}),
+            },
+          };
         } else {
           const legacy = loadLegacyLocalWorkspace();
           const seedOrLegacy = legacy ?? createInitialWorkspaceState();
@@ -422,6 +444,10 @@ export default function App() {
   useEffect(() => {
     setBackgroundBusy('calendar-sync', isSyncingCalendar);
   }, [isSyncingCalendar, setBackgroundBusy]);
+
+  useEffect(() => {
+    setDefaultDurationMs(workspace.settings.notificationDurationMs ?? 1500);
+  }, [workspace.settings.notificationDurationMs, setDefaultDurationMs]);
 
   const fetchGoogleMonthEvents = useCallback(
     async (token: string, startISO?: string, endISO?: string) => {
@@ -1321,7 +1347,8 @@ export default function App() {
 
   const handleQuickUpdateTask = (
     task: Task,
-    updates: Partial<Pick<Task, 'status' | 'priority' | 'planDate' | 'planDates' | 'deadlineDate'>>
+    updates: Partial<Pick<Task, 'status' | 'priority' | 'planDate' | 'planDates' | 'deadlineDate'>>,
+    toastOptions?: { title?: string; detail?: string }
   ) => {
     if (isReadOnly) return;
     const nextStatus = updates.status ?? task.status;
@@ -1360,7 +1387,10 @@ export default function App() {
       ...prev,
       tasks: prev.tasks.map((t) => (t.id === task.id ? updatedTask : t)),
     }));
-    notifySuccess('Task updated', updatedTask.title);
+    notifySuccess(
+      toastOptions?.title ?? 'Task updated',
+      toastOptions?.detail ?? updatedTask.title
+    );
 
     if (deadlineChanged && workspace.settings.externalCalendarSyncEnabled) {
       const project = updatedTask.projectId
@@ -2991,6 +3021,34 @@ export default function App() {
     }
   };
 
+  const handleUpdateMeetingStatus = (
+    meeting: Meeting,
+    nextStatus: MeetingStatus
+  ) => {
+    const {
+      id: _id,
+      createdAt: _createdAt,
+      googleEventId: _geid,
+      googleSyncedAt: _gsat,
+      outlookEventId: _oeid,
+      outlookSyncedAt: _osat,
+      ...rest
+    } = meeting;
+    handleSaveMeeting(
+      { ...rest, status: nextStatus },
+      {
+        existingMeeting: meeting,
+        syncToGoogle:
+          Boolean(meeting.googleEventId) ||
+          (Boolean(getAccessToken()) && workspace.settings.autoSyncGoogleCalendar),
+        syncToOutlook:
+          Boolean(meeting.outlookEventId) ||
+          (Boolean(getOutlookSessionToken()) &&
+            workspace.settings.autoSyncOutlookCalendar),
+      }
+    );
+  };
+
   // Work Logs
   const handleAddWorkLog = (entry: Omit<WorkLog, 'id' | 'createdAt'>) => {
     const newLog: WorkLog = {
@@ -3306,6 +3364,8 @@ export default function App() {
               tasks={workspace.tasks}
               expenses={workspace.expenses}
               visits={workspace.visits}
+              workLogs={workspace.workLogs}
+              hoursPerManday={workspace.settings.hoursPerManday ?? 8}
               alerts={visibleAlerts}
               externalCalendarSyncEnabled={externalSyncEnabled}
               googleConnected={googleConnected}
@@ -3365,6 +3425,30 @@ export default function App() {
               onOpenNewExpense={(pid) => openNewExpense(pid)}
               onOpenNewVisit={(pid) => openNewVisit(pid)}
               onEditVisit={openEditVisit}
+            />
+          )}
+
+          {activeSection === 'daily_tasks' && canAccessSection('daily_tasks') && (
+            <DailyTasksView
+              tasks={workspace.tasks}
+              projects={workspace.projects}
+              maintenanceProjects={workspace.maintenanceProjects}
+              meetings={workspace.meetings}
+              visits={workspace.visits}
+              workLogs={workspace.workLogs}
+              isReadOnly={isReadOnly}
+              onQuickUpdateTask={handleQuickUpdateTask}
+              onUpdateVisitStatus={(visit, nextStatus) => {
+                if (!isReadOnly) handleUpdateVisitStatus(visit, nextStatus);
+              }}
+              onUpdateMeetingStatus={(meeting, nextStatus) => {
+                if (!isReadOnly) handleUpdateMeetingStatus(meeting, nextStatus);
+              }}
+              onLogActivity={(draft) => {
+                if (isReadOnly) return;
+                setDailyEntryDraft(draft);
+                setDailyEntryModalOpen(true);
+              }}
             />
           )}
 
@@ -3574,6 +3658,7 @@ export default function App() {
         open={projectModalOpen}
         editingProject={editingProject}
         defaultBudgetLimit={workspace.settings.defaultProjectBudget}
+        hoursPerManday={workspace.settings.hoursPerManday ?? 8}
         onClose={() => setProjectModalOpen(false)}
         onSave={handleSaveProject}
       />
@@ -3608,13 +3693,17 @@ export default function App() {
 
       <DailyEntryModal
         open={dailyEntryModalOpen}
+        initialDraft={dailyEntryDraft}
         projects={workspace.projects}
         maintenanceProjects={workspace.maintenanceProjects}
         tasks={workspace.tasks}
         meetings={workspace.meetings}
         visits={workspace.visits}
         workLogs={workspace.workLogs}
-        onClose={() => setDailyEntryModalOpen(false)}
+        onClose={() => {
+          setDailyEntryModalOpen(false);
+          setDailyEntryDraft(null);
+        }}
         onSave={handleAddWorkLog}
         onOpenMaintenanceSettings={
           canOpenSettings ? () => setActiveSection('settings') : undefined

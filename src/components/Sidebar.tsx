@@ -2,6 +2,7 @@ import React from 'react';
 import {
   Bell,
   Calendar,
+  CheckCircle2,
   CheckSquare,
   FolderKanban,
   LayoutDashboard,
@@ -40,6 +41,7 @@ const NAV_ITEMS: Array<{
   icon: React.FC<{ className?: string }>;
 }> = [
   { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
+  { id: 'daily_tasks', label: 'Daily Task', icon: CheckCircle2 },
   { id: 'projects', label: 'Projects & Tasks', icon: FolderKanban },
   { id: 'tasks', label: 'All Tasks', icon: ListTodo },
   { id: 'calendar', label: 'Calendar Timeline', icon: Calendar },

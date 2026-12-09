@@ -113,8 +113,8 @@ export const BudgetsView: React.FC<BudgetsViewProps> = ({
         </button>
       </div>
 
-      {/* 4-column summary strip */}
-      <div className="grid grid-cols-1 gap-3 sm:gap-4 sm:grid-cols-2 lg:grid-cols-4">
+      {/* 4-column summary strip (desktop/tablet) */}
+      <div className="hidden sm:grid grid-cols-1 gap-3 sm:gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <div className="rounded-lg border border-slate-200 bg-white p-4 sm:p-5">
           <div className="text-xs font-medium text-slate-500">Total Allocated</div>
           <div className="mt-2 font-mono text-2xl font-semibold tabular-nums text-slate-900">

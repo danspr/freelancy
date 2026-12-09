@@ -13,6 +13,7 @@ export type LocalUserStatus = 'active' | 'disabled';
 export type WorkspaceSection =
   | 'dashboard'
   | 'projects'
+  | 'daily_tasks'
   | 'tasks'
   | 'calendar'
   | 'visits'
@@ -140,6 +141,7 @@ export interface DbProject {
   track: 'fulltime' | 'freelance';
   status: 'active' | 'on_hold' | 'completed' | 'archived';
   budgetLimit: number;
+  allocatedMandays: number;
   description: string;
   startDate: string;
   targetEndDate: string;
@@ -171,6 +173,20 @@ export interface DbTask {
   googleSyncedAt?: string;
   outlookEventId?: string;
   outlookSyncedAt?: string;
+  createdAt: string;
+  completedAt?: string;
+}
+
+export interface DbDailyTask {
+  id: string;
+  date: string;
+  title: string;
+  notes: string;
+  priority: 'low' | 'medium' | 'high' | 'urgent';
+  done: boolean;
+  projectId?: string;
+  maintenanceProjectId?: string;
+  linkedTaskId?: string;
   createdAt: string;
   completedAt?: string;
 }
@@ -251,6 +267,8 @@ export interface DbWorkLog {
 export interface DbNotificationSettings {
   deadlineLeadDays: number;
   budgetWarningPercent: number;
+  hoursPerManday: number;
+  notificationDurationMs: number;
   externalCalendarSyncEnabled: boolean;
   autoSyncGoogleCalendar: boolean;
   autoSyncOutlookCalendar: boolean;
@@ -266,6 +284,7 @@ export interface DbWorkspaceState {
   projects: DbProject[];
   maintenanceProjects: DbMaintenanceProject[];
   tasks: DbTask[];
+  dailyTasks: DbDailyTask[];
   expenses: DbExpense[];
   visits: DbVisit[];
   meetings: DbMeeting[];
@@ -277,6 +296,8 @@ export interface DbWorkspaceState {
 const DEFAULT_SETTINGS: DbNotificationSettings = {
   deadlineLeadDays: 3,
   budgetWarningPercent: 80,
+  hoursPerManday: 8,
+  notificationDurationMs: 1500,
   externalCalendarSyncEnabled: true,
   autoSyncGoogleCalendar: true,
   autoSyncOutlookCalendar: true,
@@ -352,6 +373,7 @@ const EXPECTED_TABLE_COLUMNS: Record<string, ColumnSpec[]> = {
     { name: 'track', definition: "TEXT NOT NULL DEFAULT 'freelance'" },
     { name: 'status', definition: "TEXT NOT NULL DEFAULT 'active'" },
     { name: 'budget_limit', definition: 'REAL NOT NULL DEFAULT 0' },
+    { name: 'allocated_mandays', definition: 'REAL NOT NULL DEFAULT 0' },
     { name: 'description', definition: "TEXT NOT NULL DEFAULT ''" },
     { name: 'start_date', definition: "TEXT NOT NULL DEFAULT ''" },
     { name: 'target_end_date', definition: "TEXT NOT NULL DEFAULT ''" },
@@ -383,6 +405,20 @@ const EXPECTED_TABLE_COLUMNS: Record<string, ColumnSpec[]> = {
     { name: 'google_synced_at', definition: 'TEXT' },
     { name: 'outlook_event_id', definition: 'TEXT' },
     { name: 'outlook_synced_at', definition: 'TEXT' },
+    { name: 'created_at', definition: "TEXT NOT NULL DEFAULT ''" },
+    { name: 'completed_at', definition: 'TEXT' },
+    { name: 'sort_order', definition: 'INTEGER NOT NULL DEFAULT 0' },
+  ],
+  daily_tasks: [
+    { name: 'id', definition: 'TEXT' },
+    { name: 'date', definition: "TEXT NOT NULL DEFAULT ''" },
+    { name: 'title', definition: "TEXT NOT NULL DEFAULT ''" },
+    { name: 'notes', definition: "TEXT NOT NULL DEFAULT ''" },
+    { name: 'priority', definition: "TEXT NOT NULL DEFAULT 'medium'" },
+    { name: 'done', definition: 'INTEGER NOT NULL DEFAULT 0' },
+    { name: 'project_id', definition: 'TEXT' },
+    { name: 'maintenance_project_id', definition: 'TEXT' },
+    { name: 'linked_task_id', definition: 'TEXT' },
     { name: 'created_at', definition: "TEXT NOT NULL DEFAULT ''" },
     { name: 'completed_at', definition: 'TEXT' },
     { name: 'sort_order', definition: 'INTEGER NOT NULL DEFAULT 0' },
@@ -533,6 +569,7 @@ function createBaseSchemaTables(database: Database.Database): void {
       track TEXT NOT NULL,
       status TEXT NOT NULL,
       budget_limit REAL NOT NULL DEFAULT 0,
+      allocated_mandays REAL NOT NULL DEFAULT 0,
       description TEXT NOT NULL DEFAULT '',
       start_date TEXT NOT NULL,
       target_end_date TEXT NOT NULL,
@@ -567,6 +604,21 @@ function createBaseSchemaTables(database: Database.Database): void {
       outlook_event_id TEXT,
       outlook_synced_at TEXT,
       created_at TEXT NOT NULL,
+      completed_at TEXT,
+      sort_order INTEGER NOT NULL DEFAULT 0
+    );
+
+    CREATE TABLE IF NOT EXISTS daily_tasks (
+      id TEXT PRIMARY KEY,
+      date TEXT NOT NULL DEFAULT '',
+      title TEXT NOT NULL DEFAULT '',
+      notes TEXT NOT NULL DEFAULT '',
+      priority TEXT NOT NULL DEFAULT 'medium',
+      done INTEGER NOT NULL DEFAULT 0,
+      project_id TEXT REFERENCES projects(id) ON DELETE SET NULL,
+      maintenance_project_id TEXT REFERENCES maintenance_projects(id) ON DELETE SET NULL,
+      linked_task_id TEXT,
+      created_at TEXT NOT NULL DEFAULT '',
       completed_at TEXT,
       sort_order INTEGER NOT NULL DEFAULT 0
     );
@@ -936,6 +988,62 @@ const MIGRATIONS: MigrationSpec[] = [
         CREATE INDEX IF NOT EXISTS idx_calendar_feeds_hash ON calendar_feeds (token_hash);
         CREATE INDEX IF NOT EXISTS idx_calendar_feeds_user_id ON calendar_feeds (user_id);
       `);
+    },
+  },
+  {
+    version: 9,
+    name: '009_project_mandays_and_daily_tasks',
+    up: (database) => {
+      const projCols = database
+        .prepare('PRAGMA table_info("projects")')
+        .all() as Array<{ name: string }>;
+      const projColNames = new Set(projCols.map((c) => c.name));
+      if (!projColNames.has('allocated_mandays')) {
+        database.exec(
+          'ALTER TABLE "projects" ADD COLUMN "allocated_mandays" REAL NOT NULL DEFAULT 0'
+        );
+      }
+
+      database.exec(`
+        CREATE TABLE IF NOT EXISTS daily_tasks (
+          id TEXT PRIMARY KEY,
+          date TEXT NOT NULL DEFAULT '',
+          title TEXT NOT NULL DEFAULT '',
+          notes TEXT NOT NULL DEFAULT '',
+          priority TEXT NOT NULL DEFAULT 'medium',
+          done INTEGER NOT NULL DEFAULT 0,
+          project_id TEXT REFERENCES projects(id) ON DELETE SET NULL,
+          maintenance_project_id TEXT REFERENCES maintenance_projects(id) ON DELETE SET NULL,
+          linked_task_id TEXT,
+          created_at TEXT NOT NULL DEFAULT '',
+          completed_at TEXT,
+          sort_order INTEGER NOT NULL DEFAULT 0
+        );
+        CREATE INDEX IF NOT EXISTS idx_daily_tasks_date ON daily_tasks (date);
+      `);
+
+      const existingUsers = database
+        .prepare('SELECT id, role, allowed_sections_json FROM local_users')
+        .all() as Array<{ id: string; role: string; allowed_sections_json: string }>;
+      const updateUserSections = database.prepare(
+        'UPDATE local_users SET allowed_sections_json = ? WHERE id = ?'
+      );
+      for (const user of existingUsers) {
+        try {
+          const parsed = JSON.parse(user.allowed_sections_json);
+          if (Array.isArray(parsed)) {
+            if (
+              (parsed.includes('tasks') || parsed.includes('logs')) &&
+              !parsed.includes('daily_tasks')
+            ) {
+              const next = [...parsed, 'daily_tasks'];
+              updateUserSections.run(JSON.stringify(next), user.id);
+            }
+          }
+        } catch {
+          // Ignore malformed user section JSON
+        }
+      }
     },
   },
 ];
@@ -1787,7 +1895,7 @@ export function isWorkspaceInitialized(): boolean {
 export function readWorkspaceFromDb(): DbWorkspaceState {
   const projectRows = db
     .prepare(
-      `SELECT id, code, name, client_or_dept, track, status, budget_limit, description,
+      `SELECT id, code, name, client_or_dept, track, status, budget_limit, allocated_mandays, description,
               start_date, target_end_date, accent_color, created_at
        FROM projects ORDER BY sort_order ASC, created_at ASC`
     )
@@ -1799,6 +1907,7 @@ export function readWorkspaceFromDb(): DbWorkspaceState {
     track: string;
     status: string;
     budget_limit: number;
+    allocated_mandays: number;
     description: string;
     start_date: string;
     target_end_date: string;
@@ -1842,6 +1951,25 @@ export function readWorkspaceFromDb(): DbWorkspaceState {
     google_synced_at: string | null;
     outlook_event_id: string | null;
     outlook_synced_at: string | null;
+    created_at: string;
+    completed_at: string | null;
+  }>;
+
+  const dailyTaskRows = db
+    .prepare(
+      `SELECT id, date, title, notes, priority, done, project_id, maintenance_project_id, linked_task_id, created_at, completed_at
+       FROM daily_tasks ORDER BY sort_order ASC, created_at ASC`
+    )
+    .all() as Array<{
+    id: string;
+    date: string;
+    title: string;
+    notes: string;
+    priority: string;
+    done: number;
+    project_id: string | null;
+    maintenance_project_id: string | null;
+    linked_task_id: string | null;
     created_at: string;
     completed_at: string | null;
   }>;
@@ -1995,6 +2123,7 @@ export function readWorkspaceFromDb(): DbWorkspaceState {
           ? r.status
           : 'active',
       budgetLimit: Number(r.budget_limit) || 0,
+      allocatedMandays: Math.max(0, Number(r.allocated_mandays) || 0),
       description: r.description || '',
       startDate: r.start_date,
       targetEndDate: r.target_end_date,
@@ -2062,6 +2191,25 @@ export function readWorkspaceFromDb(): DbWorkspaceState {
         ...(r.completed_at ? { completedAt: r.completed_at } : {}),
       };
     }),
+    dailyTasks: dailyTaskRows.map((r) => ({
+      id: r.id,
+      date: r.date,
+      title: r.title,
+      notes: r.notes || '',
+      priority:
+        r.priority === 'low' ||
+        r.priority === 'medium' ||
+        r.priority === 'high' ||
+        r.priority === 'urgent'
+          ? r.priority
+          : 'medium',
+      done: Boolean(r.done),
+      ...(r.project_id ? { projectId: r.project_id } : {}),
+      ...(r.maintenance_project_id ? { maintenanceProjectId: r.maintenance_project_id } : {}),
+      ...(r.linked_task_id ? { linkedTaskId: r.linked_task_id } : {}),
+      createdAt: r.created_at,
+      ...(r.completed_at ? { completedAt: r.completed_at } : {}),
+    })),
     expenses: expenseRows.map((r) => ({
       id: r.id,
       projectId: r.project_id,
@@ -2182,6 +2330,7 @@ export function sanitizeWorkspacePayload(raw: unknown): DbWorkspaceState {
       track,
       status,
       budgetLimit: Math.max(0, num(p.budgetLimit, 0)),
+      allocatedMandays: Math.max(0, Math.round(num(p.allocatedMandays, 0) * 100) / 100),
       description: str(p.description, '', 4000),
       startDate: str(p.startDate, nowISO.slice(0, 10), 20),
       targetEndDate: str(p.targetEndDate, nowISO.slice(0, 10), 20),
@@ -2273,6 +2422,48 @@ export function sanitizeWorkspacePayload(raw: unknown): DbWorkspaceState {
       outlookSyncedAt: typeof t.outlookSyncedAt === 'string' ? t.outlookSyncedAt.slice(0, 64) : undefined,
       createdAt: str(t.createdAt, nowISO, 64),
       completedAt: typeof t.completedAt === 'string' ? t.completedAt.slice(0, 64) : undefined,
+    });
+  }
+
+  const rawDailyTasks = Array.isArray(obj.dailyTasks) ? obj.dailyTasks : [];
+  const dailyTasks: DbDailyTask[] = [];
+  const seenDailyTaskIds = new Set<string>();
+
+  for (const item of rawDailyTasks) {
+    if (!item || typeof item !== 'object') continue;
+    const d = item as Record<string, unknown>;
+    const id = str(d.id, '', 120).trim();
+    if (!id || seenDailyTaskIds.has(id)) continue;
+    seenDailyTaskIds.add(id);
+    const rawDate = typeof d.date === 'string' ? d.date.trim() : '';
+    const date = isoDatePattern.test(rawDate) ? rawDate : nowISO.slice(0, 10);
+    const priority =
+      d.priority === 'low' || d.priority === 'medium' || d.priority === 'high' || d.priority === 'urgent'
+        ? d.priority
+        : 'medium';
+    const rawProjectId = typeof d.projectId === 'string' ? d.projectId.trim() : '';
+    const projectId = rawProjectId && seenProjectIds.has(rawProjectId) ? rawProjectId : undefined;
+    const rawMaintenanceId =
+      typeof d.maintenanceProjectId === 'string' ? d.maintenanceProjectId.trim() : '';
+    const maintenanceProjectId =
+      !projectId && rawMaintenanceId && seenMaintenanceIds.has(rawMaintenanceId)
+        ? rawMaintenanceId
+        : undefined;
+    const rawLinkedTaskId = typeof d.linkedTaskId === 'string' ? d.linkedTaskId.trim() : '';
+    const linkedTaskId = rawLinkedTaskId && seenTaskIds.has(rawLinkedTaskId) ? rawLinkedTaskId : undefined;
+
+    dailyTasks.push({
+      id,
+      date,
+      title: str(d.title, 'Daily task', 240).trim() || 'Daily task',
+      notes: str(d.notes, '', 4000),
+      priority,
+      done: Boolean(d.done),
+      ...(projectId ? { projectId } : {}),
+      ...(maintenanceProjectId ? { maintenanceProjectId } : {}),
+      ...(linkedTaskId ? { linkedTaskId } : {}),
+      createdAt: str(d.createdAt, nowISO, 64),
+      ...(typeof d.completedAt === 'string' ? { completedAt: d.completedAt.slice(0, 64) } : {}),
     });
   }
 
@@ -2427,6 +2618,17 @@ export function sanitizeWorkspacePayload(raw: unknown): DbWorkspaceState {
   const settings: DbNotificationSettings = {
     deadlineLeadDays: Math.max(0, Math.min(30, Math.round(num(rawSettings.deadlineLeadDays, DEFAULT_SETTINGS.deadlineLeadDays)))),
     budgetWarningPercent: Math.max(10, Math.min(100, Math.round(num(rawSettings.budgetWarningPercent, DEFAULT_SETTINGS.budgetWarningPercent)))),
+    hoursPerManday: Math.max(
+      1,
+      Math.min(24, Math.round(num(rawSettings.hoursPerManday, DEFAULT_SETTINGS.hoursPerManday) * 10) / 10)
+    ),
+    notificationDurationMs: Math.max(
+      500,
+      Math.min(
+        10000,
+        Math.round(num(rawSettings.notificationDurationMs, DEFAULT_SETTINGS.notificationDurationMs))
+      )
+    ),
     externalCalendarSyncEnabled:
       typeof rawSettings.externalCalendarSyncEnabled === 'boolean'
         ? rawSettings.externalCalendarSyncEnabled
@@ -2488,6 +2690,7 @@ export function sanitizeWorkspacePayload(raw: unknown): DbWorkspaceState {
     projects,
     maintenanceProjects,
     tasks,
+    dailyTasks,
     expenses,
     visits,
     meetings,
@@ -2500,6 +2703,7 @@ export function sanitizeWorkspacePayload(raw: unknown): DbWorkspaceState {
 const writeWorkspaceTransaction = db.transaction((state: DbWorkspaceState) => {
   const nowISO = new Date().toISOString();
 
+  db.prepare('DELETE FROM daily_tasks').run();
   db.prepare('DELETE FROM tasks').run();
   db.prepare('DELETE FROM expenses').run();
   db.prepare('DELETE FROM visits').run();
@@ -2510,8 +2714,8 @@ const writeWorkspaceTransaction = db.transaction((state: DbWorkspaceState) => {
 
   const insertProject = db.prepare(`
     INSERT INTO projects
-    (id, code, name, client_or_dept, track, status, budget_limit, description, start_date, target_end_date, accent_color, created_at, sort_order)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    (id, code, name, client_or_dept, track, status, budget_limit, allocated_mandays, description, start_date, target_end_date, accent_color, created_at, sort_order)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
 
   state.projects.forEach((p, idx) => {
@@ -2523,6 +2727,7 @@ const writeWorkspaceTransaction = db.transaction((state: DbWorkspaceState) => {
       p.track,
       p.status,
       p.budgetLimit,
+      p.allocatedMandays,
       p.description,
       p.startDate,
       p.targetEndDate,
@@ -2580,6 +2785,29 @@ const writeWorkspaceTransaction = db.transaction((state: DbWorkspaceState) => {
       t.outlookSyncedAt ?? null,
       t.createdAt,
       t.completedAt ?? null,
+      idx
+    );
+  });
+
+  const insertDailyTask = db.prepare(`
+    INSERT INTO daily_tasks
+    (id, date, title, notes, priority, done, project_id, maintenance_project_id, linked_task_id, created_at, completed_at, sort_order)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+
+  state.dailyTasks.forEach((d, idx) => {
+    insertDailyTask.run(
+      d.id,
+      d.date,
+      d.title,
+      d.notes,
+      d.priority,
+      d.done ? 1 : 0,
+      d.projectId ?? null,
+      d.maintenanceProjectId ?? null,
+      d.linkedTaskId ?? null,
+      d.createdAt,
+      d.completedAt ?? null,
       idx
     );
   });

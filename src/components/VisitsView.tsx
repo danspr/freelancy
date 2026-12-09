@@ -258,8 +258,8 @@ export const VisitsView: React.FC<VisitsViewProps> = ({
         </button>
       </div>
 
-      {/* Weekly / Monthly Travel Cost Planner & Summary */}
-      <section className="rounded-lg border border-slate-200 bg-white p-4 sm:p-5 space-y-4">
+      {/* Weekly / Monthly Travel Cost Planner & Summary (desktop/tablet) */}
+      <section className="hidden md:block rounded-lg border border-slate-200 bg-white p-4 sm:p-5 space-y-4">
         <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
           <div>
             <h2 className="font-display text-base font-semibold text-slate-900">

@@ -462,7 +462,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
               );
               notifySuccess('Calendar exported (.ics)', 'Downloaded iCalendar schedule file');
             }}
-            className="inline-flex min-h-[40px] sm:min-h-0 items-center gap-1.5 rounded-md border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap"
+            className="hidden sm:inline-flex min-h-[40px] sm:min-h-0 items-center gap-1.5 rounded-md border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap"
             title="Download .ics calendar file with deadlines, meetings, and customer visits"
           >
             <Download className="h-3.5 w-3.5" />
@@ -851,8 +851,19 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
           </div>
 
           <div className="mt-4 space-y-5 flex-1 overflow-y-auto">
+            {selectedDayData.meetings.length === 0 &&
+              selectedDayData.visits.length === 0 &&
+              selectedDayData.deadlines.length === 0 &&
+              selectedDayData.planned.length === 0 &&
+              (!externalCalendarSyncEnabled ||
+                (selectedDayData.google.length === 0 &&
+                  selectedDayData.outlook.length === 0)) && (
+                <p className="sm:hidden text-xs text-slate-500">
+                  No scheduled activities on this date. Use the buttons above to add one.
+                </p>
+              )}
             {/* Meetings on selected day */}
-            <div>
+            <div className={selectedDayData.meetings.length === 0 ? 'hidden sm:block' : ''}>
               <h4 className="text-xs font-semibold uppercase tracking-wider text-indigo-700">
                 Meetings ({selectedDayData.meetings.length})
               </h4>
@@ -968,7 +979,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
             </div>
 
             {/* Customer visits on selected day */}
-            <div>
+            <div className={selectedDayData.visits.length === 0 ? 'hidden sm:block' : ''}>
               <h4 className="text-xs font-semibold uppercase tracking-wider text-amber-700">
                 Customer Visits ({selectedDayData.visits.length})
               </h4>
@@ -1037,7 +1048,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
               )}
             </div>
             {/* Deadlines on selected day */}
-            <div>
+            <div className={selectedDayData.deadlines.length === 0 ? 'hidden sm:block' : ''}>
               <h4 className="text-xs font-semibold uppercase tracking-wider text-red-700">
                 Deadlines Due ({selectedDayData.deadlines.length})
               </h4>
@@ -1128,7 +1139,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
             </div>
 
             {/* Planned tasks on selected day */}
-            <div>
+            <div className={selectedDayData.planned.length === 0 ? 'hidden sm:block' : ''}>
               <h4 className="text-xs font-semibold uppercase tracking-wider text-blue-700">
                 Planned To Do ({selectedDayData.planned.length})
               </h4>
@@ -1195,7 +1206,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
             {externalCalendarSyncEnabled && (
               <>
                 {/* Google Calendar events */}
-                <div>
+                <div className={selectedDayData.google.length === 0 ? 'hidden sm:block' : ''}>
                   <h4 className="text-xs font-semibold uppercase tracking-wider text-emerald-700">
                     Google Calendar Events ({selectedDayData.google.length})
                   </h4>
@@ -1245,7 +1256,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                 </div>
 
                 {/* Outlook Calendar events */}
-                <div>
+                <div className={selectedDayData.outlook.length === 0 ? 'hidden sm:block' : ''}>
                   <h4 className="text-xs font-semibold uppercase tracking-wider text-sky-700">
                     Outlook Calendar Events ({selectedDayData.outlook.length})
                   </h4>

@@ -9,6 +9,7 @@ interface ProjectModalProps {
   open: boolean;
   editingProject: Project | null;
   defaultBudgetLimit?: number;
+  hoursPerManday?: number;
   onClose: () => void;
   onSave: (data: Omit<Project, 'id' | 'createdAt'>, existingId?: string) => void;
 }
@@ -25,6 +26,7 @@ export const ProjectModal: React.FC<ProjectModalProps> = ({
   open,
   editingProject,
   defaultBudgetLimit = 10000000,
+  hoursPerManday = 8,
   onClose,
   onSave,
 }) => {
@@ -34,6 +36,7 @@ export const ProjectModal: React.FC<ProjectModalProps> = ({
   const [track, setTrack] = useState<WorkTrack>('fulltime');
   const [status, setStatus] = useState<ProjectStatus>('active');
   const [budgetLimit, setBudgetLimit] = useState<number | ''>(defaultBudgetLimit);
+  const [allocatedMandays, setAllocatedMandays] = useState('');
   const [startDate, setStartDate] = useState(getTodayISO());
   const [targetEndDate, setTargetEndDate] = useState(addDaysISO(getTodayISO(), 21));
   const [description, setDescription] = useState('');
@@ -51,6 +54,11 @@ export const ProjectModal: React.FC<ProjectModalProps> = ({
       setTrack(editingProject.track);
       setStatus(editingProject.status);
       setBudgetLimit(editingProject.budgetLimit);
+      setAllocatedMandays(
+        editingProject.allocatedMandays > 0
+          ? String(editingProject.allocatedMandays)
+          : ''
+      );
       setStartDate(editingProject.startDate);
       setTargetEndDate(editingProject.targetEndDate);
       setDescription(editingProject.description);
@@ -63,6 +71,7 @@ export const ProjectModal: React.FC<ProjectModalProps> = ({
       setTrack('fulltime');
       setStatus('active');
       setBudgetLimit(defaultBudgetLimit);
+      setAllocatedMandays('');
       setStartDate(today);
       setTargetEndDate(addDaysISO(today, 21));
       setDescription('');
@@ -72,6 +81,13 @@ export const ProjectModal: React.FC<ProjectModalProps> = ({
   }, [open, editingProject, defaultBudgetLimit]);
 
   if (!open) return null;
+
+  const safeHoursPerManday = hoursPerManday > 0 ? hoursPerManday : 8;
+  const previewMandays = Number(allocatedMandays.replace(',', '.'));
+  const previewHours =
+    Number.isFinite(previewMandays) && previewMandays > 0
+      ? Math.round(previewMandays * safeHoursPerManday * 10) / 10
+      : 0;
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -88,6 +104,11 @@ export const ProjectModal: React.FC<ProjectModalProps> = ({
       setError('Budget allocation must be 0 or greater.');
       return;
     }
+    const parsedMandays = Number(allocatedMandays.replace(',', '.'));
+    if (!allocatedMandays.trim() || !Number.isFinite(parsedMandays) || parsedMandays <= 0) {
+      setError('Mandays allocation is required and must be greater than 0.');
+      return;
+    }
     onSave(
       {
         code: code.trim().toUpperCase(),
@@ -96,6 +117,7 @@ export const ProjectModal: React.FC<ProjectModalProps> = ({
         track,
         status,
         budgetLimit: parsedBudget,
+        allocatedMandays: Math.round(parsedMandays * 100) / 100,
         startDate,
         targetEndDate,
         description: description.trim(),
@@ -204,7 +226,7 @@ export const ProjectModal: React.FC<ProjectModalProps> = ({
             </label>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <label className="block text-xs font-medium text-slate-700">
               Budget Allocation
               <div className="mt-1.5">
@@ -218,6 +240,29 @@ export const ProjectModal: React.FC<ProjectModalProps> = ({
               </div>
             </label>
 
+            <label className="block text-xs font-medium text-slate-700">
+              <span className="flex items-center justify-between gap-2">
+                <span>Mandays Budget *</span>
+                <span className="font-mono text-[11px] font-normal text-slate-500 tabular-nums">
+                  {previewHours > 0
+                    ? `= ${previewHours}h (${safeHoursPerManday}h/md)`
+                    : `1 md = ${safeHoursPerManday}h`}
+                </span>
+              </span>
+              <input
+                type="number"
+                min={0.5}
+                step="0.5"
+                value={allocatedMandays}
+                onChange={(e) => setAllocatedMandays(e.target.value)}
+                placeholder="e.g. 10"
+                className="mt-1.5 w-full rounded-md border border-slate-200 bg-white px-3 py-2 font-mono text-sm tabular-nums text-slate-900 focus:border-blue-600 focus:outline-none"
+                required
+              />
+            </label>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <label className="block text-xs font-medium text-slate-700">
               Start Date
               <input

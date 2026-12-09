@@ -41,6 +41,7 @@ interface NotificationContextValue {
   notifyFilterChange: (title: string, detail?: string) => void;
   pulseProgress: (durationMs?: number) => void;
   setBackgroundBusy: (key: string, busy: boolean) => void;
+  setDefaultDurationMs: (ms: number) => void;
   dismissToast: (id: string) => void;
 }
 
@@ -53,6 +54,7 @@ const NOOP_CONTEXT: NotificationContextValue = {
   notifyFilterChange: () => {},
   pulseProgress: () => {},
   setBackgroundBusy: () => {},
+  setDefaultDurationMs: () => {},
   dismissToast: () => {},
 };
 
@@ -70,6 +72,12 @@ export const NotificationProvider: React.FC<{ children: React.ReactNode }> = ({
   const [busyKeys, setBusyKeys] = useState<Record<string, boolean>>({});
   const timersRef = useRef<Map<string, number>>(new Map());
   const pulseTimersRef = useRef<Set<number>>(new Set());
+  const defaultDurationMsRef = useRef<number>(1500);
+
+  const setDefaultDurationMs = useCallback((ms: number) => {
+    if (!Number.isFinite(ms)) return;
+    defaultDurationMsRef.current = Math.max(500, Math.min(10000, Math.round(ms)));
+  }, []);
 
   const clearToastTimer = useCallback((id: string) => {
     const existing = timersRef.current.get(id);
@@ -94,8 +102,14 @@ export const NotificationProvider: React.FC<{ children: React.ReactNode }> = ({
       detail?: string,
       options?: NotifyOptions
     ) => {
+      const baseMs = defaultDurationMsRef.current;
       const durationMs =
-        options?.durationMs ?? (tone === 'error' ? 4800 : tone === 'info' ? 2400 : 3200);
+        options?.durationMs ??
+        (tone === 'error'
+          ? Math.max(baseMs + 700, Math.round(baseMs * 1.4))
+          : tone === 'info'
+            ? Math.max(500, Math.round(baseMs * 0.85))
+            : baseMs);
       const dedupeKey = options?.dedupeKey;
       const now = Date.now();
 
@@ -156,7 +170,7 @@ export const NotificationProvider: React.FC<{ children: React.ReactNode }> = ({
     [clearToastTimer, dismissToast]
   );
 
-  const pulseProgress = useCallback((durationMs = 320) => {
+  const pulseProgress = useCallback((durationMs = 160) => {
     setPulseCount((c) => c + 1);
     const timer = window.setTimeout(() => {
       pulseTimersRef.current.delete(timer);
@@ -201,10 +215,13 @@ export const NotificationProvider: React.FC<{ children: React.ReactNode }> = ({
 
   const notifyFilterChange = useCallback(
     (title: string, detail?: string) => {
-      pulseProgress(320);
+      pulseProgress(160);
+      if (typeof window !== 'undefined' && window.innerWidth < 640) {
+        return;
+      }
       enqueueToast('info', title, detail, {
         dedupeKey: 'filter-change',
-        durationMs: 2200,
+        durationMs: Math.max(500, Math.round(defaultDurationMsRef.current * 0.85)),
         isFilter: true,
       });
     },
@@ -236,6 +253,7 @@ export const NotificationProvider: React.FC<{ children: React.ReactNode }> = ({
       notifyFilterChange,
       pulseProgress,
       setBackgroundBusy,
+      setDefaultDurationMs,
       dismissToast,
     }),
     [
@@ -245,6 +263,7 @@ export const NotificationProvider: React.FC<{ children: React.ReactNode }> = ({
       notifyFilterChange,
       pulseProgress,
       setBackgroundBusy,
+      setDefaultDurationMs,
       dismissToast,
     ]
   );
@@ -267,18 +286,19 @@ export const NotificationProvider: React.FC<{ children: React.ReactNode }> = ({
       {/* Global Toast Notification Stack */}
       {toasts.length > 0 && (
         <div
-          className="no-print pointer-events-none fixed z-[70] left-3 right-3 top-16 sm:top-auto sm:left-auto sm:bottom-5 sm:right-5 sm:w-full sm:max-w-sm flex flex-col gap-2"
+          className="no-print pointer-events-none fixed z-[70] bottom-[72px] left-3 right-3 top-auto sm:top-auto sm:left-auto sm:bottom-5 sm:right-5 sm:w-full sm:max-w-sm flex flex-col gap-2"
           aria-live="polite"
           aria-atomic="false"
         >
-          {toasts.map((toast) => {
+          {toasts.map((toast, idx) => {
             const isFilterToast = toast.dedupeKey === 'filter-change';
+            const isLatestToast = idx === toasts.length - 1;
             const borderColor =
               toast.tone === 'success'
-                ? 'border-emerald-200 bg-white'
+                ? 'border-emerald-200 bg-white/95 backdrop-blur-xs sm:bg-white'
                 : toast.tone === 'error'
-                  ? 'border-red-200 bg-white'
-                  : 'border-blue-200 bg-white';
+                  ? 'border-red-200 bg-white/95 backdrop-blur-xs sm:bg-white'
+                  : 'border-blue-200 bg-white/95 backdrop-blur-xs sm:bg-white';
             const barColor =
               toast.tone === 'success'
                 ? 'bg-emerald-500'
@@ -290,10 +310,13 @@ export const NotificationProvider: React.FC<{ children: React.ReactNode }> = ({
               <div
                 key={toast.id}
                 role={toast.tone === 'error' ? 'alert' : 'status'}
-                className={`app-toast-enter pointer-events-auto relative overflow-hidden rounded-lg border ${borderColor} shadow-lg ring-1 ring-slate-900/5`}
+                onClick={() => dismissToast(toast.id)}
+                className={`app-toast-enter pointer-events-auto relative overflow-hidden rounded-lg border ${borderColor} shadow-md sm:shadow-lg ring-1 ring-slate-900/5 cursor-pointer sm:cursor-default ${
+                  isLatestToast ? '' : 'hidden sm:block'
+                }`}
               >
-                <div className="flex items-start gap-2.5 px-3.5 py-2.5">
-                  <div className="mt-0.5 shrink-0">
+                <div className="flex items-center sm:items-start gap-2 sm:gap-2.5 px-3 py-2 sm:px-3.5 sm:py-2.5">
+                  <div className="sm:mt-0.5 shrink-0">
                     {toast.tone === 'success' ? (
                       <CheckCircle2 className="h-4 w-4 text-emerald-600" />
                     ) : toast.tone === 'error' ? (
@@ -309,19 +332,26 @@ export const NotificationProvider: React.FC<{ children: React.ReactNode }> = ({
                     )}
                   </div>
                   <div className="min-w-0 flex-1">
-                    <div className="text-xs font-semibold text-slate-900 leading-snug">
+                    <div className="text-xs font-semibold text-slate-900 leading-snug truncate sm:whitespace-normal">
                       {toast.title}
                     </div>
                     {toast.detail && (
-                      <div className="mt-0.5 text-[11px] text-slate-600 leading-snug break-words line-clamp-2">
+                      <div
+                        className={`mt-0.5 text-[11px] text-slate-600 leading-snug break-words line-clamp-2 ${
+                          toast.tone === 'error' ? 'block' : 'hidden sm:block'
+                        }`}
+                      >
                         {toast.detail}
                       </div>
                     )}
                   </div>
                   <button
                     type="button"
-                    onClick={() => dismissToast(toast.id)}
-                    className="shrink-0 rounded p-0.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      dismissToast(toast.id);
+                    }}
+                    className="shrink-0 rounded p-1 sm:p-0.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
                     aria-label="Dismiss notification"
                   >
                     <X className="h-3.5 w-3.5" />

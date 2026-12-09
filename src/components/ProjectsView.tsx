@@ -319,7 +319,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
               pulseProgress(240);
               setIsGlobalGanttOpen(true);
             }}
-            className="inline-flex min-h-[42px] sm:min-h-0 flex-1 sm:flex-initial items-center justify-center gap-1.5 rounded-md border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap"
+            className="hidden sm:inline-flex min-h-[42px] sm:min-h-0 flex-1 sm:flex-initial items-center justify-center gap-1.5 rounded-md border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap"
           >
             <ChartGantt className="h-4 w-4 text-emerald-600" />
             <span>Global Gantt ({activeProjectsTotal})</span>
@@ -336,10 +336,10 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
         </div>
       </div>
 
-      {/* Portfolio Summary Stats Card */}
+      {/* Portfolio Summary Stats Card (desktop/tablet) */}
       <section
         aria-label="Projects summary statistics"
-        className="rounded-lg border border-slate-200 bg-white overflow-hidden"
+        className="hidden sm:block rounded-lg border border-slate-200 bg-white overflow-hidden"
       >
         <div className="grid grid-cols-1 divide-y divide-slate-200 sm:grid-cols-2 lg:grid-cols-4 lg:divide-y-0 sm:divide-x">
           <div className="p-4 sm:p-5 min-w-0">

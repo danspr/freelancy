@@ -1,6 +1,7 @@
 import React from 'react';
 import {
   Calendar,
+  CheckCircle2,
   CheckSquare,
   FolderKanban,
   LayoutDashboard,
@@ -28,9 +29,10 @@ const MOBILE_NAV_OPTIONS: Array<{
   icon: React.FC<{ className?: string }>;
 }> = [
   { id: 'dashboard', shortLabel: 'Home', icon: LayoutDashboard },
-  { id: 'projects', shortLabel: 'Projects', icon: FolderKanban },
-  { id: 'tasks', shortLabel: 'Tasks', icon: ListTodo },
+  { id: 'daily_tasks', shortLabel: 'Daily', icon: CheckCircle2 },
   { id: 'calendar', shortLabel: 'Calendar', icon: Calendar },
+  { id: 'tasks', shortLabel: 'Tasks', icon: ListTodo },
+  { id: 'projects', shortLabel: 'Projects', icon: FolderKanban },
   { id: 'visits', shortLabel: 'Visits', icon: MapPin },
   { id: 'budgets', shortLabel: 'Budgets', icon: Wallet },
   { id: 'logs', shortLabel: 'Reports', icon: CheckSquare },

@@ -25,9 +25,18 @@ import { useBodyScrollLock } from '../utils/useBodyScrollLock';
 
 const MAINTENANCE_OPTION_VALUE = '__maintenance__';
 
+export interface DailyEntryDraft {
+  title?: string;
+  projectId?: string;
+  maintenanceProjectId?: string;
+  date?: string;
+  notes?: string;
+}
+
 interface DailyEntryModalProps {
   open: boolean;
   editingWorkLog?: WorkLog | null;
+  initialDraft?: DailyEntryDraft | null;
   projects: Project[];
   maintenanceProjects: MaintenanceProject[];
   tasks: Task[];
@@ -42,6 +51,7 @@ interface DailyEntryModalProps {
 export const DailyEntryModal: React.FC<DailyEntryModalProps> = ({
   open,
   editingWorkLog = null,
+  initialDraft = null,
   projects,
   maintenanceProjects,
   tasks,
@@ -61,6 +71,8 @@ export const DailyEntryModal: React.FC<DailyEntryModalProps> = ({
   const [durationUnit, setDurationUnit] = useState<'hours' | 'minutes'>('hours');
   const [durationValue, setDurationValue] = useState('1');
   const [notes, setNotes] = useState('');
+  const [taskSourceMode, setTaskSourceMode] = useState<'planned' | 'task_list'>('planned');
+  const [selectedTaskKey, setSelectedTaskKey] = useState('');
   const [selectedSuggestionId, setSelectedSuggestionId] = useState<string | null>(null);
   const [error, setError] = useState('');
 
@@ -72,6 +84,15 @@ export const DailyEntryModal: React.FC<DailyEntryModalProps> = ({
   const groupedProjects = useMemo(
     () => splitAndSortProjects(projects),
     [projects]
+  );
+
+  const projectMap = useMemo(
+    () => new Map(projects.map((p) => [p.id, p])),
+    [projects]
+  );
+  const maintenanceMap = useMemo(
+    () => new Map(maintenanceProjects.map((m) => [m.id, m])),
+    [maintenanceProjects]
   );
 
   useEffect(() => {
@@ -100,22 +121,34 @@ export const DailyEntryModal: React.FC<DailyEntryModalProps> = ({
         setDurationValue(String(mins));
       }
       setNotes(editingWorkLog.notes ?? '');
+      setTaskSourceMode('planned');
+      setSelectedTaskKey('');
       setSelectedSuggestionId(null);
       setError('');
       return;
     }
-    setTitle('');
-    setProjectSelection('');
-    setMaintenanceProjectId(sortedMaintenanceProjects[0]?.id ?? '');
+    setTitle(initialDraft?.title ?? '');
+    if (initialDraft?.maintenanceProjectId) {
+      setProjectSelection(MAINTENANCE_OPTION_VALUE);
+      setMaintenanceProjectId(initialDraft.maintenanceProjectId);
+    } else if (initialDraft?.projectId) {
+      setProjectSelection(initialDraft.projectId);
+      setMaintenanceProjectId(sortedMaintenanceProjects[0]?.id ?? '');
+    } else {
+      setProjectSelection('');
+      setMaintenanceProjectId(sortedMaintenanceProjects[0]?.id ?? '');
+    }
     setStatus('doing');
-    setDate(getTodayISO());
+    setDate(initialDraft?.date || getTodayISO());
     setStartTime(getCurrentTimeHHMM());
     setDurationUnit('hours');
     setDurationValue('1');
-    setNotes('');
+    setNotes(initialDraft?.notes ?? '');
+    setTaskSourceMode('planned');
+    setSelectedTaskKey('');
     setSelectedSuggestionId(null);
     setError('');
-  }, [open, editingWorkLog, sortedMaintenanceProjects]);
+  }, [open, editingWorkLog, initialDraft, sortedMaintenanceProjects]);
 
   useBodyScrollLock(open);
 
@@ -131,6 +164,16 @@ export const DailyEntryModal: React.FC<DailyEntryModalProps> = ({
         workLogs,
       }),
     [date, tasks, meetings, visits, projects, maintenanceProjects, workLogs]
+  );
+
+  const activeProjectTasksForPicker = useMemo(
+    () => tasks.filter((t) => t.status !== 'done'),
+    [tasks]
+  );
+
+  const completedProjectTasksForPicker = useMemo(
+    () => tasks.filter((t) => t.status === 'done'),
+    [tasks]
   );
 
   if (!open) return null;
@@ -165,6 +208,7 @@ export const DailyEntryModal: React.FC<DailyEntryModalProps> = ({
 
   const handleApplySuggestion = (item: PlannedActivitySuggestion) => {
     setSelectedSuggestionId(item.id);
+    setSelectedTaskKey('');
     setTitle(item.fillTitle);
     if (item.maintenanceProjectId) {
       setProjectSelection(MAINTENANCE_OPTION_VALUE);
@@ -189,6 +233,29 @@ export const DailyEntryModal: React.FC<DailyEntryModalProps> = ({
     if (item.notes) {
       setNotes(item.notes);
     }
+    setError('');
+  };
+
+  const handleSelectTaskFromList = (taskKey: string) => {
+    setSelectedTaskKey(taskKey);
+    setSelectedSuggestionId(null);
+    if (!taskKey) return;
+
+    const id = taskKey.startsWith('task:')
+      ? taskKey.slice('task:'.length)
+      : taskKey;
+    const found = tasks.find((t) => t.id === id);
+    if (!found) return;
+    setTitle(found.title);
+    if (found.maintenanceProjectId) {
+      setProjectSelection(MAINTENANCE_OPTION_VALUE);
+      setMaintenanceProjectId(found.maintenanceProjectId);
+    } else if (found.projectId) {
+      setProjectSelection(found.projectId);
+    } else {
+      setProjectSelection('');
+    }
+    if (found.notes) setNotes(found.notes);
     setError('');
   };
 
@@ -355,86 +422,150 @@ export const DailyEntryModal: React.FC<DailyEntryModalProps> = ({
               </div>
             )}
 
-            {/* Planned Activity Suggestions for Selected Date */}
-            <div className="rounded-lg border border-slate-200 bg-slate-50/60 p-3 space-y-2">
-              <div className="flex items-center justify-between gap-2">
+            {/* Defined Task Selector (show only chosen mode: Planned on Date OR Task List) */}
+            <div className="rounded-lg border border-slate-200 bg-slate-50/60 p-3 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-800">
                   <CalendarCheck2 className="h-3.5 w-3.5 text-blue-600" />
-                  <span>
-                    Planned on {formatShortDate(date)} ({plannedSuggestions.length})
-                  </span>
+                  <span>Defined Task (Optional)</span>
                 </span>
-                {plannedSuggestions.length > 0 && (
-                  <span className="text-[11px] text-slate-500">Click to fill</span>
-                )}
+                <div
+                  className="inline-flex rounded-md border border-slate-200 bg-white p-0.5 text-[11px] font-medium"
+                  role="group"
+                  aria-label="Defined task source"
+                >
+                  <button
+                    type="button"
+                    onClick={() => setTaskSourceMode('planned')}
+                    className={`rounded px-2.5 py-1 transition-colors whitespace-nowrap shrink-0 ${
+                      taskSourceMode === 'planned'
+                        ? 'bg-blue-600 text-white'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    Planned ({plannedSuggestions.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setTaskSourceMode('task_list')}
+                    className={`rounded px-2.5 py-1 transition-colors whitespace-nowrap shrink-0 ${
+                      taskSourceMode === 'task_list'
+                        ? 'bg-blue-600 text-white'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    Task List ({tasks.length})
+                  </button>
+                </div>
               </div>
 
-              {plannedSuggestions.length === 0 ? (
-                <p className="text-xs text-slate-500">
-                  No planned tasks, meetings, or visits on {formatShortDate(date)}. Enter a custom activity below.
-                </p>
+              {taskSourceMode === 'planned' ? (
+                plannedSuggestions.length === 0 ? (
+                  <p className="text-xs text-slate-500">
+                    No planned tasks, meetings, or visits on {formatShortDate(date)}. Enter a custom activity below.
+                  </p>
+                ) : (
+                  <div className="max-h-36 overflow-y-auto divide-y divide-slate-200 rounded-md border border-slate-200 bg-white">
+                    {plannedSuggestions.map((item) => {
+                      const isSelected = selectedSuggestionId === item.id;
+                      return (
+                        <button
+                          key={item.id}
+                          type="button"
+                          onClick={() => handleApplySuggestion(item)}
+                          className={`w-full px-3 py-2 text-left transition-colors ${
+                            isSelected ? 'bg-blue-50/70' : 'hover:bg-slate-50'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-xs font-semibold text-slate-900 truncate">
+                              {item.title}
+                            </span>
+                            <span
+                              className={`text-[11px] font-semibold shrink-0 ${
+                                isSelected ? 'text-blue-700' : 'text-blue-600'
+                              }`}
+                            >
+                              {isSelected ? 'Selected' : 'Use'}
+                            </span>
+                          </div>
+                          <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] text-slate-500">
+                            <span
+                              className={
+                                item.kind === 'meeting'
+                                  ? 'font-medium text-indigo-700'
+                                  : item.kind === 'visit'
+                                    ? 'font-medium text-amber-700'
+                                    : item.kind === 'task_due'
+                                      ? 'font-medium text-red-700'
+                                      : 'font-medium text-blue-700'
+                              }
+                            >
+                              {item.kindLabel}
+                            </span>
+                            {item.timeRange && (
+                              <>
+                                <span aria-hidden="true">·</span>
+                                <span className="font-mono tabular-nums text-slate-700">
+                                  {item.timeRange}
+                                </span>
+                              </>
+                            )}
+                            <span aria-hidden="true">·</span>
+                            <span className="truncate max-w-[180px]">{item.projectLabel}</span>
+                            {item.alreadyLogged && (
+                              <>
+                                <span aria-hidden="true">·</span>
+                                <span className="font-medium text-emerald-700">Logged</span>
+                              </>
+                            )}
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )
               ) : (
-                <div className="max-h-36 overflow-y-auto divide-y divide-slate-200 rounded-md border border-slate-200 bg-white">
-                  {plannedSuggestions.map((item) => {
-                    const isSelected = selectedSuggestionId === item.id;
-                    return (
-                      <button
-                        key={item.id}
-                        type="button"
-                        onClick={() => handleApplySuggestion(item)}
-                        className={`w-full px-3 py-2 text-left transition-colors ${
-                          isSelected
-                            ? 'bg-blue-50/70'
-                            : 'hover:bg-slate-50'
-                        }`}
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="text-xs font-semibold text-slate-900 truncate">
-                            {item.title}
-                          </span>
-                          <span
-                            className={`text-[11px] font-semibold shrink-0 ${
-                              isSelected ? 'text-blue-700' : 'text-blue-600'
-                            }`}
-                          >
-                            {isSelected ? 'Selected' : 'Use'}
-                          </span>
-                        </div>
-                        <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] text-slate-500">
-                          <span
-                            className={
-                              item.kind === 'meeting'
-                                ? 'font-medium text-indigo-700'
-                                : item.kind === 'visit'
-                                  ? 'font-medium text-amber-700'
-                                  : item.kind === 'task_due'
-                                    ? 'font-medium text-red-700'
-                                    : 'font-medium text-blue-700'
-                            }
-                          >
-                            {item.kindLabel}
-                          </span>
-                          {item.timeRange && (
-                            <>
-                              <span aria-hidden="true">·</span>
-                              <span className="font-mono tabular-nums text-slate-700">
-                                {item.timeRange}
-                              </span>
-                            </>
-                          )}
-                          <span aria-hidden="true">·</span>
-                          <span className="truncate max-w-[180px]">{item.projectLabel}</span>
-                          {item.alreadyLogged && (
-                            <>
-                              <span aria-hidden="true">·</span>
-                              <span className="font-medium text-emerald-700">Logged</span>
-                            </>
-                          )}
-                        </div>
-                      </button>
-                    );
-                  })}
-                </div>
+                <select
+                  value={selectedTaskKey}
+                  onChange={(e) => handleSelectTaskFromList(e.target.value)}
+                  aria-label="Choose from Task List"
+                  className="w-full rounded-md border border-slate-200 bg-white px-3 py-2 text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
+                >
+                  <option value="">-- Select a Project Task --</option>
+                  {activeProjectTasksForPicker.length > 0 && (
+                    <optgroup label="Open Project Tasks">
+                      {activeProjectTasksForPicker.map((t) => {
+                        const proj = t.projectId ? projectMap.get(t.projectId) : undefined;
+                        const mnt = t.maintenanceProjectId
+                          ? maintenanceMap.get(t.maintenanceProjectId)
+                          : undefined;
+                        const prefix = proj ? `[${proj.code}] ` : mnt ? `[${mnt.code}] ` : '';
+                        return (
+                          <option key={`task:${t.id}`} value={`task:${t.id}`}>
+                            {prefix}{t.title}
+                          </option>
+                        );
+                      })}
+                    </optgroup>
+                  )}
+                  {completedProjectTasksForPicker.length > 0 && (
+                    <optgroup label="Completed Project Tasks">
+                      {completedProjectTasksForPicker.map((t) => {
+                        const proj = t.projectId ? projectMap.get(t.projectId) : undefined;
+                        const mnt = t.maintenanceProjectId
+                          ? maintenanceMap.get(t.maintenanceProjectId)
+                          : undefined;
+                        const prefix = proj ? `[${proj.code}] ` : mnt ? `[${mnt.code}] ` : '';
+                        return (
+                          <option key={`task:${t.id}`} value={`task:${t.id}`}>
+                            {prefix}{t.title}
+                          </option>
+                        );
+                      })}
+                    </optgroup>
+                  )}
+                </select>
               )}
             </div>
 
@@ -446,6 +577,7 @@ export const DailyEntryModal: React.FC<DailyEntryModalProps> = ({
                 onChange={(e) => {
                   setTitle(e.target.value);
                   if (selectedSuggestionId) setSelectedSuggestionId(null);
+                  if (selectedTaskKey) setSelectedTaskKey('');
                 }}
                 placeholder="What are you doing now or finished today?"
                 className="mt-1.5 w-full rounded-md border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"

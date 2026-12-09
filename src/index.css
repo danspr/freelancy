@@ -171,11 +171,11 @@
 }
 
 .app-progress-bar {
-  animation: app-progress-sweep 0.9s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+  animation: app-progress-sweep 0.65s cubic-bezier(0.4, 0, 0.2, 1) infinite;
 }
 
 .app-toast-enter {
-  animation: app-toast-in 0.18s ease-out forwards;
+  animation: app-toast-in 0.11s cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
 .app-toast-countdown {

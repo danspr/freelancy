@@ -65,6 +65,7 @@ interface SettingsViewProps {
 const SECTION_NAMES: Record<WorkspaceSection, string> = {
   dashboard: 'Dashboard',
   projects: 'Projects & Tasks',
+  daily_tasks: 'Daily Task',
   tasks: 'All Tasks',
   calendar: 'Calendar Timeline',
   visits: 'Customer Visits',
@@ -127,6 +128,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [draftVisitTollCost, setDraftVisitTollCost] = useState<number | ''>(
     settings.defaultVisitTollCost
   );
+  const [draftHoursPerManday, setDraftHoursPerManday] = useState<string>(
+    String(settings.hoursPerManday || 8)
+  );
+  const [draftNotificationSeconds, setDraftNotificationSeconds] = useState<string>(
+    String(Number(((settings.notificationDurationMs ?? 1500) / 1000).toFixed(1)))
+  );
 
   useEffect(() => {
     setDraftProjectBudget(settings.defaultProjectBudget);
@@ -147,6 +154,16 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   useEffect(() => {
     setDraftVisitTollCost(settings.defaultVisitTollCost);
   }, [settings.defaultVisitTollCost]);
+
+  useEffect(() => {
+    setDraftHoursPerManday(String(settings.hoursPerManday || 8));
+  }, [settings.hoursPerManday]);
+
+  useEffect(() => {
+    setDraftNotificationSeconds(
+      String(Number(((settings.notificationDurationMs ?? 1500) / 1000).toFixed(1)))
+    );
+  }, [settings.notificationDurationMs]);
 
   const isViewer = currentUser.role === 'viewer';
 
@@ -679,8 +696,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         )}
       </section>
 
-      {/* Default Cost & Budget Setup */}
-      <section className="rounded-lg border border-slate-200 bg-white">
+      {/* Default Cost & Budget Setup (desktop/tablet) */}
+      <section className="hidden md:block rounded-lg border border-slate-200 bg-white">
         <div className="border-b border-slate-200 px-4 py-4 sm:px-6 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex items-start sm:items-center gap-2.5">
             <Wallet className="h-4 w-4 text-slate-500 shrink-0 mt-0.5 sm:mt-0" />
@@ -900,6 +917,78 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   }
                   className="mt-1.5 w-full rounded-md border border-slate-200 bg-white px-3 py-2 font-mono text-sm tabular-nums text-slate-900 focus:border-blue-600 focus:outline-none disabled:bg-slate-50"
                 />
+              </label>
+
+              <label className="block text-xs text-slate-700">
+                <span className="font-medium">Hours per manday</span>
+                <input
+                  type="number"
+                  min={1}
+                  max={24}
+                  step="0.5"
+                  value={draftHoursPerManday}
+                  disabled={isViewer}
+                  onChange={(e) => {
+                    const raw = e.target.value;
+                    setDraftHoursPerManday(raw);
+                    const parsed = Number(raw.replace(',', '.'));
+                    if (Number.isFinite(parsed) && parsed >= 1 && parsed <= 24) {
+                      onUpdateSettings({
+                        hoursPerManday: Math.round(parsed * 10) / 10,
+                      });
+                    }
+                  }}
+                  onBlur={() => {
+                    const parsed = Number(draftHoursPerManday.replace(',', '.'));
+                    const clamped =
+                      Number.isFinite(parsed) && parsed >= 1
+                        ? Math.min(24, Math.round(parsed * 10) / 10)
+                        : 8;
+                    setDraftHoursPerManday(String(clamped));
+                    onUpdateSettings({ hoursPerManday: clamped });
+                  }}
+                  className="mt-1.5 w-full rounded-md border border-slate-200 bg-white px-3 py-2 font-mono text-sm tabular-nums text-slate-900 focus:border-blue-600 focus:outline-none disabled:bg-slate-50"
+                />
+                <span className="mt-1 block text-[11px] text-slate-500">
+                  1 manday = {settings.hoursPerManday || 8} work hours
+                </span>
+              </label>
+
+              <label className="block text-xs text-slate-700">
+                <span className="font-medium">Notification duration (sec)</span>
+                <input
+                  type="number"
+                  min={0.5}
+                  max={10}
+                  step="0.5"
+                  value={draftNotificationSeconds}
+                  disabled={isViewer}
+                  onChange={(e) => {
+                    const raw = e.target.value;
+                    setDraftNotificationSeconds(raw);
+                    const parsed = Number(raw.replace(',', '.'));
+                    if (Number.isFinite(parsed) && parsed >= 0.5 && parsed <= 10) {
+                      onUpdateSettings({
+                        notificationDurationMs: Math.round(parsed * 1000),
+                      });
+                    }
+                  }}
+                  onBlur={() => {
+                    const parsed = Number(draftNotificationSeconds.replace(',', '.'));
+                    const clampedSec =
+                      Number.isFinite(parsed) && parsed >= 0.5
+                        ? Math.min(10, Math.round(parsed * 10) / 10)
+                        : 1.5;
+                    setDraftNotificationSeconds(String(clampedSec));
+                    onUpdateSettings({
+                      notificationDurationMs: Math.round(clampedSec * 1000),
+                    });
+                  }}
+                  className="mt-1.5 w-full rounded-md border border-slate-200 bg-white px-3 py-2 font-mono text-sm tabular-nums text-slate-900 focus:border-blue-600 focus:outline-none disabled:bg-slate-50"
+                />
+                <span className="mt-1 block text-[11px] text-slate-500">
+                  Auto-dismiss speed (default 1.5s, range 0.5s – 10s).
+                </span>
               </label>
             </div>
 
