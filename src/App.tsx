@@ -3402,6 +3402,7 @@ export default function App() {
               expenses={workspace.expenses}
               visits={workspace.visits}
               workLogs={workspace.workLogs}
+              hoursPerManday={workspace.settings.hoursPerManday ?? 8}
               selectedProjectId={selectedProjectId}
               onSelectProject={setSelectedProjectId}
               onOpenNewProject={openNewProject}

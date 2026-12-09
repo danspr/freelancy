@@ -55,6 +55,7 @@ interface ProjectsViewProps {
   expenses: Expense[];
   visits: CustomerVisit[];
   workLogs: WorkLog[];
+  hoursPerManday?: number;
   selectedProjectId: string | null;
   onSelectProject: (id: string | null) => void;
   onOpenNewProject: () => void;
@@ -72,12 +73,20 @@ interface ProjectsViewProps {
   onEditVisit: (visit: CustomerVisit) => void;
 }
 
+function formatMandays(value: number): string {
+  const rounded = Math.round(value * 100) / 100;
+  return Number.isInteger(rounded)
+    ? String(rounded)
+    : rounded.toFixed(2).replace(/0+$/, '').replace(/\.$/, '');
+}
+
 export const ProjectsView: React.FC<ProjectsViewProps> = ({
   projects,
   tasks,
   expenses,
   visits,
   workLogs,
+  hoursPerManday = 8,
   selectedProjectId,
   onSelectProject,
   onOpenNewProject,
@@ -298,6 +307,22 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
     activeProject && activeProject.budgetLimit > 0
       ? Math.round((activeSpent / activeProject.budgetLimit) * 100)
       : 0;
+
+  const safeHoursPerManday = hoursPerManday > 0 ? hoursPerManday : 8;
+  const activeLoggedMinutes = useMemo(
+    () =>
+      projectLogs.reduce((sum, log) => sum + (log.durationMinutes || 0), 0),
+    [projectLogs]
+  );
+  const activeLoggedHours = Math.round((activeLoggedMinutes / 60) * 10) / 10;
+  const activeLoggedMandays = activeLoggedMinutes / 60 / safeHoursPerManday;
+  const activeAllocatedMandays = activeProject?.allocatedMandays || 0;
+  const activeMandayRawPct =
+    activeAllocatedMandays > 0
+      ? Math.round((activeLoggedMandays / activeAllocatedMandays) * 100)
+      : 0;
+  const activeMandayPct =
+    activeAllocatedMandays > 0 ? Math.min(100, activeMandayRawPct) : 0;
 
   return (
     <div className="space-y-6">
@@ -707,26 +732,84 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                   </div>
                 </div>
 
-                {/* Budget bar */}
-                <div className="mt-5 rounded-lg border border-slate-200 bg-slate-50 p-3.5 sm:p-4">
-                  <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-xs">
-                    <span className="font-medium text-slate-700">Budget Utilization</span>
-                    <span className="font-mono tabular-nums">
-                      <strong className="text-slate-900">{formatCurrency(activeSpent)}</strong> spent
-                      of {formatCurrency(activeProject.budgetLimit)} ({activeBudgetPct}%)
-                    </span>
+                {/* Budget & Mandays Utilization */}
+                <div className="mt-5 rounded-lg border border-slate-200 bg-slate-50 p-3.5 sm:p-4 space-y-3.5">
+                  <div>
+                    <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-xs">
+                      <span className="font-medium text-slate-700">Budget Utilization</span>
+                      <span className="font-mono tabular-nums">
+                        <strong className="text-slate-900">{formatCurrency(activeSpent)}</strong> spent
+                        of {formatCurrency(activeProject.budgetLimit)} ({activeBudgetPct}%)
+                      </span>
+                    </div>
+                    <div className="mt-2 h-2 w-full overflow-hidden rounded-full bg-slate-200">
+                      <div
+                        className={`h-full rounded-full ${
+                          activeBudgetPct >= 100
+                            ? 'bg-red-600'
+                            : activeBudgetPct >= 80
+                              ? 'bg-amber-600'
+                              : 'bg-blue-600'
+                        }`}
+                        style={{ width: `${Math.min(100, activeBudgetPct)}%` }}
+                      />
+                    </div>
                   </div>
-                  <div className="mt-2 h-2 w-full overflow-hidden rounded-full bg-slate-200">
-                    <div
-                      className={`h-full rounded-full ${
-                        activeBudgetPct >= 100
-                          ? 'bg-red-600'
-                          : activeBudgetPct >= 80
-                            ? 'bg-amber-600'
-                            : 'bg-blue-600'
-                      }`}
-                      style={{ width: `${Math.min(100, activeBudgetPct)}%` }}
-                    />
+
+                  <div className="border-t border-slate-200/80 pt-3.5">
+                    <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-xs">
+                      <span className="font-medium text-slate-700">
+                        Mandays Usage{' '}
+                        <span className="font-normal text-slate-500">
+                          ({safeHoursPerManday}h/md)
+                        </span>
+                      </span>
+                      <span className="font-mono tabular-nums">
+                        <strong className="text-slate-900">
+                          {formatMandays(activeLoggedMandays)} md
+                        </strong>{' '}
+                        <span className="text-slate-500">({activeLoggedHours}h)</span>{' '}
+                        {activeAllocatedMandays > 0 ? (
+                          <span
+                            className={
+                              activeMandayRawPct >= 100
+                                ? 'font-semibold text-red-600'
+                                : activeMandayRawPct >= 80
+                                  ? 'font-semibold text-amber-700'
+                                  : 'text-slate-700'
+                            }
+                          >
+                            of {formatMandays(activeAllocatedMandays)} md ({activeMandayRawPct}%)
+                          </span>
+                        ) : (
+                          <span className="text-slate-400">· No mandays set</span>
+                        )}
+                      </span>
+                    </div>
+                    <div className="mt-2 h-2 w-full overflow-hidden rounded-full bg-slate-200">
+                      <div
+                        className={`h-full rounded-full ${
+                          activeAllocatedMandays <= 0
+                            ? activeLoggedMandays > 0
+                              ? 'bg-slate-400'
+                              : 'bg-slate-200'
+                            : activeMandayRawPct >= 100
+                              ? 'bg-red-600'
+                              : activeMandayRawPct >= 80
+                                ? 'bg-amber-600'
+                                : 'bg-emerald-600'
+                        }`}
+                        style={{
+                          width: `${
+                            activeAllocatedMandays > 0
+                              ? activeMandayPct
+                              : activeLoggedMandays > 0
+                                ? 100
+                                : 0
+                          }%`,
+                        }}
+                      />
+                    </div>
                   </div>
                 </div>
 
