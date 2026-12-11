@@ -3,6 +3,7 @@ import {
   MaintenanceProject,
   Meeting,
   Project,
+  ProjectCategory,
   Task,
   WorkLog,
   WorkTrack,
@@ -119,7 +120,8 @@ export function exportPeriodReportCSV(
   projects: Project[],
   workLogs: WorkLog[],
   filter: ReportFilterOptions,
-  maintenanceProjects: MaintenanceProject[] = []
+  maintenanceProjects: MaintenanceProject[] = [],
+  projectCategories: ProjectCategory[] = []
 ) {
   const projectMap = new Map(projects.map((p) => [p.id, p]));
   const maintenanceMap = new Map(maintenanceProjects.map((m) => [m.id, m]));
@@ -156,7 +158,7 @@ export function exportPeriodReportCSV(
         l.title,
         p?.code ?? m?.code ?? 'CUSTOM',
         p?.name ?? m?.name ?? 'Standalone Custom Task',
-        p ? trackLabel(p.track) : m ? 'Maintenance' : 'Custom',
+        p ? trackLabel(p.track, projectCategories) : m ? 'Maintenance' : 'Custom',
         l.status === 'done' ? 'Done' : 'Doing',
         l.durationMinutes,
         formatDuration(l.durationMinutes),
@@ -175,7 +177,8 @@ export function exportPeriodReportJSON(
   projects: Project[],
   workLogs: WorkLog[],
   filter: ReportFilterOptions,
-  maintenanceProjects: MaintenanceProject[] = []
+  maintenanceProjects: MaintenanceProject[] = [],
+  projectCategories: ProjectCategory[] = []
 ) {
   const projectMap = new Map(projects.map((p) => [p.id, p]));
   const maintenanceMap = new Map(maintenanceProjects.map((m) => [m.id, m]));
@@ -210,7 +213,7 @@ export function exportPeriodReportJSON(
         duration: formatDuration(l.durationMinutes),
         projectCode: p?.code ?? m?.code ?? null,
         projectName: p?.name ?? m?.name ?? null,
-        workTrack: p ? trackLabel(p.track) : m ? 'Maintenance' : 'Custom',
+        workTrack: p ? trackLabel(p.track, projectCategories) : m ? 'Maintenance' : 'Custom',
         notes: l.notes,
       };
     }),

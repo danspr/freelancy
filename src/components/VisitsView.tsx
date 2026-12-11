@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowLeft,
   Bike,
   Calendar,
   Car,
@@ -8,11 +9,14 @@ import {
   MapPin,
   Plus,
   Search,
+  SlidersHorizontal,
   Trash2,
+  X,
 } from 'lucide-react';
 import {
   CustomerVisit,
   Project,
+  ProjectCategory,
   VehicleType,
   VisitStatus,
 } from '../types';
@@ -23,12 +27,16 @@ import {
   formatFullDate,
   formatShortDate,
   getTodayISO,
-  splitAndSortProjects,
+  groupProjectsByCategory,
+  trackLabel,
 } from '../utils/format';
+import { createDefaultProjectCategories } from '../data/seedData';
 import { useNotifications } from '../utils/notifications';
+import { useBodyScrollLock } from '../utils/useBodyScrollLock';
 
 interface VisitsViewProps {
   projects: Project[];
+  projectCategories?: ProjectCategory[];
   visits: CustomerVisit[];
   externalCalendarSyncEnabled: boolean;
   googleConnected: boolean;
@@ -75,6 +83,7 @@ function getMonthBounds(baseISO: string, monthOffset: number): { start: string; 
 
 export const VisitsView: React.FC<VisitsViewProps> = ({
   projects,
+  projectCategories,
   visits,
   externalCalendarSyncEnabled,
   googleConnected,
@@ -89,6 +98,14 @@ export const VisitsView: React.FC<VisitsViewProps> = ({
   const today = getTodayISO();
   const initialWeek = getWeekBounds(today, 0);
 
+  const categories = useMemo(
+    () =>
+      projectCategories && projectCategories.length > 0
+        ? projectCategories
+        : createDefaultProjectCategories(),
+    [projectCategories]
+  );
+
   const [periodPreset, setPeriodPreset] = useState<PeriodPreset>('this_week');
   const [rangeStart, setRangeStart] = useState(initialWeek.start);
   const [rangeEnd, setRangeEnd] = useState(initialWeek.end);
@@ -98,7 +115,11 @@ export const VisitsView: React.FC<VisitsViewProps> = ({
   const [vehicleFilter, setVehicleFilter] = useState<'all' | VehicleType>('all');
   const [projectFilter, setProjectFilter] = useState<string>('all');
   const [search, setSearch] = useState('');
+  const [mobileFilterModalOpen, setMobileFilterModalOpen] = useState(false);
+  const [mobileSelectedVisitId, setMobileSelectedVisitId] = useState<string | null>(null);
   const searchMountedRef = useRef(false);
+
+  useBodyScrollLock(mobileFilterModalOpen);
 
   useEffect(() => {
     if (!searchMountedRef.current) {
@@ -121,9 +142,9 @@ export const VisitsView: React.FC<VisitsViewProps> = ({
     [projects]
   );
 
-  const groupedProjects = useMemo(
-    () => splitAndSortProjects(projects),
-    [projects]
+  const groupedProjectGroups = useMemo(
+    () => groupProjectsByCategory(projects, categories),
+    [projects, categories]
   );
 
   const applyPreset = (preset: PeriodPreset) => {
@@ -235,8 +256,200 @@ export const VisitsView: React.FC<VisitsViewProps> = ({
       .sort((a, b) => a.visitDate.localeCompare(b.visitDate));
   }, [visits, statusFilter, vehicleFilter, projectFilter, search, projectMap]);
 
+  const mobileSelectedVisit = mobileSelectedVisitId
+    ? visits.find((v) => v.id === mobileSelectedVisitId) ?? null
+    : null;
+
+  const activeMobileFiltersCount = [
+    statusFilter !== 'all',
+    vehicleFilter !== 'all',
+    projectFilter !== 'all',
+    search.trim() !== '',
+    periodPreset !== 'this_week',
+  ].filter(Boolean).length;
+
   return (
     <div className="space-y-6">
+      {/* Mobile Visit Detail Subpage */}
+      {mobileSelectedVisit && (() => {
+        const proj = projectMap.get(mobileSelectedVisit.projectId);
+        const total = mobileSelectedVisit.gasCost + mobileSelectedVisit.tollCost;
+        const daysDiff = diffDaysFromToday(mobileSelectedVisit.visitDate, today);
+        const timingHint =
+          mobileSelectedVisit.status === 'scheduled'
+            ? daysDiff === 0
+              ? 'Today'
+              : daysDiff === 1
+                ? 'Tomorrow'
+                : daysDiff < 0
+                  ? `${Math.abs(daysDiff)}d ago`
+                  : `In ${daysDiff}d`
+            : null;
+        return (
+          <div className="md:hidden space-y-4">
+            <button
+              type="button"
+              onClick={() => setMobileSelectedVisitId(null)}
+              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-md border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+            >
+              <ArrowLeft className="h-3.5 w-3.5" />
+              <span>Back to Visits</span>
+            </button>
+
+            <div className="rounded-lg border border-slate-200 bg-white p-4 space-y-4">
+              <div>
+                <div className="flex flex-wrap items-center gap-2 text-xs">
+                  <span className="font-mono text-slate-500">
+                    {formatFullDate(mobileSelectedVisit.visitDate)} · {mobileSelectedVisit.visitTime}
+                  </span>
+                  {timingHint && (
+                    <span
+                      className={`font-semibold ${
+                        daysDiff <= 1 ? 'text-amber-700' : 'text-blue-700'
+                      }`}
+                    >
+                      · {timingHint}
+                    </span>
+                  )}
+                </div>
+                <h2 className="mt-1 font-display text-lg font-bold text-slate-900 break-words">
+                  {mobileSelectedVisit.customerName}
+                </h2>
+                <div className="mt-1 text-xs font-medium capitalize text-slate-600">
+                  Status: {mobileSelectedVisit.status}
+                </div>
+              </div>
+
+              <div className="rounded-md border border-slate-200 bg-slate-50 p-3 space-y-2 text-xs">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-slate-500">Project</span>
+                  <span className="font-medium text-slate-900 text-right truncate">
+                    {proj
+                      ? `${proj.code} · ${proj.name} (${trackLabel(proj.track, categories)})`
+                      : 'Project'}
+                  </span>
+                </div>
+                {mobileSelectedVisit.location && (
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-slate-500">Location</span>
+                    <span className="font-medium text-slate-900 text-right">
+                      {mobileSelectedVisit.location}
+                    </span>
+                  </div>
+                )}
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-slate-500">Vehicle</span>
+                  <span className="font-medium text-slate-900">
+                    {mobileSelectedVisit.vehicleType === 'car' ? 'Car' : 'Motorcycle'}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-slate-500">Gas / Fuel</span>
+                  <span className="font-mono text-slate-900">
+                    {formatCurrency(mobileSelectedVisit.gasCost)}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-slate-500">Toll / Parking</span>
+                  <span className="font-mono text-slate-900">
+                    {formatCurrency(mobileSelectedVisit.tollCost)}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between gap-2 border-t border-slate-200 pt-2">
+                  <span className="font-semibold text-slate-700">Total Trip Cost</span>
+                  <span className="font-mono font-semibold text-slate-900">
+                    {formatCurrency(total)}
+                  </span>
+                </div>
+              </div>
+
+              {mobileSelectedVisit.purpose && (
+                <div className="rounded-md border border-slate-200 bg-slate-50 p-3 text-xs text-slate-700 leading-relaxed whitespace-pre-wrap">
+                  {mobileSelectedVisit.purpose}
+                </div>
+              )}
+
+              {externalCalendarSyncEnabled && mobileSelectedVisit.status !== 'cancelled' && (
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => onSyncVisitCalendar(mobileSelectedVisit)}
+                    className={`inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-md border px-3 py-2 text-xs font-semibold ${
+                      mobileSelectedVisit.googleEventId
+                        ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                        : 'border-slate-200 bg-white text-slate-700'
+                    }`}
+                  >
+                    <Calendar className="h-3.5 w-3.5" />
+                    <span>{mobileSelectedVisit.googleEventId ? 'GCal Synced' : 'Sync Google'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onSyncVisitOutlook(mobileSelectedVisit)}
+                    className={`inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-md border px-3 py-2 text-xs font-semibold ${
+                      mobileSelectedVisit.outlookEventId
+                        ? 'border-sky-200 bg-sky-50 text-sky-700'
+                        : 'border-slate-200 bg-white text-slate-700'
+                    }`}
+                  >
+                    <Calendar className="h-3.5 w-3.5" />
+                    <span>{mobileSelectedVisit.outlookEventId ? 'Outlook Synced' : 'Sync Outlook'}</span>
+                  </button>
+                </div>
+              )}
+
+              <div className="flex flex-col gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() =>
+                    onUpdateVisitStatus(
+                      mobileSelectedVisit,
+                      mobileSelectedVisit.status === 'completed' ? 'scheduled' : 'completed'
+                    )
+                  }
+                  className={`inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-md border px-4 py-2 text-xs font-semibold ${
+                    mobileSelectedVisit.status === 'completed'
+                      ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                      : 'border-blue-200 bg-blue-50 text-blue-700'
+                  }`}
+                >
+                  <Check className="h-3.5 w-3.5" />
+                  <span>
+                    {mobileSelectedVisit.status === 'completed'
+                      ? 'Completed (Tap to Reopen)'
+                      : 'Mark Visit Completed'}
+                  </span>
+                </button>
+
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => onEditVisit(mobileSelectedVisit)}
+                    className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-md border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700"
+                  >
+                    <Edit2 className="h-3.5 w-3.5" />
+                    <span>Edit Visit</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onDeleteVisit(mobileSelectedVisit);
+                      setMobileSelectedVisitId(null);
+                    }}
+                    className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-md border border-red-200 bg-white px-3 py-2 text-xs font-semibold text-red-700"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    <span>Delete</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* Main Page Content (hidden on < md when mobile detail subpage is open) */}
+      <div className={mobileSelectedVisit ? 'hidden md:block space-y-6' : 'space-y-6'}>
       {/* Header */}
       <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <div>
@@ -248,14 +461,34 @@ export const VisitsView: React.FC<VisitsViewProps> = ({
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={onOpenNewVisit}
-          className="inline-flex min-h-[42px] sm:min-h-0 w-full sm:w-auto items-center justify-center gap-1.5 rounded-md bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-700 whitespace-nowrap shrink-0 self-start sm:self-auto"
-        >
-          <Plus className="h-4 w-4" />
-          <span>Schedule Visit</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+          <button
+            type="button"
+            onClick={() => setMobileFilterModalOpen(true)}
+            className={`md:hidden inline-flex min-h-[42px] flex-1 items-center justify-center gap-1.5 rounded-md border px-3 py-2 text-xs font-semibold ${
+              activeMobileFiltersCount > 0
+                ? 'border-blue-200 bg-blue-50 text-blue-700'
+                : 'border-slate-200 bg-white text-slate-700'
+            }`}
+          >
+            <SlidersHorizontal className="h-3.5 w-3.5" />
+            <span>Filter &amp; Forecast</span>
+            {activeMobileFiltersCount > 0 && (
+              <span className="rounded-full bg-blue-600 px-1.5 py-0.5 font-mono text-[10px] leading-none text-white">
+                {activeMobileFiltersCount}
+              </span>
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={onOpenNewVisit}
+            className="inline-flex min-h-[42px] sm:min-h-0 flex-1 sm:flex-initial items-center justify-center gap-1.5 rounded-md bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-700 whitespace-nowrap shrink-0"
+          >
+            <Plus className="h-4 w-4" />
+            <span>Schedule Visit</span>
+          </button>
+        </div>
       </div>
 
       {/* Weekly / Monthly Travel Cost Planner & Summary (desktop/tablet) */}
@@ -397,7 +630,7 @@ export const VisitsView: React.FC<VisitsViewProps> = ({
             Visit Schedule ({filteredVisits.length})
           </h2>
 
-          <div className="grid grid-cols-2 gap-2 w-full lg:w-auto sm:flex sm:flex-wrap sm:items-center sm:gap-2.5">
+          <div className="hidden md:flex flex-wrap items-center gap-2.5">
             <select
               value={statusFilter}
               onChange={(e) => {
@@ -408,7 +641,7 @@ export const VisitsView: React.FC<VisitsViewProps> = ({
                   val === 'all' ? 'All statuses' : val.charAt(0).toUpperCase() + val.slice(1)
                 );
               }}
-              className="min-h-[38px] sm:min-h-0 rounded-md border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 focus:border-blue-600 focus:outline-none"
+              className="rounded-md border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 focus:border-blue-600 focus:outline-none"
               aria-label="Filter visits by status"
             >
               <option value="all">All Statuses</option>
@@ -427,7 +660,7 @@ export const VisitsView: React.FC<VisitsViewProps> = ({
                   val === 'all' ? 'All vehicles' : val === 'car' ? 'Car' : 'Motorcycle'
                 );
               }}
-              className="min-h-[38px] sm:min-h-0 rounded-md border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 focus:border-blue-600 focus:outline-none"
+              className="rounded-md border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 focus:border-blue-600 focus:outline-none"
               aria-label="Filter visits by vehicle"
             >
               <option value="all">All Vehicles</option>
@@ -450,38 +683,29 @@ export const VisitsView: React.FC<VisitsViewProps> = ({
                       : undefined
                 );
               }}
-              className="col-span-2 min-h-[38px] sm:min-h-0 rounded-md border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 focus:border-blue-600 focus:outline-none"
+              className="rounded-md border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 focus:border-blue-600 focus:outline-none"
               aria-label="Filter visits by project"
             >
               <option value="all">All Projects</option>
-              {groupedProjects.fulltime.length > 0 && (
-                <optgroup label="Full-time Projects">
-                  {groupedProjects.fulltime.map((p) => (
+              {groupedProjectGroups.map((group) => (
+                <optgroup key={group.categoryId} label={`${group.label} Projects`}>
+                  {group.projects.map((p) => (
                     <option key={p.id} value={p.id}>
                       {p.code} · {p.name}
                     </option>
                   ))}
                 </optgroup>
-              )}
-              {groupedProjects.freelance.length > 0 && (
-                <optgroup label="Freelance Projects">
-                  {groupedProjects.freelance.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.code} · {p.name}
-                    </option>
-                  ))}
-                </optgroup>
-              )}
+              ))}
             </select>
 
-            <div className="relative col-span-2 sm:w-44">
+            <div className="relative w-44">
               <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
               <input
                 type="text"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 placeholder="Search customer..."
-                className="w-full min-h-[38px] sm:min-h-0 rounded-md border border-slate-200 bg-slate-50 pl-8 pr-3 py-1.5 text-xs text-slate-900 focus:border-blue-600 focus:bg-white focus:outline-none"
+                className="w-full rounded-md border border-slate-200 bg-slate-50 pl-8 pr-3 py-1.5 text-xs text-slate-900 focus:border-blue-600 focus:bg-white focus:outline-none"
               />
             </div>
           </div>
@@ -552,7 +776,11 @@ export const VisitsView: React.FC<VisitsViewProps> = ({
                       </span>
                     </button>
 
-                    <div className="min-w-0 flex-1">
+                    <button
+                      type="button"
+                      onClick={() => setMobileSelectedVisitId(visit.id)}
+                      className="min-w-0 flex-1 text-left md:cursor-default md:pointer-events-none"
+                    >
                       <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
                         <span className="font-display text-sm font-semibold text-slate-900 break-words">
                           {visit.customerName}
@@ -598,12 +826,14 @@ export const VisitsView: React.FC<VisitsViewProps> = ({
                       </div>
 
                       {visit.purpose && (
-                        <div className="mt-1 text-xs text-slate-600">{visit.purpose}</div>
+                        <div className="mt-1 text-xs text-slate-600 line-clamp-2 md:line-clamp-none">
+                          {visit.purpose}
+                        </div>
                       )}
-                    </div>
+                    </button>
                   </div>
 
-                  <div className="flex flex-col gap-2.5 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between lg:justify-end sm:gap-4 pl-8 lg:pl-0 shrink-0">
+                  <div className="hidden md:flex flex-col gap-2.5 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between lg:justify-end sm:gap-4 pl-8 lg:pl-0 shrink-0">
                     <div className="text-left lg:text-right">
                       <div className="flex items-center lg:justify-end gap-1.5 text-xs font-medium text-slate-700">
                         {visit.vehicleType === 'car' ? (
@@ -691,12 +921,231 @@ export const VisitsView: React.FC<VisitsViewProps> = ({
                       </button>
                     </div>
                   </div>
+
+                  {/* Mobile compact trip total summary row */}
+                  <div className="md:hidden pl-8 flex items-center justify-between text-xs text-slate-600">
+                    <span className="inline-flex items-center gap-1.5">
+                      {visit.vehicleType === 'car' ? (
+                        <Car className="h-3.5 w-3.5 text-slate-400" />
+                      ) : (
+                        <Bike className="h-3.5 w-3.5 text-slate-400" />
+                      )}
+                      <span>{visit.vehicleType === 'car' ? 'Car' : 'Motorcycle'}</span>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setMobileSelectedVisitId(visit.id)}
+                      className="font-mono font-semibold text-slate-900 tabular-nums"
+                    >
+                      {formatCurrency(total)} · Details →
+                    </button>
+                  </div>
                 </div>
               );
             })}
           </div>
         )}
       </section>
+      </div>
+
+      {/* Mobile Fullscreen Filter & Forecast Modal */}
+      {mobileFilterModalOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-stretch sm:items-center justify-center bg-slate-900/40 p-0 sm:p-4 overflow-hidden md:hidden"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="visits-filter-modal-title"
+        >
+          <div className="flex h-full w-full flex-col overflow-hidden bg-white sm:h-auto sm:max-h-[90dvh] sm:max-w-md sm:rounded-xl sm:border sm:border-slate-200">
+            <div className="flex shrink-0 items-center justify-between border-b border-slate-200 px-4 py-3.5">
+              <h2
+                id="visits-filter-modal-title"
+                className="font-display text-base font-semibold text-slate-900"
+              >
+                Filter Visits &amp; Travel Forecast
+              </h2>
+              <button
+                type="button"
+                onClick={() => setMobileFilterModalOpen(false)}
+                className="inline-flex h-10 w-10 items-center justify-center rounded-md text-slate-500 hover:bg-slate-100"
+                aria-label="Close filter modal"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4 space-y-4">
+              {/* Mobile Forecast Summary */}
+              <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-semibold text-slate-700">
+                    Forecast Total ({periodVisits.length}{' '}
+                    {periodVisits.length === 1 ? 'visit' : 'visits'})
+                  </span>
+                  <span className="font-mono text-sm font-bold text-slate-900">
+                    {formatCurrency(costSummary.totalCost)}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between text-[11px] text-slate-500 font-mono">
+                  <span>Gas {formatCurrency(costSummary.totalGas)}</span>
+                  <span>Toll {formatCurrency(costSummary.totalToll)}</span>
+                </div>
+                <div className="flex items-center justify-between text-[11px] text-slate-600 font-mono">
+                  <span>Upcoming {formatCurrency(costSummary.scheduledProjected)}</span>
+                  <span className="text-emerald-700">
+                    Done {formatCurrency(costSummary.completedSpent)}
+                  </span>
+                </div>
+              </div>
+
+              <div>
+                <span className="block text-xs font-medium text-slate-700 mb-1.5">
+                  Forecast Period Preset
+                </span>
+                <div className="grid grid-cols-3 gap-1.5">
+                  {(
+                    [
+                      ['last_week', 'Last Week'],
+                      ['this_week', 'This Week'],
+                      ['next_week', 'Next Week'],
+                      ['last_month', 'Last Month'],
+                      ['this_month', 'This Month'],
+                      ['next_month', 'Next Month'],
+                    ] as const
+                  ).map(([key, label]) => (
+                    <button
+                      key={key}
+                      type="button"
+                      onClick={() => applyPreset(key)}
+                      className={`min-h-[38px] rounded-md border px-2 py-1.5 text-xs font-medium ${
+                        periodPreset === key
+                          ? 'border-blue-600 bg-blue-50 text-blue-700 font-semibold'
+                          : 'border-slate-200 bg-white text-slate-600'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <label className="block text-xs font-medium text-slate-700">
+                  Start Date
+                  <input
+                    type="date"
+                    value={rangeStart}
+                    onChange={(e) => {
+                      setPeriodPreset('custom');
+                      setRangeStart(e.target.value);
+                    }}
+                    className="mt-1.5 w-full min-h-[42px] rounded-md border border-slate-200 bg-white px-2.5 py-2 font-mono text-xs text-slate-900"
+                  />
+                </label>
+                <label className="block text-xs font-medium text-slate-700">
+                  End Date
+                  <input
+                    type="date"
+                    value={rangeEnd}
+                    onChange={(e) => {
+                      setPeriodPreset('custom');
+                      setRangeEnd(e.target.value);
+                    }}
+                    className="mt-1.5 w-full min-h-[42px] rounded-md border border-slate-200 bg-white px-2.5 py-2 font-mono text-xs text-slate-900"
+                  />
+                </label>
+              </div>
+
+              <label className="block text-xs font-medium text-slate-700">
+                Search Customer / Location
+                <div className="relative mt-1.5">
+                  <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                  <input
+                    type="text"
+                    value={search}
+                    onChange={(e) => setSearch(e.target.value)}
+                    placeholder="Customer, location, purpose..."
+                    className="w-full min-h-[42px] rounded-md border border-slate-200 bg-white pl-9 pr-3 py-2 text-sm text-slate-900"
+                  />
+                </div>
+              </label>
+
+              <div className="grid grid-cols-2 gap-3">
+                <label className="block text-xs font-medium text-slate-700">
+                  Status
+                  <select
+                    value={statusFilter}
+                    onChange={(e) => setStatusFilter(e.target.value as 'all' | VisitStatus)}
+                    className="mt-1.5 w-full min-h-[42px] rounded-md border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-800"
+                  >
+                    <option value="all">All Statuses</option>
+                    <option value="scheduled">Scheduled</option>
+                    <option value="completed">Completed</option>
+                    <option value="cancelled">Cancelled</option>
+                  </select>
+                </label>
+
+                <label className="block text-xs font-medium text-slate-700">
+                  Vehicle
+                  <select
+                    value={vehicleFilter}
+                    onChange={(e) => setVehicleFilter(e.target.value as 'all' | VehicleType)}
+                    className="mt-1.5 w-full min-h-[42px] rounded-md border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-800"
+                  >
+                    <option value="all">All Vehicles</option>
+                    <option value="car">Car</option>
+                    <option value="motorcycle">Motorcycle</option>
+                  </select>
+                </label>
+              </div>
+
+              <label className="block text-xs font-medium text-slate-700">
+                Project
+                <select
+                  value={projectFilter}
+                  onChange={(e) => setProjectFilter(e.target.value)}
+                  className="mt-1.5 w-full min-h-[42px] rounded-md border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-800"
+                >
+                  <option value="all">All Projects</option>
+                  {groupedProjectGroups.map((group) => (
+                    <optgroup key={group.categoryId} label={`${group.label} Projects`}>
+                      {group.projects.map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.code} · {p.name}
+                        </option>
+                      ))}
+                    </optgroup>
+                  ))}
+                </select>
+              </label>
+            </div>
+
+            <div className="flex shrink-0 items-center gap-2.5 border-t border-slate-200 bg-white px-4 py-3.5">
+              <button
+                type="button"
+                onClick={() => {
+                  setStatusFilter('all');
+                  setVehicleFilter('all');
+                  setProjectFilter('all');
+                  setSearch('');
+                  applyPreset('this_week');
+                  setMobileFilterModalOpen(false);
+                }}
+                className="flex-1 min-h-[42px] rounded-md border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700"
+              >
+                Reset All
+              </button>
+              <button
+                type="button"
+                onClick={() => setMobileFilterModalOpen(false)}
+                className="flex-1 min-h-[42px] rounded-md bg-blue-600 px-3 py-2 text-xs font-semibold text-white"
+              >
+                Apply Filters
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

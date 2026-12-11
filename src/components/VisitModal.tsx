@@ -1,10 +1,16 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Car, Bike, X } from 'lucide-react';
-import { CustomerVisit, Project, VehicleType, VisitStatus } from '../types';
+import {
+  CustomerVisit,
+  Project,
+  ProjectCategory,
+  VehicleType,
+  VisitStatus,
+} from '../types';
 import {
   formatCurrency,
   getTodayISO,
-  splitAndSortProjects,
+  groupProjectsByCategory,
 } from '../utils/format';
 import { useBodyScrollLock } from '../utils/useBodyScrollLock';
 import { FormattedNumberInput } from './FormattedNumberInput';
@@ -12,6 +18,7 @@ import { FormattedNumberInput } from './FormattedNumberInput';
 interface VisitModalProps {
   open: boolean;
   projects: Project[];
+  projectCategories?: ProjectCategory[];
   editingVisit: CustomerVisit | null;
   defaultProjectId?: string;
   defaultDate?: string;
@@ -37,6 +44,7 @@ interface VisitModalProps {
 export const VisitModal: React.FC<VisitModalProps> = ({
   open,
   projects,
+  projectCategories,
   editingVisit,
   defaultProjectId,
   defaultDate,
@@ -52,12 +60,16 @@ export const VisitModal: React.FC<VisitModalProps> = ({
   onSave,
 }) => {
   const groupedProjects = useMemo(
-    () => splitAndSortProjects(projects),
-    [projects]
+    () => groupProjectsByCategory(projects, projectCategories),
+    [projects, projectCategories]
+  );
+  const orderedProjects = useMemo(
+    () => groupedProjects.flatMap((g) => g.projects),
+    [groupedProjects]
   );
   const activeProjects = useMemo(
-    () => groupedProjects.ordered.filter((p) => p.status !== 'archived'),
-    [groupedProjects]
+    () => orderedProjects.filter((p) => p.status !== 'archived'),
+    [orderedProjects]
   );
 
   const [projectId, setProjectId] = useState('');
@@ -102,7 +114,7 @@ export const VisitModal: React.FC<VisitModalProps> = ({
       const initialProjId =
         defaultProjectId ||
         activeProjects[0]?.id ||
-        groupedProjects.ordered[0]?.id ||
+        orderedProjects[0]?.id ||
         '';
       const initialProj = projects.find((p) => p.id === initialProjId);
       setProjectId(initialProjId);
@@ -231,24 +243,15 @@ export const VisitModal: React.FC<VisitModalProps> = ({
               className="mt-1.5 w-full rounded-md border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
               required
             >
-              {groupedProjects.fulltime.length > 0 && (
-                <optgroup label="Full-time Projects">
-                  {groupedProjects.fulltime.map((p) => (
+              {groupedProjects.map((grp) => (
+                <optgroup key={grp.categoryId} label={`${grp.label} Projects`}>
+                  {grp.projects.map((p) => (
                     <option key={p.id} value={p.id}>
                       {p.code} · {p.name}
                     </option>
                   ))}
                 </optgroup>
-              )}
-              {groupedProjects.freelance.length > 0 && (
-                <optgroup label="Freelance Projects">
-                  {groupedProjects.freelance.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.code} · {p.name}
-                    </option>
-                  ))}
-                </optgroup>
-              )}
+              ))}
             </select>
           </label>
 

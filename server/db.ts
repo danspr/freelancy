@@ -82,12 +82,7 @@ export interface ApiTokenAccessPolicy {
 }
 
 export type CalendarFeedStatus = 'active' | 'revoked';
-export type CalendarFeedTrackFilter =
-  | 'all'
-  | 'fulltime_maintenance'
-  | 'fulltime'
-  | 'maintenance'
-  | 'freelance';
+export type CalendarFeedTrackFilter = string;
 
 export interface StoredCalendarFeed {
   id: string;
@@ -133,14 +128,24 @@ export interface PublicCalendarFeed {
   status: CalendarFeedStatus;
 }
 
+export interface DbProjectCategory {
+  id: string;
+  name: string;
+  codePrefix: string;
+  color: string;
+  createdAt: string;
+}
+
 export interface DbProject {
   id: string;
   code: string;
   name: string;
   clientOrDept: string;
-  track: 'fulltime' | 'freelance';
+  track: string;
   status: 'active' | 'on_hold' | 'completed' | 'archived';
   budgetLimit: number;
+  budgetTransport: number;
+  budgetLabour: number;
   allocatedMandays: number;
   description: string;
   startDate: string;
@@ -199,6 +204,7 @@ export interface DbExpense {
     | 'software'
     | 'hardware'
     | 'contractor'
+    | 'labour'
     | 'travel'
     | 'marketing'
     | 'operations'
@@ -281,6 +287,7 @@ export interface DbNotificationSettings {
 }
 
 export interface DbWorkspaceState {
+  projectCategories: DbProjectCategory[];
   projects: DbProject[];
   maintenanceProjects: DbMaintenanceProject[];
   tasks: DbTask[];
@@ -291,6 +298,15 @@ export interface DbWorkspaceState {
   workLogs: DbWorkLog[];
   settings: DbNotificationSettings;
   dismissedAlertIds: string[];
+}
+
+function getDefaultDbProjectCategories(): DbProjectCategory[] {
+  const now = new Date().toISOString();
+  return [
+    { id: 'fulltime', name: 'Full-time', codePrefix: 'FT', color: '#2563eb', createdAt: now },
+    { id: 'freelance', name: 'Freelance', codePrefix: 'FL', color: '#059669', createdAt: now },
+    { id: 'maintenance', name: 'Maintenance', codePrefix: 'MNT', color: '#d97706', createdAt: now },
+  ];
 }
 
 const DEFAULT_SETTINGS: DbNotificationSettings = {
@@ -365,14 +381,24 @@ const EXPECTED_TABLE_COLUMNS: Record<string, ColumnSpec[]> = {
     { name: 'created_at', definition: 'INTEGER NOT NULL DEFAULT 0' },
     { name: 'expires_at', definition: 'INTEGER NOT NULL DEFAULT 0' },
   ],
+  project_categories: [
+    { name: 'id', definition: 'TEXT' },
+    { name: 'name', definition: "TEXT NOT NULL DEFAULT ''" },
+    { name: 'code_prefix', definition: "TEXT NOT NULL DEFAULT ''" },
+    { name: 'color', definition: "TEXT NOT NULL DEFAULT '#2563eb'" },
+    { name: 'created_at', definition: "TEXT NOT NULL DEFAULT ''" },
+    { name: 'sort_order', definition: 'INTEGER NOT NULL DEFAULT 0' },
+  ],
   projects: [
     { name: 'id', definition: 'TEXT' },
-    { name: 'code', definition: "TEXT NOT NULL DEFAULT ''" },
+    { name: 'code', definition: "VARCHAR(50) NOT NULL DEFAULT ''" },
     { name: 'name', definition: "TEXT NOT NULL DEFAULT ''" },
     { name: 'client_or_dept', definition: "TEXT NOT NULL DEFAULT ''" },
     { name: 'track', definition: "TEXT NOT NULL DEFAULT 'freelance'" },
     { name: 'status', definition: "TEXT NOT NULL DEFAULT 'active'" },
     { name: 'budget_limit', definition: 'REAL NOT NULL DEFAULT 0' },
+    { name: 'budget_transport', definition: 'REAL NOT NULL DEFAULT 0' },
+    { name: 'budget_labour', definition: 'REAL NOT NULL DEFAULT 0' },
     { name: 'allocated_mandays', definition: 'REAL NOT NULL DEFAULT 0' },
     { name: 'description', definition: "TEXT NOT NULL DEFAULT ''" },
     { name: 'start_date', definition: "TEXT NOT NULL DEFAULT ''" },
@@ -383,7 +409,7 @@ const EXPECTED_TABLE_COLUMNS: Record<string, ColumnSpec[]> = {
   ],
   maintenance_projects: [
     { name: 'id', definition: 'TEXT' },
-    { name: 'code', definition: "TEXT NOT NULL DEFAULT ''" },
+    { name: 'code', definition: "VARCHAR(50) NOT NULL DEFAULT ''" },
     { name: 'name', definition: "TEXT NOT NULL DEFAULT ''" },
     { name: 'client_or_site', definition: "TEXT NOT NULL DEFAULT ''" },
     { name: 'notes', definition: "TEXT NOT NULL DEFAULT ''" },
@@ -561,14 +587,25 @@ function createBaseSchemaTables(database: Database.Database): void {
       expires_at INTEGER NOT NULL
     );
 
+    CREATE TABLE IF NOT EXISTS project_categories (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      code_prefix TEXT NOT NULL DEFAULT '',
+      color TEXT NOT NULL DEFAULT '#2563eb',
+      created_at TEXT NOT NULL DEFAULT '',
+      sort_order INTEGER NOT NULL DEFAULT 0
+    );
+
     CREATE TABLE IF NOT EXISTS projects (
       id TEXT PRIMARY KEY,
-      code TEXT NOT NULL,
+      code VARCHAR(50) NOT NULL,
       name TEXT NOT NULL,
       client_or_dept TEXT NOT NULL,
       track TEXT NOT NULL,
       status TEXT NOT NULL,
       budget_limit REAL NOT NULL DEFAULT 0,
+      budget_transport REAL NOT NULL DEFAULT 0,
+      budget_labour REAL NOT NULL DEFAULT 0,
       allocated_mandays REAL NOT NULL DEFAULT 0,
       description TEXT NOT NULL DEFAULT '',
       start_date TEXT NOT NULL,
@@ -580,7 +617,7 @@ function createBaseSchemaTables(database: Database.Database): void {
 
     CREATE TABLE IF NOT EXISTS maintenance_projects (
       id TEXT PRIMARY KEY,
-      code TEXT NOT NULL DEFAULT '',
+      code VARCHAR(50) NOT NULL DEFAULT '',
       name TEXT NOT NULL DEFAULT '',
       client_or_site TEXT NOT NULL DEFAULT '',
       notes TEXT NOT NULL DEFAULT '',
@@ -1043,6 +1080,51 @@ const MIGRATIONS: MigrationSpec[] = [
         } catch {
           // Ignore malformed user section JSON
         }
+      }
+    },
+  },
+  {
+    version: 10,
+    name: '010_project_categories_budget_allocations_code50',
+    up: (database) => {
+      database.exec(`
+        CREATE TABLE IF NOT EXISTS project_categories (
+          id TEXT PRIMARY KEY,
+          name TEXT NOT NULL,
+          code_prefix TEXT NOT NULL DEFAULT '',
+          color TEXT NOT NULL DEFAULT '#2563eb',
+          created_at TEXT NOT NULL DEFAULT '',
+          sort_order INTEGER NOT NULL DEFAULT 0
+        );
+      `);
+
+      const catCount = database
+        .prepare('SELECT COUNT(*) as cnt FROM project_categories')
+        .get() as { cnt: number };
+      if (catCount.cnt === 0) {
+        const insertCat = database.prepare(`
+          INSERT OR IGNORE INTO project_categories (id, name, code_prefix, color, created_at, sort_order)
+          VALUES (?, ?, ?, ?, ?, ?)
+        `);
+        const defaults = getDefaultDbProjectCategories();
+        defaults.forEach((cat, idx) => {
+          insertCat.run(cat.id, cat.name, cat.codePrefix, cat.color, cat.createdAt, idx);
+        });
+      }
+
+      const projCols = database
+        .prepare('PRAGMA table_info("projects")')
+        .all() as Array<{ name: string }>;
+      const projColNames = new Set(projCols.map((c) => c.name));
+      if (!projColNames.has('budget_transport')) {
+        database.exec(
+          'ALTER TABLE "projects" ADD COLUMN "budget_transport" REAL NOT NULL DEFAULT 0'
+        );
+      }
+      if (!projColNames.has('budget_labour')) {
+        database.exec(
+          'ALTER TABLE "projects" ADD COLUMN "budget_labour" REAL NOT NULL DEFAULT 0'
+        );
       }
     },
   },
@@ -1658,13 +1740,13 @@ interface CalendarFeedRow {
 }
 
 function sanitizeCalendarTrackFilter(raw: string): CalendarFeedTrackFilter {
-  if (
-    raw === 'fulltime_maintenance' ||
-    raw === 'fulltime' ||
-    raw === 'maintenance' ||
-    raw === 'freelance'
-  ) {
-    return raw;
+  const normalized = typeof raw === 'string' ? raw.trim().toLowerCase() : '';
+  if (!normalized || normalized === 'all') return 'all';
+  if (normalized === 'fulltime_maintenance' || normalized === 'maintenance') {
+    return normalized;
+  }
+  if (/^[a-z0-9][a-z0-9_-]{0,63}$/.test(normalized)) {
+    return normalized;
   }
   return 'all';
 }
@@ -1893,9 +1975,33 @@ export function isWorkspaceInitialized(): boolean {
 }
 
 export function readWorkspaceFromDb(): DbWorkspaceState {
+  const categoryRows = db
+    .prepare(
+      `SELECT id, name, code_prefix, color, created_at
+       FROM project_categories ORDER BY sort_order ASC, created_at ASC`
+    )
+    .all() as Array<{
+    id: string;
+    name: string;
+    code_prefix: string;
+    color: string;
+    created_at: string;
+  }>;
+
+  const projectCategories: DbProjectCategory[] =
+    categoryRows.length > 0
+      ? categoryRows.map((c) => ({
+          id: c.id,
+          name: c.name,
+          codePrefix: c.code_prefix || '',
+          color: c.color || '#2563eb',
+          createdAt: c.created_at,
+        }))
+      : getDefaultDbProjectCategories();
+
   const projectRows = db
     .prepare(
-      `SELECT id, code, name, client_or_dept, track, status, budget_limit, allocated_mandays, description,
+      `SELECT id, code, name, client_or_dept, track, status, budget_limit, budget_transport, budget_labour, allocated_mandays, description,
               start_date, target_end_date, accent_color, created_at
        FROM projects ORDER BY sort_order ASC, created_at ASC`
     )
@@ -1907,6 +2013,8 @@ export function readWorkspaceFromDb(): DbWorkspaceState {
     track: string;
     status: string;
     budget_limit: number;
+    budget_transport: number;
+    budget_labour: number;
     allocated_mandays: number;
     description: string;
     start_date: string;
@@ -2112,17 +2220,20 @@ export function readWorkspaceFromDb(): DbWorkspaceState {
   }
 
   return {
+    projectCategories,
     projects: projectRows.map((r) => ({
       id: r.id,
       code: r.code,
       name: r.name,
       clientOrDept: r.client_or_dept,
-      track: r.track === 'fulltime' ? 'fulltime' : 'freelance',
+      track: typeof r.track === 'string' && r.track.trim() ? r.track.trim().toLowerCase() : 'freelance',
       status:
         r.status === 'on_hold' || r.status === 'completed' || r.status === 'archived'
           ? r.status
           : 'active',
       budgetLimit: Number(r.budget_limit) || 0,
+      budgetTransport: Math.max(0, Number(r.budget_transport) || 0),
+      budgetLabour: Math.max(0, Number(r.budget_labour) || 0),
       allocatedMandays: Math.max(0, Number(r.allocated_mandays) || 0),
       description: r.description || '',
       startDate: r.start_date,
@@ -2284,6 +2395,7 @@ function sanitizeExpenseCategory(val: unknown): DbExpense['category'] {
     case 'software':
     case 'hardware':
     case 'contractor':
+    case 'labour':
     case 'travel':
     case 'marketing':
     case 'operations':
@@ -2303,9 +2415,52 @@ function num(val: unknown, fallback = 0): number {
   return Number.isFinite(n) ? n : fallback;
 }
 
+function sanitizeCategorySlug(raw: unknown, fallback = 'category'): string {
+  const base = typeof raw === 'string' ? raw.trim().toLowerCase() : '';
+  const cleaned = base
+    .replace(/[^a-z0-9_-]+/g, '_')
+    .replace(/^_+|_+$/g, '')
+    .slice(0, 64);
+  return cleaned || fallback;
+}
+
 export function sanitizeWorkspacePayload(raw: unknown): DbWorkspaceState {
   const obj = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
   const nowISO = new Date().toISOString();
+
+  const rawCategories = Array.isArray(obj.projectCategories) ? obj.projectCategories : [];
+  const projectCategories: DbProjectCategory[] = [];
+  const seenCategoryIds = new Set<string>();
+
+  for (const item of rawCategories) {
+    if (!item || typeof item !== 'object') continue;
+    const c = item as Record<string, unknown>;
+    const rawId = sanitizeCategorySlug(c.id || c.name, '');
+    if (!rawId || seenCategoryIds.has(rawId)) continue;
+    const name = str(c.name, '', 60).trim();
+    if (!name) continue;
+    seenCategoryIds.add(rawId);
+    const codePrefix = str(c.codePrefix, '', 12).trim().toUpperCase();
+    const color = /^#[0-9a-fA-F]{6}$/.test(str(c.color, '', 16).trim())
+      ? str(c.color, '', 16).trim()
+      : '#2563eb';
+    projectCategories.push({
+      id: rawId,
+      name,
+      codePrefix,
+      color,
+      createdAt: str(c.createdAt, nowISO, 64),
+    });
+  }
+
+  if (projectCategories.length === 0) {
+    for (const def of getDefaultDbProjectCategories()) {
+      projectCategories.push(def);
+      seenCategoryIds.add(def.id);
+    }
+  }
+
+  const fallbackTrackId = projectCategories[0]?.id || 'freelance';
 
   const rawProjects = Array.isArray(obj.projects) ? obj.projects : [];
   const projects: DbProject[] = [];
@@ -2317,19 +2472,29 @@ export function sanitizeWorkspacePayload(raw: unknown): DbWorkspaceState {
     const id = str(p.id, '', 120).trim();
     if (!id || seenProjectIds.has(id)) continue;
     seenProjectIds.add(id);
-    const track = p.track === 'fulltime' ? 'fulltime' : 'freelance';
+    const track = sanitizeCategorySlug(p.track, fallbackTrackId);
+    const matchedCat = projectCategories.find((cat) => cat.id === track);
+    const defaultPrefix =
+      matchedCat?.codePrefix || (track === 'fulltime' ? 'FT' : track === 'maintenance' ? 'MNT' : 'FL');
     const status =
       p.status === 'on_hold' || p.status === 'completed' || p.status === 'archived'
         ? p.status
         : 'active';
+    const budgetTransport = Math.max(0, Math.round(num(p.budgetTransport, 0)));
+    const budgetLabour = Math.max(0, Math.round(num(p.budgetLabour, 0)));
+    const rawBudgetLimit = Math.max(0, Math.round(num(p.budgetLimit, 0)));
+    const budgetLimit = Math.max(rawBudgetLimit, budgetTransport + budgetLabour);
+
     projects.push({
       id,
-      code: str(p.code, `${track === 'fulltime' ? 'FT' : 'FL'}-101`, 32),
+      code: str(p.code, `${defaultPrefix}-101`, 50),
       name: str(p.name, 'Untitled Project', 160),
       clientOrDept: str(p.clientOrDept, '', 160),
       track,
       status,
-      budgetLimit: Math.max(0, num(p.budgetLimit, 0)),
+      budgetLimit,
+      budgetTransport,
+      budgetLabour,
       allocatedMandays: Math.max(0, Math.round(num(p.allocatedMandays, 0) * 100) / 100),
       description: str(p.description, '', 4000),
       startDate: str(p.startDate, nowISO.slice(0, 10), 20),
@@ -2352,7 +2517,7 @@ export function sanitizeWorkspacePayload(raw: unknown): DbWorkspaceState {
     if (!id || seenMaintenanceIds.has(id)) continue;
     seenMaintenanceIds.add(id);
     const fallbackCode = `MNT-${String(maintenanceProjects.length + 1).padStart(2, '0')}`;
-    const rawCode = str(m.code, '', 32).trim();
+    const rawCode = str(m.code, '', 50).trim();
     maintenanceProjects.push({
       id,
       code: rawCode || fallbackCode,
@@ -2687,6 +2852,7 @@ export function sanitizeWorkspacePayload(raw: unknown): DbWorkspaceState {
     : [];
 
   return {
+    projectCategories,
     projects,
     maintenanceProjects,
     tasks,
@@ -2711,11 +2877,29 @@ const writeWorkspaceTransaction = db.transaction((state: DbWorkspaceState) => {
   db.prepare('DELETE FROM work_logs').run();
   db.prepare('DELETE FROM projects').run();
   db.prepare('DELETE FROM maintenance_projects').run();
+  db.prepare('DELETE FROM project_categories').run();
+
+  const insertCategory = db.prepare(`
+    INSERT INTO project_categories
+    (id, name, code_prefix, color, created_at, sort_order)
+    VALUES (?, ?, ?, ?, ?, ?)
+  `);
+
+  state.projectCategories.forEach((cat, idx) => {
+    insertCategory.run(
+      cat.id,
+      cat.name,
+      cat.codePrefix,
+      cat.color,
+      cat.createdAt,
+      idx
+    );
+  });
 
   const insertProject = db.prepare(`
     INSERT INTO projects
-    (id, code, name, client_or_dept, track, status, budget_limit, allocated_mandays, description, start_date, target_end_date, accent_color, created_at, sort_order)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    (id, code, name, client_or_dept, track, status, budget_limit, budget_transport, budget_labour, allocated_mandays, description, start_date, target_end_date, accent_color, created_at, sort_order)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
 
   state.projects.forEach((p, idx) => {
@@ -2727,6 +2911,8 @@ const writeWorkspaceTransaction = db.transaction((state: DbWorkspaceState) => {
       p.track,
       p.status,
       p.budgetLimit,
+      p.budgetTransport,
+      p.budgetLabour,
       p.allocatedMandays,
       p.description,
       p.startDate,

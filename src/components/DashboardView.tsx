@@ -13,11 +13,13 @@ import {
   Expense,
   MaintenanceProject,
   Project,
+  ProjectCategory,
   Task,
   TaskStatus,
   WorkLog,
   WorkspaceSection,
 } from '../types';
+import { createDefaultProjectCategories } from '../data/seedData';
 import {
   compareOptionalDateAsc,
   diffDaysFromToday,
@@ -35,6 +37,7 @@ import { useNotifications } from '../utils/notifications';
 
 interface DashboardViewProps {
   projects: Project[];
+  projectCategories?: ProjectCategory[];
   maintenanceProjects?: MaintenanceProject[];
   tasks: Task[];
   expenses: Expense[];
@@ -64,6 +67,7 @@ function formatMandays(value: number): string {
 
 export const DashboardView: React.FC<DashboardViewProps> = ({
   projects,
+  projectCategories,
   maintenanceProjects = [],
   tasks,
   expenses,
@@ -89,6 +93,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   const [showArchived, setShowArchived] = useState(false);
 
   const today = getTodayISO();
+  const categories =
+    projectCategories && projectCategories.length > 0
+      ? projectCategories
+      : createDefaultProjectCategories();
   const safeHoursPerManday = hoursPerManday > 0 ? hoursPerManday : 8;
   const activeProjects = projects.filter((p) => p.status === 'active');
   const archivedProjects = projects.filter((p) => p.status === 'archived');
@@ -155,7 +163,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
             Productivity Overview
           </h1>
           <p className="mt-1 text-sm text-slate-600">
-            Active full-time and freelance projects, spending against allocation, and upcoming deadlines.
+            Active projects across categories, spending against allocation, and upcoming deadlines.
           </p>
         </div>
 
@@ -183,8 +191,12 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               {activeProjects.length}
             </span>
             <span className="text-xs text-slate-500 tabular-nums">
-              {activeProjects.filter((p) => p.track === 'fulltime').length} Full-time ·{' '}
-              {activeProjects.filter((p) => p.track === 'freelance').length} Freelance
+              {categories
+                .map(
+                  (cat) =>
+                    `${activeProjects.filter((p) => p.track === cat.id).length} ${cat.name}`
+                )
+                .join(' · ')}
             </span>
           </div>
         </div>
@@ -322,7 +334,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               <div className="p-8 text-center">
                 <p className="text-sm font-medium text-slate-900">No active projects</p>
                 <p className="mt-1 text-xs text-slate-500">
-                  Create a full-time or freelance project to start assigning tasks and budgets.
+                  Create a project to start assigning tasks and budgets.
                 </p>
                 <button
                   type="button"
@@ -385,7 +397,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
                               <span aria-hidden="true">·</span>
                             </>
                           )}
-                          <span>{trackLabel(project.track)}</span>
+                          <span>{trackLabel(project.track, categories)}</span>
                           <span aria-hidden="true">·</span>
                           <span>{project.clientOrDept}</span>
                           <span aria-hidden="true">·</span>

@@ -1,13 +1,14 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { X } from 'lucide-react';
-import { Expense, ExpenseCategory, Project } from '../types';
-import { getTodayISO, splitAndSortProjects } from '../utils/format';
+import { Expense, ExpenseCategory, Project, ProjectCategory } from '../types';
+import { getTodayISO, groupProjectsByCategory } from '../utils/format';
 import { useBodyScrollLock } from '../utils/useBodyScrollLock';
 import { FormattedNumberInput } from './FormattedNumberInput';
 
 interface ExpenseModalProps {
   open: boolean;
   projects: Project[];
+  projectCategories?: ProjectCategory[];
   defaultProjectId?: string;
   defaultAmount?: number;
   onClose: () => void;
@@ -15,11 +16,12 @@ interface ExpenseModalProps {
 }
 
 const CATEGORIES: Array<{ value: ExpenseCategory; label: string }> = [
-  { value: 'software', label: 'Software & Licenses' },
+  { value: 'labour', label: 'Labour Cost' },
+  { value: 'travel', label: 'Transport & Travel' },
   { value: 'contractor', label: 'Contractor / Outsourcing' },
+  { value: 'software', label: 'Software & Licenses' },
   { value: 'hardware', label: 'Hardware & Equipment' },
   { value: 'operations', label: 'Hosting & Operations' },
-  { value: 'travel', label: 'Travel & Meetings' },
   { value: 'marketing', label: 'Marketing' },
   { value: 'other', label: 'Other' },
 ];
@@ -27,6 +29,7 @@ const CATEGORIES: Array<{ value: ExpenseCategory; label: string }> = [
 export const ExpenseModal: React.FC<ExpenseModalProps> = ({
   open,
   projects,
+  projectCategories,
   defaultProjectId,
   defaultAmount = 0,
   onClose,
@@ -43,15 +46,15 @@ export const ExpenseModal: React.FC<ExpenseModalProps> = ({
   const [error, setError] = useState('');
 
   const groupedProjects = useMemo(
-    () => splitAndSortProjects(projects),
-    [projects]
+    () => groupProjectsByCategory(projects, projectCategories),
+    [projects, projectCategories]
   );
 
   useBodyScrollLock(open);
 
   useEffect(() => {
     if (!open) return;
-    setProjectId(defaultProjectId || groupedProjects.ordered[0]?.id || '');
+    setProjectId(defaultProjectId || groupedProjects[0]?.projects[0]?.id || '');
     setTitle('');
     setCategory('software');
     setAmount(defaultAmount > 0 ? defaultAmount : '');
@@ -127,24 +130,15 @@ export const ExpenseModal: React.FC<ExpenseModalProps> = ({
               className="mt-1.5 w-full rounded-md border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
               required
             >
-              {groupedProjects.fulltime.length > 0 && (
-                <optgroup label="Full-time Projects">
-                  {groupedProjects.fulltime.map((p) => (
+              {groupedProjects.map((grp) => (
+                <optgroup key={grp.categoryId} label={`${grp.label} Projects`}>
+                  {grp.projects.map((p) => (
                     <option key={p.id} value={p.id}>
                       {p.code} · {p.name}
                     </option>
                   ))}
                 </optgroup>
-              )}
-              {groupedProjects.freelance.length > 0 && (
-                <optgroup label="Freelance Projects">
-                  {groupedProjects.freelance.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.code} · {p.name}
-                    </option>
-                  ))}
-                </optgroup>
-              )}
+              ))}
             </select>
           </label>
 

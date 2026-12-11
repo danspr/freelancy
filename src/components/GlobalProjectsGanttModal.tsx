@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { ChartGantt, Lock, X } from 'lucide-react';
-import { Project, Task, WorkTrack } from '../types';
+import { Project, ProjectCategory, Task, WorkTrack } from '../types';
+import { createDefaultProjectCategories } from '../data/seedData';
 import {
   addDaysISO,
   compareOptionalDateAsc,
@@ -24,6 +25,7 @@ interface GlobalProjectsGanttModalProps {
   isOpen: boolean;
   onClose: () => void;
   projects: Project[];
+  projectCategories?: ProjectCategory[];
   tasks: Task[];
 }
 
@@ -43,10 +45,19 @@ export const GlobalProjectsGanttModal: React.FC<GlobalProjectsGanttModalProps> =
   isOpen,
   onClose,
   projects,
+  projectCategories,
   tasks,
 }) => {
   const [trackFilter, setTrackFilter] = useState<'all' | WorkTrack>('all');
   const [zoom, setZoom] = useState<GanttZoomLevel>('week');
+
+  const categories = useMemo(
+    () =>
+      projectCategories && projectCategories.length > 0
+        ? projectCategories
+        : createDefaultProjectCategories(),
+    [projectCategories]
+  );
 
   useBodyScrollLock(isOpen);
 
@@ -214,19 +225,30 @@ export const GlobalProjectsGanttModal: React.FC<GlobalProjectsGanttModalProps> =
         {/* Read-only Legend, Track Scope & Zoom Bar */}
         <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-white px-4 py-2.5 sm:px-6 text-[11px]">
           <div className="flex flex-wrap items-center gap-2.5">
-            <div className="flex items-center gap-1 rounded-md bg-slate-100 p-0.5">
-              {(['all', 'fulltime', 'freelance'] as const).map((t) => (
+            <div className="flex flex-wrap items-center gap-1 rounded-md bg-slate-100 p-0.5">
+              <button
+                type="button"
+                onClick={() => setTrackFilter('all')}
+                className={`rounded px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap ${
+                  trackFilter === 'all'
+                    ? 'bg-white text-slate-900 shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                All Categories
+              </button>
+              {categories.map((cat) => (
                 <button
-                  key={t}
+                  key={cat.id}
                   type="button"
-                  onClick={() => setTrackFilter(t)}
+                  onClick={() => setTrackFilter(cat.id)}
                   className={`rounded px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap ${
-                    trackFilter === t
+                    trackFilter === cat.id
                       ? 'bg-white text-slate-900 shadow-xs'
                       : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
-                  {t === 'all' ? 'All Tracks' : trackLabel(t)}
+                  {cat.name}
                 </button>
               ))}
             </div>
@@ -408,7 +430,7 @@ export const GlobalProjectsGanttModal: React.FC<GlobalProjectsGanttModalProps> =
                               </span>
                             </div>
                             <div className="mt-0.5 text-[11px] text-slate-500 truncate">
-                              {trackLabel(project.track)} · {formatShortDate(project.startDate)} →{' '}
+                              {trackLabel(project.track, categories)} · {formatShortDate(project.startDate)} →{' '}
                               {formatShortDate(project.targetEndDate)}
                             </div>
                           </div>

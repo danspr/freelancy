@@ -1,9 +1,9 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  ArrowLeft,
   Calendar,
   Check,
-  ChevronDown,
   Edit2,
   FolderOpen,
   Plus,
@@ -17,6 +17,7 @@ import {
   MaintenanceProject,
   PriorityLevel,
   Project,
+  ProjectCategory,
   Task,
   TaskStatus,
   WorkTrack,
@@ -24,23 +25,27 @@ import {
 import {
   compareOptionalDateAsc,
   diffDaysFromToday,
+  formatFullDate,
   formatRelativeDeadline,
   formatShortDate,
   formatTaskPlanDates,
   getTaskPlanDates,
   getTodayISO,
+  groupProjectsByCategory,
   isValidISODate,
   normalizePlanDates,
   priorityLabel,
   sortMaintenanceProjects,
-  splitAndSortProjects,
   taskStatusLabel,
   trackLabel,
 } from '../utils/format';
+import { createDefaultProjectCategories } from '../data/seedData';
 import { useNotifications } from '../utils/notifications';
+import { useBodyScrollLock } from '../utils/useBodyScrollLock';
 
 interface TasksViewProps {
   projects: Project[];
+  projectCategories?: ProjectCategory[];
   maintenanceProjects?: MaintenanceProject[];
   tasks: Task[];
   deadlineLeadDays: number;
@@ -70,6 +75,7 @@ const PRIORITY_RANK: Record<PriorityLevel, number> = {
 
 export const TasksView: React.FC<TasksViewProps> = ({
   projects,
+  projectCategories,
   maintenanceProjects = [],
   tasks,
   deadlineLeadDays,
@@ -85,6 +91,15 @@ export const TasksView: React.FC<TasksViewProps> = ({
 }) => {
   const { notifyFilterChange, pulseProgress } = useNotifications();
   const todayISO = getTodayISO();
+
+  const categories = useMemo(
+    () =>
+      projectCategories && projectCategories.length > 0
+        ? projectCategories
+        : createDefaultProjectCategories(),
+    [projectCategories]
+  );
+
   const projectMap = useMemo(() => new Map(projects.map((p) => [p.id, p])), [projects]);
   const maintenanceMap = useMemo(
     () => new Map(maintenanceProjects.map((m) => [m.id, m])),
@@ -96,14 +111,19 @@ export const TasksView: React.FC<TasksViewProps> = ({
     [maintenanceProjects]
   );
 
-  const groupedAllProjects = useMemo(
-    () => splitAndSortProjects(projects),
-    [projects]
+  const groupedAllProjectGroups = useMemo(
+    () => groupProjectsByCategory(projects, categories),
+    [projects, categories]
+  );
+
+  const orderedAllProjects = useMemo(
+    () => groupedAllProjectGroups.flatMap((g) => g.projects),
+    [groupedAllProjectGroups]
   );
 
   const activeProjects = useMemo(
-    () => groupedAllProjects.ordered.filter((p) => p.status !== 'archived'),
-    [groupedAllProjects]
+    () => orderedAllProjects.filter((p) => p.status !== 'archived'),
+    [orderedAllProjects]
   );
 
   // Filters & sorting
@@ -116,8 +136,10 @@ export const TasksView: React.FC<TasksViewProps> = ({
   const [sortBy, setSortBy] = useState<SortKey>('deadline');
   const [search, setSearch] = useState('');
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
-  const [expandedMobileTaskId, setExpandedMobileTaskId] = useState<string | null>(null);
+  const [mobileSelectedTaskId, setMobileSelectedTaskId] = useState<string | null>(null);
   const searchMountedRef = useRef(false);
+
+  useBodyScrollLock(mobileFiltersOpen);
 
   useEffect(() => {
     if (!searchMountedRef.current) {
@@ -135,15 +157,16 @@ export const TasksView: React.FC<TasksViewProps> = ({
     return () => window.clearTimeout(timer);
   }, [search, notifyFilterChange, pulseProgress]);
 
-  const groupedFilterProjects = useMemo(
+  const groupedFilterProjectGroups = useMemo(
     () =>
-      splitAndSortProjects(
-        projects.filter((p) => includeArchivedProjects || p.status !== 'archived')
+      groupProjectsByCategory(
+        projects.filter((p) => includeArchivedProjects || p.status !== 'archived'),
+        categories
       ),
-    [projects, includeArchivedProjects]
+    [projects, includeArchivedProjects, categories]
   );
 
-  // Quick Add inline bar
+  // Quick Add inline bar (desktop)
   const [quickAddOpen, setQuickAddOpen] = useState(false);
   const [qaProjectId, setQaProjectId] = useState('');
   const [qaMaintenanceProjectId, setQaMaintenanceProjectId] = useState('');
@@ -164,7 +187,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
       : (projectFilter !== 'all'
           ? projectFilter
           : activeProjects[0]?.id ||
-            groupedAllProjects.ordered[0]?.id ||
+            orderedAllProjects[0]?.id ||
             (sortedMaintenanceProjects.length > 0 ? '__maintenance__' : '')) ?? '';
     setQaProjectId(defaultProj);
     setQaMaintenanceProjectId(
@@ -469,8 +492,230 @@ export const TasksView: React.FC<TasksViewProps> = ({
     [projects]
   );
 
+  const mobileSelectedTask = mobileSelectedTaskId
+    ? tasks.find((t) => t.id === mobileSelectedTaskId) ?? null
+    : null;
+
+  const activeMobileFilterCount = [
+    projectFilter !== 'all',
+    trackFilter !== 'all',
+    statusFilter !== 'all',
+    priorityFilter !== 'all',
+    includeArchivedProjects,
+    sortBy !== 'deadline',
+    search.trim() !== '',
+  ].filter(Boolean).length;
+
   return (
     <div className="space-y-6">
+      {/* Mobile Task Detail Subpage */}
+      {mobileSelectedTask && (() => {
+        const proj = mobileSelectedTask.projectId
+          ? projectMap.get(mobileSelectedTask.projectId)
+          : undefined;
+        const mnt = mobileSelectedTask.maintenanceProjectId
+          ? maintenanceMap.get(mobileSelectedTask.maintenanceProjectId)
+          : undefined;
+        const isDone = mobileSelectedTask.status === 'done';
+        const rel = formatRelativeDeadline(mobileSelectedTask.deadlineDate);
+        const planDates = getTaskPlanDates(mobileSelectedTask);
+
+        return (
+          <div className="md:hidden space-y-4">
+            <button
+              type="button"
+              onClick={() => setMobileSelectedTaskId(null)}
+              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-md border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+            >
+              <ArrowLeft className="h-3.5 w-3.5" />
+              <span>Back to Tasks</span>
+            </button>
+
+            <div className="rounded-lg border border-slate-200 bg-white p-4 space-y-4">
+              <div>
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <span
+                    className={`font-semibold ${
+                      isDone
+                        ? 'text-emerald-700'
+                        : rel.tone === 'overdue'
+                          ? 'text-red-600'
+                          : rel.tone === 'soon'
+                            ? 'text-amber-700'
+                            : 'text-slate-500'
+                    }`}
+                  >
+                    {isDone ? 'Completed' : rel.label}
+                  </span>
+                  <span className="font-mono text-slate-500">
+                    {taskStatusLabel(mobileSelectedTask.status)}
+                  </span>
+                </div>
+                <h2
+                  className={`mt-1.5 font-display text-lg font-bold break-words ${
+                    isDone ? 'text-slate-400 line-through' : 'text-slate-900'
+                  }`}
+                >
+                  {mobileSelectedTask.title}
+                </h2>
+              </div>
+
+              <div className="rounded-md border border-slate-200 bg-slate-50 p-3 space-y-2 text-xs">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-slate-500">Project</span>
+                  <span className="font-medium text-slate-900 text-right truncate">
+                    {proj
+                      ? `${proj.code} · ${proj.name} (${trackLabel(proj.track, categories)})`
+                      : mnt
+                        ? `${mnt.code} · ${mnt.name} (Maintenance)`
+                        : 'Unassigned'}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-slate-500">Plan Dates</span>
+                  <span className="font-mono text-slate-900">
+                    {planDates.length > 0
+                      ? planDates.map((d) => formatShortDate(d)).join(', ')
+                      : 'Not planned'}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-slate-500">Deadline</span>
+                  <span className="font-mono text-slate-900">
+                    {isValidISODate(mobileSelectedTask.deadlineDate)
+                      ? formatFullDate(mobileSelectedTask.deadlineDate)
+                      : 'No deadline'}
+                  </span>
+                </div>
+              </div>
+
+              {mobileSelectedTask.notes && (
+                <div className="rounded-md border border-slate-200 bg-slate-50 p-3 text-xs text-slate-700 leading-relaxed whitespace-pre-wrap">
+                  {mobileSelectedTask.notes}
+                </div>
+              )}
+
+              <div>
+                <span className="block text-xs font-medium text-slate-500 mb-1.5">
+                  Status
+                </span>
+                <div className="grid grid-cols-3 gap-1.5">
+                  {(['todo', 'in_progress', 'done'] as const).map((st) => (
+                    <button
+                      key={st}
+                      type="button"
+                      disabled={isReadOnly}
+                      onClick={() => onQuickUpdateTask(mobileSelectedTask, { status: st })}
+                      className={`min-h-[40px] rounded-md border px-2 py-1.5 text-xs font-semibold transition-colors disabled:opacity-60 ${
+                        mobileSelectedTask.status === st
+                          ? st === 'done'
+                            ? 'border-emerald-600 bg-emerald-50 text-emerald-800'
+                            : st === 'in_progress'
+                              ? 'border-blue-600 bg-blue-50 text-blue-800'
+                              : 'border-slate-900 bg-slate-900 text-white'
+                          : 'border-slate-200 bg-white text-slate-600'
+                      }`}
+                    >
+                      {st === 'done' ? 'Done' : taskStatusLabel(st)}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div>
+                <span className="block text-xs font-medium text-slate-500 mb-1.5">
+                  Priority
+                </span>
+                <div className="grid grid-cols-4 gap-1.5">
+                  {(['low', 'medium', 'high', 'urgent'] as const).map((pr) => (
+                    <button
+                      key={pr}
+                      type="button"
+                      disabled={isReadOnly}
+                      onClick={() => onQuickUpdateTask(mobileSelectedTask, { priority: pr })}
+                      className={`min-h-[38px] rounded-md border px-1.5 py-1 text-xs font-medium transition-colors disabled:opacity-60 ${
+                        mobileSelectedTask.priority === pr
+                          ? pr === 'urgent'
+                            ? 'border-red-600 bg-red-50 text-red-700 font-semibold'
+                            : pr === 'high'
+                              ? 'border-amber-600 bg-amber-50 text-amber-800 font-semibold'
+                              : 'border-blue-600 bg-blue-50 text-blue-700 font-semibold'
+                          : 'border-slate-200 bg-white text-slate-600'
+                      }`}
+                    >
+                      {priorityLabel(pr)}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="flex flex-col gap-2 pt-2 border-t border-slate-100">
+                <div className="flex flex-wrap gap-2">
+                  {proj && (
+                    <button
+                      type="button"
+                      onClick={() => onSelectProject(proj.id)}
+                      className="flex-1 inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-md border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700"
+                    >
+                      <FolderOpen className="h-3.5 w-3.5 text-slate-500" />
+                      <span>Open Project</span>
+                    </button>
+                  )}
+                  {!isReadOnly &&
+                    externalCalendarSyncEnabled &&
+                    isValidISODate(mobileSelectedTask.deadlineDate) && (
+                      <button
+                        type="button"
+                        onClick={() => onSyncTaskCalendar(mobileSelectedTask)}
+                        className={`flex-1 inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-md border px-3 py-2 text-xs font-semibold ${
+                          mobileSelectedTask.googleEventId ||
+                          mobileSelectedTask.outlookEventId
+                            ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                            : 'border-slate-200 bg-white text-slate-700'
+                        }`}
+                      >
+                        <Calendar className="h-3.5 w-3.5" />
+                        <span>
+                          {mobileSelectedTask.googleEventId ||
+                          mobileSelectedTask.outlookEventId
+                            ? 'Calendar Synced'
+                            : 'Sync Calendar'}
+                        </span>
+                      </button>
+                    )}
+                </div>
+
+                {!isReadOnly && (
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => onEditTask(mobileSelectedTask)}
+                      className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-md bg-blue-600 px-3 py-2 text-xs font-semibold text-white hover:bg-blue-700"
+                    >
+                      <Edit2 className="h-3.5 w-3.5" />
+                      <span>Edit Task &amp; Dates</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onDeleteTask(mobileSelectedTask);
+                        setMobileSelectedTaskId(null);
+                      }}
+                      className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-md border border-red-200 bg-white px-3 py-2 text-xs font-semibold text-red-700"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      <span>Delete</span>
+                    </button>
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* Main Page Content (hidden on < md when mobile detail subpage is open) */}
+      <div className={mobileSelectedTask ? 'hidden md:block space-y-6' : 'space-y-6'}>
       {/* Header */}
       <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
         <div>
@@ -482,39 +727,59 @@ export const TasksView: React.FC<TasksViewProps> = ({
           </p>
         </div>
 
-        {!isReadOnly && (
-          <div className="flex w-full sm:w-auto items-center gap-2 shrink-0 self-start md:self-auto">
-            <button
-              type="button"
-              onClick={() => (quickAddOpen ? setQuickAddOpen(false) : openQuickAdd())}
-              className={`inline-flex min-h-[42px] sm:min-h-0 flex-1 sm:flex-initial items-center justify-center gap-1.5 rounded-md border px-3.5 py-2 text-xs font-semibold transition-colors whitespace-nowrap ${
-                quickAddOpen
-                  ? 'border-blue-200 bg-blue-50 text-blue-700'
-                  : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
-              }`}
-            >
-              <Plus className="h-3.5 w-3.5" />
-              <span>Quick Add</span>
-            </button>
-            <button
-              type="button"
-              onClick={() =>
-                onOpenNewTask(projectFilter !== 'all' ? projectFilter : undefined)
-              }
-              className="inline-flex min-h-[42px] sm:min-h-0 flex-1 sm:flex-initial items-center justify-center gap-1.5 rounded-md bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-700 whitespace-nowrap"
-            >
-              <Plus className="h-4 w-4" />
-              <span>New Task</span>
-            </button>
-          </div>
-        )}
+        <div className="flex w-full sm:w-auto items-center gap-2 shrink-0 self-start md:self-auto">
+          <button
+            type="button"
+            onClick={() => setMobileFiltersOpen(true)}
+            className={`md:hidden inline-flex min-h-[42px] flex-1 items-center justify-center gap-1.5 rounded-md border px-3 py-2 text-xs font-semibold ${
+              activeMobileFilterCount > 0
+                ? 'border-blue-200 bg-blue-50 text-blue-700'
+                : 'border-slate-200 bg-white text-slate-700'
+            }`}
+          >
+            <SlidersHorizontal className="h-3.5 w-3.5" />
+            <span>Filter</span>
+            {activeMobileFilterCount > 0 && (
+              <span className="rounded-full bg-blue-600 px-1.5 py-0.5 font-mono text-[10px] leading-none text-white">
+                {activeMobileFilterCount}
+              </span>
+            )}
+          </button>
+
+          {!isReadOnly && (
+            <>
+              <button
+                type="button"
+                onClick={() => (quickAddOpen ? setQuickAddOpen(false) : openQuickAdd())}
+                className={`hidden md:inline-flex items-center justify-center gap-1.5 rounded-md border px-3.5 py-2 text-xs font-semibold transition-colors whitespace-nowrap ${
+                  quickAddOpen
+                    ? 'border-blue-200 bg-blue-50 text-blue-700'
+                    : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                }`}
+              >
+                <Plus className="h-3.5 w-3.5" />
+                <span>Quick Add</span>
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  onOpenNewTask(projectFilter !== 'all' ? projectFilter : undefined)
+                }
+                className="inline-flex min-h-[42px] sm:min-h-0 flex-1 sm:flex-initial items-center justify-center gap-1.5 rounded-md bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-700 whitespace-nowrap"
+              >
+                <Plus className="h-4 w-4" />
+                <span>New Task</span>
+              </button>
+            </>
+          )}
+        </div>
       </div>
 
-      {/* Inline Quick Add Form */}
+      {/* Inline Quick Add Form (desktop/tablet only) */}
       {quickAddOpen && !isReadOnly && (
         <form
           onSubmit={handleQuickAddSubmit}
-          className="rounded-lg border border-blue-200 bg-blue-50/40 p-4 space-y-3.5"
+          className="hidden md:block rounded-lg border border-blue-200 bg-blue-50/40 p-4 space-y-3.5"
         >
           <div className="flex items-center justify-between gap-2">
             <span className="text-xs font-semibold uppercase tracking-wider text-blue-900">
@@ -553,24 +818,15 @@ export const TasksView: React.FC<TasksViewProps> = ({
                   className="mt-1 w-full min-h-[40px] sm:min-h-0 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
                 >
                   <option value="__maintenance__">Maintenance Project</option>
-                  {groupedAllProjects.fulltime.length > 0 && (
-                    <optgroup label="Full-time Projects">
-                      {groupedAllProjects.fulltime.map((p) => (
+                  {groupedAllProjectGroups.map((group) => (
+                    <optgroup key={group.categoryId} label={`${group.label} Projects`}>
+                      {group.projects.map((p) => (
                         <option key={p.id} value={p.id}>
                           {p.code} · {p.name}
                         </option>
                       ))}
                     </optgroup>
-                  )}
-                  {groupedAllProjects.freelance.length > 0 && (
-                    <optgroup label="Freelance Projects">
-                      {groupedAllProjects.freelance.map((p) => (
-                        <option key={p.id} value={p.id}>
-                          {p.code} · {p.name}
-                        </option>
-                      ))}
-                    </optgroup>
-                  )}
+                  ))}
                 </select>
               </label>
 
@@ -853,67 +1109,21 @@ export const TasksView: React.FC<TasksViewProps> = ({
             ))}
           </div>
 
-          <div className="flex items-center gap-2 w-full lg:w-auto">
-            <div className="relative flex-1 lg:w-64">
+          <div className="hidden md:flex items-center gap-2 w-auto">
+            <div className="relative w-64">
               <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
               <input
                 type="text"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 placeholder="Search task, project..."
-                className="w-full min-h-[40px] sm:min-h-0 rounded-md border border-slate-200 bg-slate-50 pl-8 pr-3 py-1.5 text-xs text-slate-900 focus:border-blue-600 focus:bg-white focus:outline-none"
+                className="w-full rounded-md border border-slate-200 bg-slate-50 pl-8 pr-3 py-1.5 text-xs text-slate-900 focus:border-blue-600 focus:bg-white focus:outline-none"
               />
             </div>
-
-            <button
-              type="button"
-              onClick={() => setMobileFiltersOpen((v) => !v)}
-              className={`md:hidden inline-flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-md border px-3 py-1.5 text-xs font-medium transition-colors ${
-                mobileFiltersOpen ||
-                projectFilter !== 'all' ||
-                trackFilter !== 'all' ||
-                statusFilter !== 'all' ||
-                priorityFilter !== 'all' ||
-                includeArchivedProjects ||
-                sortBy !== 'deadline'
-                  ? 'border-blue-200 bg-blue-50 text-blue-700'
-                  : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
-              }`}
-              aria-expanded={mobileFiltersOpen}
-              aria-label="Toggle task filters"
-            >
-              <SlidersHorizontal className="h-3.5 w-3.5" />
-              <span>Filter</span>
-              {[
-                projectFilter !== 'all',
-                trackFilter !== 'all',
-                statusFilter !== 'all',
-                priorityFilter !== 'all',
-                includeArchivedProjects,
-                sortBy !== 'deadline',
-              ].filter(Boolean).length > 0 && (
-                <span className="rounded-full bg-blue-600 px-1.5 py-0.5 font-mono text-[10px] font-semibold leading-none text-white">
-                  {
-                    [
-                      projectFilter !== 'all',
-                      trackFilter !== 'all',
-                      statusFilter !== 'all',
-                      priorityFilter !== 'all',
-                      includeArchivedProjects,
-                      sortBy !== 'deadline',
-                    ].filter(Boolean).length
-                  }
-                </span>
-              )}
-            </button>
           </div>
         </div>
 
-        <div
-          className={`${
-            mobileFiltersOpen ? 'grid' : 'hidden'
-          } md:flex md:flex-wrap grid-cols-2 items-center gap-2 pt-0.5 md:pt-0`}
-        >
+        <div className="hidden md:flex md:flex-wrap items-center gap-2">
           <select
             value={projectFilter}
             onChange={(e) => {
@@ -933,7 +1143,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
               );
             }}
             aria-label="Filter tasks by project"
-            className="col-span-2 sm:col-span-1 md:max-w-[220px] min-h-[40px] md:min-h-0 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 focus:border-blue-600 focus:outline-none"
+            className="md:max-w-[220px] rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 focus:border-blue-600 focus:outline-none"
           >
             <option value="all">All Projects</option>
             {sortedMaintenanceProjects.length > 0 && (
@@ -945,24 +1155,15 @@ export const TasksView: React.FC<TasksViewProps> = ({
                 ))}
               </optgroup>
             )}
-            {groupedFilterProjects.fulltime.length > 0 && (
-              <optgroup label="Full-time Projects">
-                {groupedFilterProjects.fulltime.map((p) => (
+            {groupedFilterProjectGroups.map((group) => (
+              <optgroup key={group.categoryId} label={`${group.label} Projects`}>
+                {group.projects.map((p) => (
                   <option key={p.id} value={p.id}>
                     {p.code} · {p.name}
                   </option>
                 ))}
               </optgroup>
-            )}
-            {groupedFilterProjects.freelance.length > 0 && (
-              <optgroup label="Freelance Projects">
-                {groupedFilterProjects.freelance.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.code} · {p.name}
-                  </option>
-                ))}
-              </optgroup>
-            )}
+            ))}
           </select>
 
           <select
@@ -971,20 +1172,23 @@ export const TasksView: React.FC<TasksViewProps> = ({
               const val = e.target.value as 'all' | WorkTrack | 'maintenance';
               setTrackFilter(val);
               notifyFilterChange(
-                'Work track filter updated',
+                'Category filter updated',
                 val === 'all'
-                  ? 'All tracks'
+                  ? 'All categories'
                   : val === 'maintenance'
                     ? 'Maintenance'
-                    : trackLabel(val)
+                    : trackLabel(val, categories)
               );
             }}
-            aria-label="Filter tasks by work track"
-            className="min-h-[40px] md:min-h-0 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 focus:border-blue-600 focus:outline-none"
+            aria-label="Filter tasks by category"
+            className="rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 focus:border-blue-600 focus:outline-none"
           >
-            <option value="all">All Tracks</option>
-            <option value="fulltime">Full-time</option>
-            <option value="freelance">Freelance</option>
+            <option value="all">All Categories</option>
+            {categories.map((cat) => (
+              <option key={cat.id} value={cat.id}>
+                {cat.name}
+              </option>
+            ))}
             <option value="maintenance">Maintenance</option>
           </select>
 
@@ -1083,22 +1287,20 @@ export const TasksView: React.FC<TasksViewProps> = ({
           </span>
         </div>
 
-        {!mobileFiltersOpen && (
-          <div className="flex items-center justify-between gap-2 text-[11px] text-slate-500 md:hidden">
-            <span className="font-mono tabular-nums">
-              {filteredTasks.length} of {scopedTasksBase.length} tasks
-            </span>
-            {hasCustomFilters && (
-              <button
-                type="button"
-                onClick={resetFilters}
-                className="font-medium text-blue-600 hover:text-blue-800"
-              >
-                Reset filters
-              </button>
-            )}
-          </div>
-        )}
+        <div className="flex items-center justify-between gap-2 text-[11px] text-slate-500 md:hidden">
+          <span className="font-mono tabular-nums">
+            {filteredTasks.length} of {scopedTasksBase.length} tasks
+          </span>
+          {hasCustomFilters && (
+            <button
+              type="button"
+              onClick={resetFilters}
+              className="font-medium text-blue-600 hover:text-blue-800"
+            >
+              Reset filters
+            </button>
+          )}
+        </div>
       </div>
 
       {/* Tasks List */}
@@ -1139,7 +1341,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
         </div>
       ) : (
         <div className="rounded-lg border border-slate-200 bg-white overflow-hidden">
-          {/* Mobile Card View */}
+          {/* Mobile Clean Listing View (tapping row opens dedicated detail subpage) */}
           <div className="md:hidden divide-y divide-slate-200">
             {filteredTasks.map((task) => {
               const proj = task.projectId ? projectMap.get(task.projectId) : undefined;
@@ -1148,338 +1350,117 @@ export const TasksView: React.FC<TasksViewProps> = ({
                 : undefined;
               const isDone = task.status === 'done';
               const rel = formatRelativeDeadline(task.deadlineDate);
-              const isExpanded = expandedMobileTaskId === task.id;
 
               return (
-                <div key={task.id} className={isExpanded ? 'bg-slate-50/50' : 'bg-white'}>
-                  <div className="p-3.5 flex items-start gap-2">
-                    <button
-                      type="button"
-                      disabled={isReadOnly}
-                      onClick={() =>
-                        onQuickUpdateTask(task, { status: isDone ? 'todo' : 'done' })
-                      }
-                      className="flex h-10 w-10 -ml-2 -mt-1.5 shrink-0 items-center justify-center rounded-md transition-colors disabled:opacity-50"
-                      aria-label={isDone ? 'Reopen task' : 'Complete task'}
+                <div key={task.id} className="bg-white p-3.5 flex items-start gap-2 hover:bg-slate-50/70">
+                  <button
+                    type="button"
+                    disabled={isReadOnly}
+                    onClick={() =>
+                      onQuickUpdateTask(task, { status: isDone ? 'todo' : 'done' })
+                    }
+                    className="flex h-10 w-10 -ml-2 -mt-1.5 shrink-0 items-center justify-center rounded-md transition-colors disabled:opacity-50"
+                    aria-label={isDone ? 'Reopen task' : 'Complete task'}
+                  >
+                    <span
+                      className={`flex h-5 w-5 items-center justify-center rounded border transition-colors ${
+                        isDone
+                          ? 'border-emerald-600 bg-emerald-600 text-white'
+                          : 'border-slate-300 bg-white text-transparent hover:border-blue-600'
+                      }`}
                     >
-                      <span
-                        className={`flex h-5 w-5 items-center justify-center rounded border transition-colors ${
-                          isDone
-                            ? 'border-emerald-600 bg-emerald-600 text-white'
-                            : 'border-slate-300 bg-white text-transparent hover:border-blue-600'
+                      <Check className="h-3.5 w-3.5" />
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setMobileSelectedTaskId(task.id)}
+                    className="min-w-0 flex-1 text-left"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div
+                        className={`text-sm font-semibold leading-snug break-words ${
+                          isDone ? 'text-slate-400 line-through' : 'text-slate-900'
                         }`}
                       >
-                        <Check className="h-3.5 w-3.5" />
-                      </span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setExpandedMobileTaskId((prev) => (prev === task.id ? null : task.id))
-                      }
-                      aria-expanded={isExpanded}
-                      className="min-w-0 flex-1 text-left"
-                    >
-                      <div className="flex items-start justify-between gap-2">
-                        <div
-                          className={`text-sm font-semibold leading-snug break-words ${
-                            isDone ? 'text-slate-400 line-through' : 'text-slate-900'
-                          }`}
-                        >
-                          {task.title}
-                        </div>
-                        <span
-                          className={`font-mono text-[11px] tabular-nums shrink-0 pt-0.5 ${
-                            isDone
-                              ? 'text-emerald-700 font-medium'
-                              : rel.tone === 'overdue'
-                                ? 'font-semibold text-red-600'
-                                : rel.tone === 'soon'
-                                  ? 'font-semibold text-amber-700'
-                                  : 'text-slate-500'
-                          }`}
-                        >
-                          {isDone ? 'Done' : rel.label}
-                        </span>
+                        {task.title}
                       </div>
-
-                      {proj ? (
-                        <div className="mt-1 flex items-center gap-1.5 text-xs text-slate-600 min-w-0">
-                          <span
-                            className="h-2 w-2 rounded-xs shrink-0"
-                            style={{ backgroundColor: proj.accentColor }}
-                            aria-hidden="true"
-                          />
-                          <span className="font-mono font-semibold text-slate-700 shrink-0">
-                            {proj.code}
-                          </span>
-                          <span className="truncate">{proj.name}</span>
-                        </div>
-                      ) : mnt ? (
-                        <div className="mt-1 flex items-center gap-1.5 text-xs text-amber-800 min-w-0">
-                          <Wrench className="h-3 w-3 text-amber-600 shrink-0" />
-                          <span className="font-mono font-semibold shrink-0">
-                            {mnt.code}
-                          </span>
-                          <span className="truncate">{mnt.name}</span>
-                          <span className="shrink-0 text-[10px] font-medium text-amber-700">
-                            · Maintenance
-                          </span>
-                        </div>
-                      ) : null}
-
-                      <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[11px]">
-                        <span
-                          className={`rounded px-1.5 py-0.5 font-medium ${
-                            task.status === 'done'
-                              ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                              : task.status === 'in_progress'
-                                ? 'bg-blue-50 text-blue-700 border border-blue-200'
-                                : 'bg-slate-100 text-slate-700 border border-slate-200'
-                          }`}
-                        >
-                          {taskStatusLabel(task.status)}
-                        </span>
-                        <span
-                          className={`rounded px-1.5 py-0.5 font-medium ${
-                            task.priority === 'urgent'
-                              ? 'bg-red-50 text-red-700 border border-red-200'
-                              : task.priority === 'high'
-                                ? 'bg-amber-50 text-amber-800 border border-amber-200'
-                                : 'bg-white text-slate-600 border border-slate-200'
-                          }`}
-                        >
-                          {priorityLabel(task.priority)}
-                        </span>
-                        <span className="font-mono text-slate-500 tabular-nums">
-                          {(() => {
-                            const taskPlans = getTaskPlanDates(task);
-                            const planStr = formatTaskPlanDates(taskPlans, 'No plan');
-                            const dueStr = isValidISODate(task.deadlineDate)
-                              ? formatShortDate(task.deadlineDate)
-                              : 'No deadline';
-                            return `${planStr} → ${dueStr}`;
-                          })()}
-                        </span>
-                      </div>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setExpandedMobileTaskId((prev) => (prev === task.id ? null : task.id))
-                      }
-                      aria-label={isExpanded ? 'Collapse task controls' : 'Expand task controls'}
-                      className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md text-slate-400 hover:bg-slate-100 hover:text-slate-700"
-                    >
-                      <ChevronDown
-                        className={`h-4 w-4 transition-transform ${
-                          isExpanded ? 'rotate-180 text-blue-600' : ''
+                      <span
+                        className={`font-mono text-[11px] tabular-nums shrink-0 pt-0.5 ${
+                          isDone
+                            ? 'text-emerald-700 font-medium'
+                            : rel.tone === 'overdue'
+                              ? 'font-semibold text-red-600'
+                              : rel.tone === 'soon'
+                                ? 'font-semibold text-amber-700'
+                                : 'text-slate-500'
                         }`}
-                      />
-                    </button>
-                  </div>
-
-                  {/* Expanded One-Handed Quick Controls */}
-                  {isExpanded && (
-                    <div className="px-3.5 pb-4 pt-1 space-y-3">
-                      <div className="rounded-lg border border-slate-200 bg-white p-3 space-y-3">
-                        <div>
-                          <span className="block text-[11px] font-medium text-slate-500">
-                            Status
-                          </span>
-                          <div className="mt-1 grid grid-cols-3 gap-1.5">
-                            {(['todo', 'in_progress', 'done'] as const).map((st) => (
-                              <button
-                                key={st}
-                                type="button"
-                                disabled={isReadOnly}
-                                onClick={() => onQuickUpdateTask(task, { status: st })}
-                                className={`min-h-[40px] rounded-md border px-2 py-1.5 text-xs font-semibold transition-colors disabled:opacity-60 ${
-                                  task.status === st
-                                    ? st === 'done'
-                                      ? 'border-emerald-600 bg-emerald-50 text-emerald-800'
-                                      : st === 'in_progress'
-                                        ? 'border-blue-600 bg-blue-50 text-blue-800'
-                                        : 'border-slate-900 bg-slate-900 text-white'
-                                    : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
-                                }`}
-                              >
-                                {st === 'done' ? 'Done' : taskStatusLabel(st)}
-                              </button>
-                            ))}
-                          </div>
-                        </div>
-
-                        <div>
-                          <span className="block text-[11px] font-medium text-slate-500">
-                            Priority
-                          </span>
-                          <div className="mt-1 grid grid-cols-4 gap-1.5">
-                            {(['low', 'medium', 'high', 'urgent'] as const).map((pr) => (
-                              <button
-                                key={pr}
-                                type="button"
-                                disabled={isReadOnly}
-                                onClick={() => onQuickUpdateTask(task, { priority: pr })}
-                                className={`min-h-[38px] rounded-md border px-1.5 py-1 text-xs font-medium transition-colors disabled:opacity-60 ${
-                                  task.priority === pr
-                                    ? pr === 'urgent'
-                                      ? 'border-red-600 bg-red-50 text-red-700 font-semibold'
-                                      : pr === 'high'
-                                        ? 'border-amber-600 bg-amber-50 text-amber-800 font-semibold'
-                                        : 'border-blue-600 bg-blue-50 text-blue-700 font-semibold'
-                                    : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
-                                }`}
-                              >
-                                {priorityLabel(pr)}
-                              </button>
-                            ))}
-                          </div>
-                        </div>
-
-                        <div className="space-y-2.5">
-                          <div>
-                            <div className="flex items-center justify-between gap-2 text-[11px] font-medium text-slate-500">
-                              <span>Planned Dates</span>
-                              {getTaskPlanDates(task).length > 0 && !isReadOnly && (
-                                <button
-                                  type="button"
-                                  onClick={() =>
-                                    onQuickUpdateTask(task, { planDates: [], planDate: '' })
-                                  }
-                                  className="text-[11px] font-medium text-slate-500 hover:text-red-600"
-                                >
-                                  Clear all
-                                </button>
-                              )}
-                            </div>
-                            <div className="mt-1 flex flex-wrap items-center gap-1.5">
-                              {getTaskPlanDates(task).map((d) => (
-                                <span
-                                  key={d}
-                                  className="inline-flex items-center gap-1 rounded border border-blue-200 bg-blue-50 px-2 py-1 font-mono text-[11px] font-medium text-blue-800"
-                                >
-                                  <span>{formatShortDate(d)}</span>
-                                  {!isReadOnly && (
-                                    <button
-                                      type="button"
-                                      onClick={() => handleRemoveInlinePlanDate(task, d)}
-                                      className="text-blue-600 hover:text-blue-900"
-                                      aria-label={`Remove planned date ${d}`}
-                                    >
-                                      <X className="h-3 w-3" />
-                                    </button>
-                                  )}
-                                </span>
-                              ))}
-                              {!isReadOnly && (
-                                <input
-                                  type="date"
-                                  value=""
-                                  disabled={isReadOnly}
-                                  onChange={(e) => {
-                                    if (isValidISODate(e.target.value)) {
-                                      handleAddInlinePlanDate(task, e.target.value);
-                                    }
-                                  }}
-                                  aria-label={`Add planned date for ${task.title}`}
-                                  className="min-h-[38px] rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1 font-mono text-xs text-slate-900 focus:border-blue-600 focus:bg-white focus:outline-none disabled:opacity-60"
-                                />
-                              )}
-                            </div>
-                          </div>
-
-                          <div>
-                            <div className="flex items-center justify-between gap-2 text-[11px] font-medium text-slate-500">
-                              <span>Deadline Date</span>
-                              {task.deadlineDate && !isReadOnly && (
-                                <button
-                                  type="button"
-                                  onClick={() => handleInlineDeadlineChange(task, '')}
-                                  className="text-[11px] font-medium text-slate-500 hover:text-red-600"
-                                >
-                                  Clear
-                                </button>
-                              )}
-                            </div>
-                            <input
-                              type="date"
-                              value={task.deadlineDate}
-                              disabled={isReadOnly}
-                              onChange={(e) => handleInlineDeadlineChange(task, e.target.value)}
-                              className={`mt-1 w-full min-h-[42px] rounded-md border bg-slate-50 px-2.5 py-1.5 font-mono text-xs focus:border-blue-600 focus:bg-white focus:outline-none disabled:opacity-60 ${
-                                !isDone && isValidISODate(task.deadlineDate) && task.deadlineDate < todayISO
-                                  ? 'border-red-200 text-red-700 font-semibold'
-                                  : 'border-slate-200 text-slate-900'
-                              }`}
-                            />
-                          </div>
-                        </div>
-
-                        {task.notes && (
-                          <p className="rounded-md bg-slate-50 px-2.5 py-2 text-xs text-slate-600 leading-relaxed">
-                            {task.notes}
-                          </p>
-                        )}
-
-                        <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100">
-                          <div className="flex items-center gap-1.5">
-                            {proj && (
-                              <button
-                                type="button"
-                                onClick={() => onSelectProject(proj.id)}
-                                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-md border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50"
-                              >
-                                <FolderOpen className="h-3.5 w-3.5 text-slate-500" />
-                                <span>Project</span>
-                              </button>
-                            )}
-                            {!isReadOnly &&
-                              externalCalendarSyncEnabled &&
-                              isValidISODate(task.deadlineDate) && (
-                                <button
-                                  type="button"
-                                  onClick={() => onSyncTaskCalendar(task)}
-                                  className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs font-medium ${
-                                    task.googleEventId || task.outlookEventId
-                                      ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
-                                      : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
-                                  }`}
-                                >
-                                  <Calendar className="h-3.5 w-3.5" />
-                                  <span>
-                                    {task.googleEventId || task.outlookEventId ? 'Synced' : 'Sync'}
-                                  </span>
-                                </button>
-                              )}
-                          </div>
-
-                          {!isReadOnly && (
-                            <div className="flex items-center gap-1.5">
-                              <button
-                                type="button"
-                                onClick={() => onEditTask(task)}
-                                className="inline-flex min-h-[38px] items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50"
-                              >
-                                <Edit2 className="h-3.5 w-3.5" />
-                                <span>Details</span>
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => onDeleteTask(task)}
-                                className="inline-flex h-[38px] w-[38px] items-center justify-center rounded-md border border-red-200 bg-red-50 text-red-600 hover:bg-red-100"
-                                aria-label={`Delete ${task.title}`}
-                              >
-                                <Trash2 className="h-4 w-4" />
-                              </button>
-                            </div>
-                          )}
-                        </div>
-                      </div>
+                      >
+                        {isDone ? 'Done' : rel.label}
+                      </span>
                     </div>
-                  )}
+
+                    {proj ? (
+                      <div className="mt-1 flex items-center gap-1.5 text-xs text-slate-600 min-w-0">
+                        <span
+                          className="h-2 w-2 rounded-xs shrink-0"
+                          style={{ backgroundColor: proj.accentColor }}
+                          aria-hidden="true"
+                        />
+                        <span className="font-mono font-semibold text-slate-700 shrink-0">
+                          {proj.code}
+                        </span>
+                        <span className="truncate">{proj.name}</span>
+                      </div>
+                    ) : mnt ? (
+                      <div className="mt-1 flex items-center gap-1.5 text-xs text-amber-800 min-w-0">
+                        <Wrench className="h-3 w-3 text-amber-600 shrink-0" />
+                        <span className="font-mono font-semibold shrink-0">
+                          {mnt.code}
+                        </span>
+                        <span className="truncate">{mnt.name}</span>
+                        <span className="shrink-0 text-[10px] font-medium text-amber-700">
+                          · Maintenance
+                        </span>
+                      </div>
+                    ) : null}
+
+                    <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[11px]">
+                      <span
+                        className={`rounded px-1.5 py-0.5 font-medium ${
+                          task.status === 'done'
+                            ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                            : task.status === 'in_progress'
+                              ? 'bg-blue-50 text-blue-700 border border-blue-200'
+                              : 'bg-slate-100 text-slate-700 border border-slate-200'
+                        }`}
+                      >
+                        {taskStatusLabel(task.status)}
+                      </span>
+                      <span
+                        className={`rounded px-1.5 py-0.5 font-medium ${
+                          task.priority === 'urgent'
+                            ? 'bg-red-50 text-red-700 border border-red-200'
+                            : task.priority === 'high'
+                              ? 'bg-amber-50 text-amber-800 border border-amber-200'
+                              : 'bg-white text-slate-600 border border-slate-200'
+                        }`}
+                      >
+                        {priorityLabel(task.priority)}
+                      </span>
+                      <span className="font-mono text-slate-500 tabular-nums">
+                        {(() => {
+                          const taskPlans = getTaskPlanDates(task);
+                          const planStr = formatTaskPlanDates(taskPlans, 'No plan');
+                          const dueStr = isValidISODate(task.deadlineDate)
+                            ? formatShortDate(task.deadlineDate)
+                            : 'No deadline';
+                          return `${planStr} → ${dueStr}`;
+                        })()}
+                      </span>
+                    </div>
+                  </button>
                 </div>
               );
             })}
@@ -1559,7 +1540,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
                               <FolderOpen className="h-3 w-3 shrink-0 opacity-60" />
                             </button>
                             <span aria-hidden="true">·</span>
-                            <span className="shrink-0">{trackLabel(proj.track)}</span>
+                            <span className="shrink-0">{trackLabel(proj.track, categories)}</span>
                           </div>
                         ) : mnt ? (
                           <div className="mt-1 flex items-center gap-1.5 text-[11px] text-amber-800">
@@ -1781,6 +1762,181 @@ export const TasksView: React.FC<TasksViewProps> = ({
                 })}
               </tbody>
             </table>
+          </div>
+        </div>
+      )}
+      </div>
+
+      {/* Mobile Fullscreen Filter Tasks Modal */}
+      {mobileFiltersOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-stretch sm:items-center justify-center bg-slate-900/40 p-0 sm:p-4 overflow-hidden md:hidden"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="tasks-filter-modal-title"
+        >
+          <div className="flex h-full w-full flex-col overflow-hidden bg-white sm:h-auto sm:max-h-[90dvh] sm:max-w-md sm:rounded-xl sm:border sm:border-slate-200">
+            <div className="flex shrink-0 items-center justify-between border-b border-slate-200 px-4 py-3.5">
+              <h2
+                id="tasks-filter-modal-title"
+                className="font-display text-base font-semibold text-slate-900"
+              >
+                Filter &amp; Sort Tasks
+              </h2>
+              <button
+                type="button"
+                onClick={() => setMobileFiltersOpen(false)}
+                className="inline-flex h-10 w-10 items-center justify-center rounded-md text-slate-500 hover:bg-slate-100"
+                aria-label="Close task filters"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4 space-y-4">
+              <label className="block text-xs font-medium text-slate-700">
+                Search Tasks
+                <div className="relative mt-1.5">
+                  <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                  <input
+                    type="text"
+                    value={search}
+                    onChange={(e) => setSearch(e.target.value)}
+                    placeholder="Search task, project..."
+                    className="w-full min-h-[42px] rounded-md border border-slate-200 bg-white pl-9 pr-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+                  />
+                </div>
+              </label>
+
+              <label className="block text-xs font-medium text-slate-700">
+                Project
+                <select
+                  value={projectFilter}
+                  onChange={(e) => setProjectFilter(e.target.value)}
+                  className="mt-1.5 w-full min-h-[42px] rounded-md border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-800"
+                >
+                  <option value="all">All Projects</option>
+                  {sortedMaintenanceProjects.length > 0 && (
+                    <optgroup label="Maintenance Projects">
+                      {sortedMaintenanceProjects.map((m) => (
+                        <option key={m.id} value={m.id}>
+                          {m.code} · {m.name}
+                        </option>
+                      ))}
+                    </optgroup>
+                  )}
+                  {groupedFilterProjectGroups.map((group) => (
+                    <optgroup key={group.categoryId} label={`${group.label} Projects`}>
+                      {group.projects.map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.code} · {p.name}
+                        </option>
+                      ))}
+                    </optgroup>
+                  ))}
+                </select>
+              </label>
+
+              <div className="grid grid-cols-2 gap-3">
+                <label className="block text-xs font-medium text-slate-700">
+                  Category
+                  <select
+                    value={trackFilter}
+                    onChange={(e) =>
+                      setTrackFilter(e.target.value as 'all' | WorkTrack | 'maintenance')
+                    }
+                    className="mt-1.5 w-full min-h-[42px] rounded-md border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-800"
+                  >
+                    <option value="all">All Categories</option>
+                    {categories.map((cat) => (
+                      <option key={cat.id} value={cat.id}>
+                        {cat.name}
+                      </option>
+                    ))}
+                    <option value="maintenance">Maintenance</option>
+                  </select>
+                </label>
+
+                <label className="block text-xs font-medium text-slate-700">
+                  Status
+                  <select
+                    value={statusFilter}
+                    onChange={(e) => setStatusFilter(e.target.value as 'all' | TaskStatus)}
+                    className="mt-1.5 w-full min-h-[42px] rounded-md border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-800"
+                  >
+                    <option value="all">All Statuses</option>
+                    <option value="todo">To Do</option>
+                    <option value="in_progress">In Progress</option>
+                    <option value="done">Completed</option>
+                  </select>
+                </label>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <label className="block text-xs font-medium text-slate-700">
+                  Priority
+                  <select
+                    value={priorityFilter}
+                    onChange={(e) =>
+                      setPriorityFilter(e.target.value as 'all' | PriorityLevel)
+                    }
+                    className="mt-1.5 w-full min-h-[42px] rounded-md border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-800"
+                  >
+                    <option value="all">All Priorities</option>
+                    <option value="urgent">Urgent</option>
+                    <option value="high">High</option>
+                    <option value="medium">Medium</option>
+                    <option value="low">Low</option>
+                  </select>
+                </label>
+
+                <label className="block text-xs font-medium text-slate-700">
+                  Sort By
+                  <select
+                    value={sortBy}
+                    onChange={(e) => setSortBy(e.target.value as SortKey)}
+                    className="mt-1.5 w-full min-h-[42px] rounded-md border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-800"
+                  >
+                    <option value="deadline">Deadline</option>
+                    <option value="plan">Plan Date</option>
+                    <option value="priority">Priority</option>
+                    <option value="project">Project</option>
+                  </select>
+                </label>
+              </div>
+
+              {archivedProjectsCount > 0 && (
+                <label className="flex min-h-[42px] items-center justify-between rounded-md border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-medium text-slate-800">
+                  <span>Include archived projects ({archivedProjectsCount})</span>
+                  <input
+                    type="checkbox"
+                    checked={includeArchivedProjects}
+                    onChange={(e) => setIncludeArchivedProjects(e.target.checked)}
+                    className="h-4 w-4 rounded border-slate-300 text-blue-600 focus:ring-blue-600"
+                  />
+                </label>
+              )}
+            </div>
+
+            <div className="flex shrink-0 items-center gap-2.5 border-t border-slate-200 bg-white px-4 py-3.5">
+              <button
+                type="button"
+                onClick={() => {
+                  resetFilters();
+                  setMobileFiltersOpen(false);
+                }}
+                className="flex-1 min-h-[42px] rounded-md border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700"
+              >
+                Reset All
+              </button>
+              <button
+                type="button"
+                onClick={() => setMobileFiltersOpen(false)}
+                className="flex-1 min-h-[42px] rounded-md bg-blue-600 px-3 py-2 text-xs font-semibold text-white"
+              >
+                Apply Filters
+              </button>
+            </div>
           </div>
         </div>
       )}

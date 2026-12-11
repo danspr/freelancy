@@ -1,20 +1,27 @@
 import React, { useMemo, useState } from 'react';
 import {
+  ArrowLeft,
   BarChart3,
   CalendarCheck2,
   Check,
+  ChevronRight,
   Clock,
   Download,
   Edit2,
   FileSpreadsheet,
+  Plus,
   Printer,
+  SlidersHorizontal,
   Trash2,
+  X,
 } from 'lucide-react';
+import { createDefaultProjectCategories } from '../data/seedData';
 import {
   CustomerVisit,
   MaintenanceProject,
   Meeting,
   Project,
+  ProjectCategory,
   Task,
   WorkLog,
   WorkLogStatus,
@@ -28,8 +35,8 @@ import {
   formatTimeRange,
   getCurrentTimeHHMM,
   getTodayISO,
+  groupProjectsByCategory,
   sortMaintenanceProjects,
-  splitAndSortProjects,
   trackLabel,
 } from '../utils/format';
 import {
@@ -43,6 +50,7 @@ import {
 } from '../utils/plannedSuggestions';
 import { DailyEntryModal } from './DailyEntryModal';
 import { WorkLogChartModal } from './WorkLogChartModal';
+import { useBodyScrollLock } from '../utils/useBodyScrollLock';
 import { useNotifications } from '../utils/notifications';
 
 const MAINTENANCE_OPTION_VALUE = '__maintenance__';
@@ -64,6 +72,7 @@ function formatLocalDateISO(dt: Date): string {
 
 interface WorkLogReportsViewProps {
   projects: Project[];
+  projectCategories?: ProjectCategory[];
   maintenanceProjects: MaintenanceProject[];
   tasks: Task[];
   meetings: Meeting[];
@@ -79,6 +88,7 @@ interface WorkLogReportsViewProps {
 
 export const WorkLogReportsView: React.FC<WorkLogReportsViewProps> = ({
   projects,
+  projectCategories,
   maintenanceProjects,
   tasks,
   meetings,
@@ -94,6 +104,13 @@ export const WorkLogReportsView: React.FC<WorkLogReportsViewProps> = ({
   const { notifyFilterChange, notifyInfo, notifySuccess, pulseProgress } =
     useNotifications();
   const today = getTodayISO();
+  const categories = useMemo(
+    () =>
+      projectCategories && projectCategories.length > 0
+        ? projectCategories
+        : createDefaultProjectCategories(),
+    [projectCategories]
+  );
 
   // Custom daily work log form state
   const [title, setTitle] = useState('');
@@ -119,7 +136,12 @@ export const WorkLogReportsView: React.FC<WorkLogReportsViewProps> = ({
     useState<ReportTrackFilter>('fulltime_maintenance');
   const [reportProjectId, setReportProjectId] = useState('all');
   const [editingLog, setEditingLog] = useState<WorkLog | null>(null);
+  const [createModalOpen, setCreateModalOpen] = useState(false);
+  const [mobileFilterModalOpen, setMobileFilterModalOpen] = useState(false);
+  const [mobileSelectedLogId, setMobileSelectedLogId] = useState<string | null>(null);
   const [chartModalOpen, setChartModalOpen] = useState(false);
+
+  useBodyScrollLock(mobileFilterModalOpen);
 
   const projectMap = useMemo(
     () => new Map(projects.map((p) => [p.id, p])),
@@ -137,8 +159,8 @@ export const WorkLogReportsView: React.FC<WorkLogReportsViewProps> = ({
   );
 
   const groupedProjects = useMemo(
-    () => splitAndSortProjects(projects),
-    [projects]
+    () => groupProjectsByCategory(projects, categories),
+    [projects, categories]
   );
 
   const resolvedMaintenanceId =
@@ -164,19 +186,23 @@ export const WorkLogReportsView: React.FC<WorkLogReportsViewProps> = ({
 
   const groupedReportRegularProjects = useMemo(() => {
     if (reportTrackFilter === 'maintenance') {
-      return { fulltime: [], freelance: [], ordered: [] };
+      return [];
     }
-    if (reportTrackFilter === 'fulltime' || reportTrackFilter === 'fulltime_maintenance') {
-      return { fulltime: groupedProjects.fulltime, freelance: [], ordered: groupedProjects.fulltime };
+    if (reportTrackFilter === 'fulltime_maintenance') {
+      return groupedProjects.filter((g) => g.categoryId === 'fulltime');
     }
-    if (reportTrackFilter === 'freelance') {
-      return { fulltime: [], freelance: groupedProjects.freelance, ordered: groupedProjects.freelance };
+    if (reportTrackFilter === 'all') {
+      return groupedProjects;
     }
-    return groupedProjects;
+    return groupedProjects.filter((g) => g.categoryId === reportTrackFilter);
   }, [groupedProjects, reportTrackFilter]);
 
   const reportSelectableMaintenanceProjects = useMemo(() => {
-    if (reportTrackFilter === 'fulltime' || reportTrackFilter === 'freelance') {
+    if (
+      reportTrackFilter !== 'all' &&
+      reportTrackFilter !== 'maintenance' &&
+      reportTrackFilter !== 'fulltime_maintenance'
+    ) {
       return [];
     }
     return sortedMaintenanceProjects;
@@ -200,7 +226,11 @@ export const WorkLogReportsView: React.FC<WorkLogReportsViewProps> = ({
   }, [projects, reportTrackFilter, reportProjectId]);
 
   const allowedReportMaintenanceIds = useMemo(() => {
-    if (reportTrackFilter === 'fulltime' || reportTrackFilter === 'freelance') {
+    if (
+      reportTrackFilter !== 'all' &&
+      reportTrackFilter !== 'maintenance' &&
+      reportTrackFilter !== 'fulltime_maintenance'
+    ) {
       return new Set<string>();
     }
     return new Set(
@@ -470,14 +500,12 @@ export const WorkLogReportsView: React.FC<WorkLogReportsViewProps> = ({
   const chartFilterLabel = useMemo(() => {
     const trackText =
       reportTrackFilter === 'all'
-        ? 'All Track'
+        ? 'All Categories'
         : reportTrackFilter === 'fulltime_maintenance'
-          ? 'Full-time & Maintenance'
-          : reportTrackFilter === 'fulltime'
-            ? 'Full-time Only'
-            : reportTrackFilter === 'maintenance'
-              ? 'Maintenance Only'
-              : 'Freelance Only';
+          ? `${trackLabel('fulltime', categories)} & Maintenance`
+          : reportTrackFilter === 'maintenance'
+            ? 'Maintenance Only'
+            : `${trackLabel(reportTrackFilter, categories)} Only`;
     if (reportProjectId === 'all') return trackText;
     const p = projectMap.get(reportProjectId);
     const m = maintenanceMap.get(reportProjectId);
@@ -487,22 +515,169 @@ export const WorkLogReportsView: React.FC<WorkLogReportsViewProps> = ({
         ? `${m.code} · ${m.name}`
         : 'Selected Project';
     return `${trackText} · ${projLabel}`;
-  }, [reportTrackFilter, reportProjectId, projectMap, maintenanceMap]);
+  }, [reportTrackFilter, reportProjectId, projectMap, maintenanceMap, categories]);
+
+  const mobileSelectedLog = mobileSelectedLogId
+    ? workLogs.find((l) => l.id === mobileSelectedLogId) ?? null
+    : null;
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="font-display text-2xl font-bold tracking-tight text-slate-900">
-          Daily Work Log & Report
-        </h1>
-        <p className="mt-1 text-sm text-slate-600">
-          Record daily entry work logs and export filtered activity reports for any timeframe.
-        </p>
+      {/* Mobile Work Log Detail Subpage */}
+      {mobileSelectedLog && (() => {
+        const proj = mobileSelectedLog.projectId
+          ? projectMap.get(mobileSelectedLog.projectId)
+          : undefined;
+        const mnt = mobileSelectedLog.maintenanceProjectId
+          ? maintenanceMap.get(mobileSelectedLog.maintenanceProjectId)
+          : undefined;
+        const timeRange = formatTimeRange(
+          mobileSelectedLog.startTime,
+          mobileSelectedLog.durationMinutes,
+          mobileSelectedLog.endTime
+        );
+        return (
+          <div className="md:hidden space-y-4">
+            <button
+              type="button"
+              onClick={() => setMobileSelectedLogId(null)}
+              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-md border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+            >
+              <ArrowLeft className="h-3.5 w-3.5" />
+              <span>Back to Work Logs</span>
+            </button>
+
+            <div className="rounded-lg border border-slate-200 bg-white p-4 space-y-4">
+              <div>
+                <div className="text-xs font-mono text-slate-500">
+                  {formatFullDate(mobileSelectedLog.date)}
+                  {timeRange ? ` · ${timeRange}` : ''}
+                </div>
+                <h2 className="mt-1 font-display text-lg font-bold text-slate-900 break-words">
+                  {mobileSelectedLog.title}
+                </h2>
+              </div>
+
+              <div className="rounded-md border border-slate-200 bg-slate-50 p-3 space-y-2 text-xs">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-slate-500">Duration</span>
+                  <span className="font-mono font-semibold text-slate-900">
+                    {formatDuration(mobileSelectedLog.durationMinutes)}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-slate-500">Project / Track</span>
+                  <span className="font-medium text-slate-900 truncate">
+                    {proj
+                      ? `${proj.code} · ${proj.name}`
+                      : mnt
+                        ? `${mnt.code} · ${mnt.name} (Maintenance)`
+                        : 'Standalone Custom Task'}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-slate-500">Status</span>
+                  <span className="font-semibold text-slate-900">
+                    {mobileSelectedLog.status === 'done' ? 'Done' : 'Doing Now'}
+                  </span>
+                </div>
+              </div>
+
+              {mobileSelectedLog.notes && (
+                <div className="rounded-md border border-slate-200 bg-slate-50 p-3 text-xs text-slate-700 leading-relaxed whitespace-pre-wrap">
+                  {mobileSelectedLog.notes}
+                </div>
+              )}
+
+              <div className="flex flex-col gap-2 pt-1">
+                <button
+                  type="button"
+                  disabled={isReadOnly}
+                  onClick={() => onToggleWorkLogStatus(mobileSelectedLog.id)}
+                  className={`inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-md border px-4 py-2 text-xs font-semibold disabled:opacity-50 ${
+                    mobileSelectedLog.status === 'done'
+                      ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                      : 'border-blue-200 bg-blue-50 text-blue-700'
+                  }`}
+                >
+                  {mobileSelectedLog.status === 'done' ? (
+                    <Check className="h-3.5 w-3.5" />
+                  ) : (
+                    <Clock className="h-3.5 w-3.5" />
+                  )}
+                  <span>
+                    {mobileSelectedLog.status === 'done'
+                      ? 'Marked Done (Tap to Reopen)'
+                      : 'Mark as Done'}
+                  </span>
+                </button>
+
+                {!isReadOnly && (
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setEditingLog(mobileSelectedLog)}
+                      className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-md border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700"
+                    >
+                      <Edit2 className="h-3.5 w-3.5" />
+                      <span>Edit</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onDeleteWorkLog(mobileSelectedLog.id);
+                        setMobileSelectedLogId(null);
+                      }}
+                      className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-md border border-red-200 bg-white px-3 py-2 text-xs font-semibold text-red-700"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      <span>Delete</span>
+                    </button>
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* Main Page Content (hidden on < md when mobile detail subpage is open) */}
+      <div className={mobileSelectedLog ? 'hidden md:block space-y-6' : 'space-y-6'}>
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div>
+          <h1 className="font-display text-2xl font-bold tracking-tight text-slate-900">
+            Daily Work Log & Report
+          </h1>
+          <p className="mt-1 text-sm text-slate-600">
+            Record daily entry work logs and export filtered activity reports for any timeframe.
+          </p>
+        </div>
+
+        <div className="md:hidden flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setMobileFilterModalOpen(true)}
+            className="inline-flex min-h-[40px] flex-1 items-center justify-center gap-1.5 rounded-md border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+          >
+            <SlidersHorizontal className="h-3.5 w-3.5 text-slate-500" />
+            <span>Filter & Export</span>
+          </button>
+          {!isReadOnly && (
+            <button
+              type="button"
+              onClick={() => setCreateModalOpen(true)}
+              className="inline-flex min-h-[40px] flex-1 items-center justify-center gap-1.5 rounded-md bg-blue-600 px-3 py-2 text-xs font-semibold text-white hover:bg-blue-700"
+            >
+              <Plus className="h-4 w-4" />
+              <span>New Entry</span>
+            </button>
+          )}
+        </div>
       </div>
 
       <div className="grid grid-cols-1 gap-6 xl:grid-cols-12">
-        {/* Left: Daily Custom Task Logger */}
-        <div className="xl:col-span-4">
+        {/* Left: Daily Custom Task Logger (desktop/tablet only; mobile uses fullscreen modal) */}
+        <div className="hidden md:block xl:col-span-4">
           <section className="rounded-lg border border-slate-200 bg-white p-4 sm:p-5 no-print">
             <h2 className="font-display text-base font-semibold text-slate-900">
               Add Custom Task / Work Log
@@ -548,24 +723,15 @@ export const WorkLogReportsView: React.FC<WorkLogReportsViewProps> = ({
                   >
                     <option value="">Standalone Custom Task</option>
                     <option value={MAINTENANCE_OPTION_VALUE}>Maintenance Project</option>
-                    {groupedProjects.fulltime.length > 0 && (
-                      <optgroup label="Full-time Projects">
-                        {groupedProjects.fulltime.map((p) => (
+                    {groupedProjects.map((grp) => (
+                      <optgroup key={grp.categoryId} label={`${grp.label} Projects`}>
+                        {grp.projects.map((p) => (
                           <option key={p.id} value={p.id}>
                             {p.code} · {p.name}
                           </option>
                         ))}
                       </optgroup>
-                    )}
-                    {groupedProjects.freelance.length > 0 && (
-                      <optgroup label="Freelance Projects">
-                        {groupedProjects.freelance.map((p) => (
-                          <option key={p.id} value={p.id}>
-                            {p.code} · {p.name}
-                          </option>
-                        ))}
-                      </optgroup>
-                    )}
+                    ))}
                   </select>
                 </label>
               </div>
@@ -908,11 +1074,14 @@ export const WorkLogReportsView: React.FC<WorkLogReportsViewProps> = ({
                     Work Log Export & Report
                   </h2>
                   <p className="text-xs text-slate-500">
-                    Filter and export daily work log entries for your selected timeframe and project track.
+                    {reportStart === reportEnd
+                      ? formatFullDate(reportStart)
+                      : `${formatFullDate(reportStart)} — ${formatFullDate(reportEnd)}`}{' '}
+                    · {chartFilterLabel}
                   </p>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                <div className="hidden md:flex flex-wrap items-center gap-1.5 text-xs">
                   {(
                     [
                       'today',
@@ -932,7 +1101,7 @@ export const WorkLogReportsView: React.FC<WorkLogReportsViewProps> = ({
                         type="button"
                         onClick={() => applyPreset(presetKey)}
                         title={preset.title}
-                        className={`min-h-[36px] sm:min-h-0 rounded border px-2.5 py-1 font-medium whitespace-nowrap transition-colors ${
+                        className={`rounded border px-2.5 py-1 font-medium whitespace-nowrap transition-colors ${
                           isActive
                             ? 'border-blue-600 bg-blue-50 text-blue-700'
                             : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
@@ -945,7 +1114,7 @@ export const WorkLogReportsView: React.FC<WorkLogReportsViewProps> = ({
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+              <div className="hidden md:grid grid-cols-2 lg:grid-cols-4 gap-3">
                 <label className="block text-xs font-medium text-slate-700">
                   From Date
                   <input
@@ -985,7 +1154,7 @@ export const WorkLogReportsView: React.FC<WorkLogReportsViewProps> = ({
                 </label>
 
                 <label className="block text-xs font-medium text-slate-700">
-                  Work Track
+                  Project Category
                   <select
                     value={reportTrackFilter}
                     onChange={(e) => {
@@ -1015,23 +1184,28 @@ export const WorkLogReportsView: React.FC<WorkLogReportsViewProps> = ({
                       }
                       const label =
                         nextTrack === 'all'
-                          ? 'All Track'
+                          ? 'All Categories'
                           : nextTrack === 'fulltime_maintenance'
-                            ? 'Full-time & Maintenance'
-                            : nextTrack === 'fulltime'
-                              ? 'Full-time Only'
-                              : nextTrack === 'maintenance'
-                                ? 'Maintenance Only'
-                                : 'Freelance Only';
-                      notifyFilterChange('Work track updated', label);
+                            ? `${trackLabel('fulltime', categories)} & Maintenance`
+                            : nextTrack === 'maintenance'
+                              ? 'Maintenance Only'
+                              : `${trackLabel(nextTrack, categories)} Only`;
+                      notifyFilterChange('Category filter updated', label);
                     }}
                     className="mt-1 w-full rounded-md border border-slate-200 bg-white px-3 py-1.5 text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
                   >
-                    <option value="all">All Track</option>
-                    <option value="fulltime_maintenance">Full-time & Maintenance</option>
-                    <option value="fulltime">Full-time Only</option>
+                    <option value="all">All Categories</option>
+                    {categories.some((c) => c.id === 'fulltime') && (
+                      <option value="fulltime_maintenance">
+                        {trackLabel('fulltime', categories)} & Maintenance
+                      </option>
+                    )}
+                    {categories.map((cat) => (
+                      <option key={cat.id} value={cat.id}>
+                        {cat.name} Only
+                      </option>
+                    ))}
                     <option value="maintenance">Maintenance Only</option>
-                    <option value="freelance">Freelance Only</option>
                   </select>
                 </label>
 
@@ -1060,10 +1234,10 @@ export const WorkLogReportsView: React.FC<WorkLogReportsViewProps> = ({
                       {reportTrackFilter === 'all'
                         ? 'All Projects & Custom'
                         : reportTrackFilter === 'fulltime_maintenance'
-                          ? 'All Full-time & Maintenance'
+                          ? `All ${trackLabel('fulltime', categories)} & Maintenance`
                           : reportTrackFilter === 'maintenance'
                             ? 'All Maintenance Projects'
-                            : `All ${trackLabel(reportTrackFilter)} Projects`}
+                            : `All ${trackLabel(reportTrackFilter, categories)} Projects`}
                     </option>
                     {reportSelectableMaintenanceProjects.length > 0 && (
                       <optgroup label="Maintenance Projects">
@@ -1074,29 +1248,20 @@ export const WorkLogReportsView: React.FC<WorkLogReportsViewProps> = ({
                         ))}
                       </optgroup>
                     )}
-                    {groupedReportRegularProjects.fulltime.length > 0 && (
-                      <optgroup label="Full-time Projects">
-                        {groupedReportRegularProjects.fulltime.map((p) => (
+                    {groupedReportRegularProjects.map((grp) => (
+                      <optgroup key={grp.categoryId} label={`${grp.label} Projects`}>
+                        {grp.projects.map((p) => (
                           <option key={p.id} value={p.id}>
                             {p.code} · {p.name}
                           </option>
                         ))}
                       </optgroup>
-                    )}
-                    {groupedReportRegularProjects.freelance.length > 0 && (
-                      <optgroup label="Freelance Projects">
-                        {groupedReportRegularProjects.freelance.map((p) => (
-                          <option key={p.id} value={p.id}>
-                            {p.code} · {p.name}
-                          </option>
-                        ))}
-                      </optgroup>
-                    )}
+                    ))}
                   </select>
                 </label>
               </div>
 
-              <div className="hidden sm:flex sm:flex-wrap items-center gap-2 pt-1">
+              <div className="hidden md:flex flex-wrap items-center gap-2 pt-1">
                 <button
                   type="button"
                   onClick={() => {
@@ -1110,14 +1275,15 @@ export const WorkLogReportsView: React.FC<WorkLogReportsViewProps> = ({
                         trackFilter: reportTrackFilter,
                         projectId: reportProjectId,
                       },
-                      maintenanceProjects
+                      maintenanceProjects,
+                      categories
                     );
                     notifySuccess(
                       'CSV report exported',
                       `${reportLogs.length} entries (${formatShortDate(reportStart)} – ${formatShortDate(reportEnd)})`
                     );
                   }}
-                  className="inline-flex min-h-[40px] sm:min-h-0 items-center justify-center gap-1.5 rounded-md bg-blue-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-blue-700 whitespace-nowrap"
+                  className="inline-flex items-center justify-center gap-1.5 rounded-md bg-blue-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-blue-700 whitespace-nowrap"
                 >
                   <FileSpreadsheet className="h-3.5 w-3.5" />
                   <span>Export CSV</span>
@@ -1135,14 +1301,15 @@ export const WorkLogReportsView: React.FC<WorkLogReportsViewProps> = ({
                         trackFilter: reportTrackFilter,
                         projectId: reportProjectId,
                       },
-                      maintenanceProjects
+                      maintenanceProjects,
+                      categories
                     );
                     notifySuccess(
                       'JSON report exported',
                       `${reportLogs.length} entries (${formatShortDate(reportStart)} – ${formatShortDate(reportEnd)})`
                     );
                   }}
-                  className="inline-flex min-h-[40px] sm:min-h-0 items-center justify-center gap-1.5 rounded-md border border-slate-200 bg-white px-3.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap"
+                  className="inline-flex items-center justify-center gap-1.5 rounded-md border border-slate-200 bg-white px-3.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap"
                 >
                   <Download className="h-3.5 w-3.5" />
                   <span>Export JSON</span>
@@ -1153,7 +1320,7 @@ export const WorkLogReportsView: React.FC<WorkLogReportsViewProps> = ({
                     notifyInfo('Print dialog opened');
                     window.print();
                   }}
-                  className="inline-flex min-h-[40px] sm:min-h-0 items-center justify-center gap-1.5 rounded-md border border-slate-200 bg-white px-3.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap"
+                  className="inline-flex items-center justify-center gap-1.5 rounded-md border border-slate-200 bg-white px-3.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap"
                 >
                   <Printer className="h-3.5 w-3.5" />
                   <span>Print Report</span>
@@ -1164,7 +1331,7 @@ export const WorkLogReportsView: React.FC<WorkLogReportsViewProps> = ({
                     pulseProgress(240);
                     setChartModalOpen(true);
                   }}
-                  className="inline-flex min-h-[40px] sm:min-h-0 items-center justify-center gap-1.5 rounded-md border border-emerald-200 bg-emerald-50 px-3.5 py-2 text-xs font-semibold text-emerald-800 hover:bg-emerald-100 whitespace-nowrap"
+                  className="inline-flex items-center justify-center gap-1.5 rounded-md border border-emerald-200 bg-emerald-50 px-3.5 py-2 text-xs font-semibold text-emerald-800 hover:bg-emerald-100 whitespace-nowrap"
                 >
                   <BarChart3 className="h-3.5 w-3.5" />
                   <span>View Chart</span>
@@ -1208,7 +1375,7 @@ export const WorkLogReportsView: React.FC<WorkLogReportsViewProps> = ({
                 </div>
               ) : (
                 <>
-                  {/* Mobile cards */}
+                  {/* Mobile clickable listing cards */}
                   <div className="md:hidden space-y-3">
                     <div className="divide-y divide-slate-200 border-b border-slate-200">
                       {reportLogs.map((l) => {
@@ -1222,25 +1389,17 @@ export const WorkLogReportsView: React.FC<WorkLogReportsViewProps> = ({
                           l.endTime
                         );
                         return (
-                          <div key={l.id} className="py-3.5 space-y-2">
-                            <div className="flex items-start justify-between gap-3">
-                              <div className="min-w-0 flex-1">
-                                <div className="text-sm font-medium text-slate-900 break-words">
-                                  {l.title}
-                                </div>
-                                {l.notes && (
-                                  <div className="mt-0.5 text-xs text-slate-500 break-words">
-                                    {l.notes}
-                                  </div>
-                                )}
+                          <button
+                            key={l.id}
+                            type="button"
+                            onClick={() => setMobileSelectedLogId(l.id)}
+                            className="w-full py-3.5 text-left flex items-center justify-between gap-3 hover:bg-slate-50"
+                          >
+                            <div className="min-w-0 flex-1 space-y-1">
+                              <div className="text-sm font-medium text-slate-900 truncate">
+                                {l.title}
                               </div>
-                              <span className="font-mono text-xs font-semibold text-slate-900 tabular-nums shrink-0 pt-0.5">
-                                {formatDuration(l.durationMinutes)}
-                              </span>
-                            </div>
-
-                            <div className="flex flex-wrap items-center justify-between gap-2">
-                              <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-500 min-w-0">
+                              <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-500">
                                 <span className="font-mono tabular-nums">
                                   {formatShortDate(l.date)}
                                 </span>
@@ -1253,63 +1412,33 @@ export const WorkLogReportsView: React.FC<WorkLogReportsViewProps> = ({
                                   </>
                                 )}
                                 <span aria-hidden="true">·</span>
-                                <span className="truncate max-w-[200px]">
-                                  {proj ? (
-                                    `${proj.code} · ${proj.name}`
-                                  ) : mnt ? (
-                                    <span className="text-amber-800 font-medium">
-                                      {mnt.code} · {mnt.name} (Maintenance)
-                                    </span>
-                                  ) : (
-                                    'Standalone Custom Task'
-                                  )}
+                                <span className="truncate max-w-[160px]">
+                                  {proj
+                                    ? `${proj.code} · ${proj.name}`
+                                    : mnt
+                                      ? `${mnt.code} · ${mnt.name}`
+                                      : 'Custom Task'}
                                 </span>
                               </div>
-
-                              <div className="flex items-center gap-1.5 shrink-0 no-print">
-                                <button
-                                  type="button"
-                                  disabled={isReadOnly}
-                                  onClick={() => onToggleWorkLogStatus(l.id)}
-                                  className={`inline-flex min-h-[34px] items-center gap-1.5 rounded border px-2.5 py-1 text-xs font-medium transition-colors disabled:opacity-50 ${
-                                    l.status === 'done'
-                                      ? 'border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100'
-                                      : 'border-blue-200 bg-blue-50 text-blue-700 hover:bg-blue-100'
-                                  }`}
-                                  title="Toggle Doing / Done"
-                                >
-                                  {l.status === 'done' ? (
-                                    <Check className="h-3.5 w-3.5" />
-                                  ) : (
-                                    <Clock className="h-3.5 w-3.5" />
-                                  )}
-                                  <span>{l.status === 'done' ? 'Done' : 'Doing'}</span>
-                                </button>
-                                {!isReadOnly && (
-                                  <>
-                                    <button
-                                      type="button"
-                                      onClick={() => setEditingLog(l)}
-                                      className="inline-flex h-9 w-9 items-center justify-center rounded-md text-slate-400 hover:bg-slate-100 hover:text-slate-700"
-                                      aria-label={`Edit log ${l.title}`}
-                                      title="Edit entry"
-                                    >
-                                      <Edit2 className="h-4 w-4" />
-                                    </button>
-                                    <button
-                                      type="button"
-                                      onClick={() => onDeleteWorkLog(l.id)}
-                                      className="inline-flex h-9 w-9 items-center justify-center rounded-md text-slate-400 hover:bg-red-50 hover:text-red-600"
-                                      aria-label={`Delete log ${l.title}`}
-                                      title="Delete entry"
-                                    >
-                                      <Trash2 className="h-4 w-4" />
-                                    </button>
-                                  </>
-                                )}
-                              </div>
                             </div>
-                          </div>
+                            <div className="flex items-center gap-2 shrink-0">
+                              <div className="text-right">
+                                <div className="font-mono text-xs font-semibold text-slate-900 tabular-nums">
+                                  {formatDuration(l.durationMinutes)}
+                                </div>
+                                <div
+                                  className={`text-[10px] font-semibold ${
+                                    l.status === 'done'
+                                      ? 'text-emerald-700'
+                                      : 'text-blue-600'
+                                  }`}
+                                >
+                                  {l.status === 'done' ? 'Done' : 'Doing'}
+                                </div>
+                              </div>
+                              <ChevronRight className="h-4 w-4 text-slate-400" />
+                            </div>
+                          </button>
                         );
                       })}
                     </div>
@@ -1456,20 +1585,234 @@ export const WorkLogReportsView: React.FC<WorkLogReportsViewProps> = ({
           </section>
         </div>
       </div>
+      </div>
+
+      {/* Fullscreen Mobile Report Filter & Export Modal */}
+      {mobileFilterModalOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-stretch justify-center bg-slate-900/45 p-0 overflow-hidden no-print"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Work Log Filters & Export"
+        >
+          <div className="flex h-full w-full flex-col bg-white overflow-hidden">
+            <div className="flex shrink-0 items-center justify-between border-b border-slate-200 px-4 py-3.5">
+              <h2 className="font-display text-lg font-bold text-slate-900">
+                Report Filters & Export
+              </h2>
+              <button
+                type="button"
+                onClick={() => setMobileFilterModalOpen(false)}
+                className="inline-flex h-10 w-10 items-center justify-center rounded-md text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-4 space-y-4">
+              <div>
+                <div className="text-xs font-medium text-slate-700 mb-2">
+                  Quick Range Presets
+                </div>
+                <div className="grid grid-cols-3 gap-1.5 text-xs">
+                  {(
+                    [
+                      'today',
+                      'last_day',
+                      'this_week',
+                      'this_month',
+                      'last_week',
+                      'last_month',
+                    ] as const
+                  ).map((presetKey) => {
+                    const preset = datePresetRanges[presetKey];
+                    const isActive =
+                      reportStart === preset.start && reportEnd === preset.end;
+                    return (
+                      <button
+                        key={presetKey}
+                        type="button"
+                        onClick={() => applyPreset(presetKey)}
+                        className={`rounded border px-2 py-2 font-medium text-center ${
+                          isActive
+                            ? 'border-blue-600 bg-blue-50 text-blue-700'
+                            : 'border-slate-200 bg-slate-50 text-slate-700'
+                        }`}
+                      >
+                        {preset.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <label className="block text-xs font-medium text-slate-700">
+                  From Date
+                  <input
+                    type="date"
+                    value={reportStart}
+                    onChange={(e) => setReportStart(e.target.value)}
+                    className="mt-1.5 w-full rounded-md border border-slate-200 bg-white px-2.5 py-2 font-mono text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
+                  />
+                </label>
+                <label className="block text-xs font-medium text-slate-700">
+                  To Date
+                  <input
+                    type="date"
+                    value={reportEnd}
+                    onChange={(e) => setReportEnd(e.target.value)}
+                    className="mt-1.5 w-full rounded-md border border-slate-200 bg-white px-2.5 py-2 font-mono text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
+                  />
+                </label>
+              </div>
+
+              <label className="block text-xs font-medium text-slate-700">
+                Project Category
+                <select
+                  value={reportTrackFilter}
+                  onChange={(e) => {
+                    const nextTrack = e.target.value as ReportTrackFilter;
+                    setReportTrackFilter(nextTrack);
+                    setReportProjectId('all');
+                  }}
+                  className="mt-1.5 w-full rounded-md border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+                >
+                  <option value="all">All Categories</option>
+                  {categories.some((c) => c.id === 'fulltime') && (
+                    <option value="fulltime_maintenance">
+                      {trackLabel('fulltime', categories)} & Maintenance
+                    </option>
+                  )}
+                  {categories.map((cat) => (
+                    <option key={cat.id} value={cat.id}>
+                      {cat.name} Only
+                    </option>
+                  ))}
+                  <option value="maintenance">Maintenance Only</option>
+                </select>
+              </label>
+
+              <label className="block text-xs font-medium text-slate-700">
+                Specific Project
+                <select
+                  value={reportProjectId}
+                  onChange={(e) => setReportProjectId(e.target.value)}
+                  className="mt-1.5 w-full rounded-md border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+                >
+                  <option value="all">All Matching Projects</option>
+                  {reportSelectableMaintenanceProjects.length > 0 && (
+                    <optgroup label="Maintenance Projects">
+                      {reportSelectableMaintenanceProjects.map((m) => (
+                        <option key={m.id} value={m.id}>
+                          {m.code} · {m.name}
+                        </option>
+                      ))}
+                    </optgroup>
+                  )}
+                  {groupedReportRegularProjects.map((grp) => (
+                    <optgroup key={grp.categoryId} label={`${grp.label} Projects`}>
+                      {grp.projects.map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.code} · {p.name}
+                        </option>
+                      ))}
+                    </optgroup>
+                  ))}
+                </select>
+              </label>
+
+              <div className="border-t border-slate-200 pt-4 space-y-2">
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      exportPeriodReportCSV(
+                        projects,
+                        workLogs,
+                        {
+                          startDate: reportStart,
+                          endDate: reportEnd,
+                          trackFilter: reportTrackFilter,
+                          projectId: reportProjectId,
+                        },
+                        maintenanceProjects,
+                        categories
+                      );
+                      notifySuccess('CSV report exported');
+                    }}
+                    className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-md bg-blue-600 px-3 py-2 text-xs font-semibold text-white"
+                  >
+                    <FileSpreadsheet className="h-3.5 w-3.5" />
+                    <span>Export CSV</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      exportPeriodReportJSON(
+                        projects,
+                        workLogs,
+                        {
+                          startDate: reportStart,
+                          endDate: reportEnd,
+                          trackFilter: reportTrackFilter,
+                          projectId: reportProjectId,
+                        },
+                        maintenanceProjects,
+                        categories
+                      );
+                      notifySuccess('JSON report exported');
+                    }}
+                    className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-md border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    <span>Export JSON</span>
+                  </button>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileFilterModalOpen(false);
+                    setChartModalOpen(true);
+                  }}
+                  className="inline-flex min-h-[42px] w-full items-center justify-center gap-1.5 rounded-md border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-800"
+                >
+                  <BarChart3 className="h-3.5 w-3.5" />
+                  <span>View Chart</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setMobileFilterModalOpen(false)}
+                  className="min-h-[42px] w-full rounded-md bg-slate-900 px-4 py-2 text-xs font-semibold text-white"
+                >
+                  Apply Filters ({reportLogs.length} entries)
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
       <DailyEntryModal
-        open={Boolean(editingLog)}
+        open={createModalOpen || Boolean(editingLog)}
         editingWorkLog={editingLog}
         projects={projects}
+        projectCategories={categories}
         maintenanceProjects={maintenanceProjects}
         tasks={tasks}
         meetings={meetings}
         visits={visits}
         workLogs={workLogs}
-        onClose={() => setEditingLog(null)}
+        onClose={() => {
+          setCreateModalOpen(false);
+          setEditingLog(null);
+        }}
         onSave={(entry) => {
-          if (editingLog && !isReadOnly) {
+          if (isReadOnly) return;
+          if (editingLog) {
             onUpdateWorkLog(editingLog.id, entry);
+          } else {
+            onAddWorkLog(entry);
           }
         }}
         onOpenMaintenanceSettings={onOpenMaintenanceSettings}

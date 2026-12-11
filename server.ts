@@ -531,6 +531,12 @@ function parseCalendarFeedTrackFilter(raw: unknown): CalendarFeedTrackFilter | n
   if (val === 'fulltime' || val === 'full-time') return 'fulltime';
   if (val === 'maintenance') return 'maintenance';
   if (val === 'freelance') return 'freelance';
+  const categories = readWorkspaceFromDb().projectCategories;
+  const matched = categories.find(
+    (c) => c.id.toLowerCase() === val || c.name.toLowerCase() === val
+  );
+  if (matched) return matched.id;
+  if (/^[a-z0-9][a-z0-9_-]{0,63}$/.test(val)) return val;
   return null;
 }
 
@@ -646,14 +652,9 @@ function getTodayLocalISODate(): string {
   return `${y}-${m}-${d}`;
 }
 
-type OpenApiWorkTrack =
-  | 'fulltime_maintenance'
-  | 'all'
-  | 'fulltime'
-  | 'maintenance'
-  | 'freelance';
+type OpenApiWorkTrack = string;
 
-const WORK_TRACK_LABELS: Record<OpenApiWorkTrack, string> = {
+const WORK_TRACK_LABELS: Record<string, string> = {
   fulltime_maintenance: 'Full-time & Maintenance',
   all: 'All Track',
   fulltime: 'Full-time Only',
@@ -661,7 +662,10 @@ const WORK_TRACK_LABELS: Record<OpenApiWorkTrack, string> = {
   freelance: 'Freelance Only',
 };
 
-function parseOpenApiWorkTrack(raw: unknown): OpenApiWorkTrack | null {
+function parseOpenApiWorkTrack(
+  raw: unknown,
+  categories: Array<{ id: string; name: string }> = []
+): OpenApiWorkTrack | null {
   if (raw === undefined || raw === null) return 'fulltime_maintenance';
   const normalized = String(raw).trim().toLowerCase();
   if (!normalized) return 'fulltime_maintenance';
@@ -685,6 +689,10 @@ function parseOpenApiWorkTrack(raw: unknown): OpenApiWorkTrack | null {
   if (normalized === 'freelance' || normalized === 'freelance_only') {
     return 'freelance';
   }
+  const matched = categories.find(
+    (c) => c.id.toLowerCase() === normalized || c.name.toLowerCase() === normalized
+  );
+  if (matched) return matched.id;
   return null;
 }
 
@@ -1597,19 +1605,22 @@ async function startServer() {
         return;
       }
 
-      const workTrack = parseOpenApiWorkTrack(rawTrack);
+      const workspace = readWorkspaceFromDb();
+      const workTrack = parseOpenApiWorkTrack(rawTrack, workspace.projectCategories);
       if (!workTrack) {
+        const categoryIds = workspace.projectCategories.map((c) => c.id).join(', ');
         res.status(400).json({
-          error:
-            'Invalid work_track. Allowed values: fulltime_maintenance (default), all, fulltime, maintenance, freelance.',
+          error: `Invalid work_track. Allowed values: fulltime_maintenance (default), all, maintenance, or project category (${categoryIds}).`,
         });
         return;
       }
 
-      const workspace = readWorkspaceFromDb();
       const projectMap = new Map(workspace.projects.map((p) => [p.id, p]));
       const maintenanceMap = new Map(
         workspace.maintenanceProjects.map((m) => [m.id, m])
+      );
+      const categoryMap = new Map(
+        workspace.projectCategories.map((c) => [c.id, c])
       );
 
       const filteredLogs = workspace.workLogs
@@ -1620,14 +1631,12 @@ async function startServer() {
 
           if (log.projectId) {
             const proj = projectMap.get(log.projectId);
+            if (workTrack === 'all') return true;
             if (workTrack === 'maintenance') return false;
-            if (workTrack === 'fulltime_maintenance' || workTrack === 'fulltime') {
+            if (workTrack === 'fulltime_maintenance') {
               return proj?.track === 'fulltime';
             }
-            if (workTrack === 'freelance') {
-              return proj?.track === 'freelance';
-            }
-            return true;
+            return proj?.track === workTrack;
           }
 
           if (log.maintenanceProjectId) {
@@ -1665,7 +1674,7 @@ async function startServer() {
         const resolvedEndTime =
           log.endTime || calculateEndTimeHHMM(log.startTime, log.durationMinutes);
 
-        let entryTrack: 'fulltime' | 'freelance' | 'maintenance' | 'custom' = 'custom';
+        let entryTrack: string = 'custom';
         let projectType: 'project' | 'maintenance' | 'custom' = 'custom';
         if (project) {
           entryTrack = project.track;
@@ -1696,12 +1705,15 @@ async function startServer() {
         };
       });
 
+      const resolvedTrackLabel =
+        WORK_TRACK_LABELS[workTrack] ?? categoryMap.get(workTrack)?.name ?? workTrack;
+
       res.json({
         filters: {
           from_date: fromDate,
           to_date: toDate,
           work_track: workTrack,
-          work_track_label: WORK_TRACK_LABELS[workTrack],
+          work_track_label: resolvedTrackLabel,
         },
         summary: {
           total_entries: filteredLogs.length,

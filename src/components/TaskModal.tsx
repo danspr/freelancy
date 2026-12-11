@@ -4,6 +4,7 @@ import {
   MaintenanceProject,
   PriorityLevel,
   Project,
+  ProjectCategory,
   Task,
   TaskStatus,
 } from '../types';
@@ -11,10 +12,10 @@ import {
   formatShortDate,
   getTaskPlanDates,
   getTodayISO,
+  groupProjectsByCategory,
   isValidISODate,
   normalizePlanDates,
   sortMaintenanceProjects,
-  splitAndSortProjects,
 } from '../utils/format';
 import { useBodyScrollLock } from '../utils/useBodyScrollLock';
 
@@ -23,6 +24,7 @@ const MAINTENANCE_OPTION_VALUE = '__maintenance__';
 interface TaskModalProps {
   open: boolean;
   projects: Project[];
+  projectCategories?: ProjectCategory[];
   maintenanceProjects: MaintenanceProject[];
   editingTask: Task | null;
   defaultProjectId?: string;
@@ -43,6 +45,7 @@ interface TaskModalProps {
 export const TaskModal: React.FC<TaskModalProps> = ({
   open,
   projects,
+  projectCategories,
   maintenanceProjects,
   editingTask,
   defaultProjectId,
@@ -75,8 +78,8 @@ export const TaskModal: React.FC<TaskModalProps> = ({
   );
 
   const groupedProjects = useMemo(
-    () => splitAndSortProjects(projects),
-    [projects]
+    () => groupProjectsByCategory(projects, projectCategories),
+    [projects, projectCategories]
   );
 
   useEffect(() => {
@@ -109,7 +112,7 @@ export const TaskModal: React.FC<TaskModalProps> = ({
       } else {
         setProjectSelection(
           defaultProjectId ||
-            groupedProjects.ordered[0]?.id ||
+            groupedProjects[0]?.projects[0]?.id ||
             (sortedMaintenanceProjects.length > 0 ? MAINTENANCE_OPTION_VALUE : '')
         );
         setMaintenanceProjectId(sortedMaintenanceProjects[0]?.id ?? '');
@@ -257,24 +260,15 @@ export const TaskModal: React.FC<TaskModalProps> = ({
                 <option value="">Select a project or maintenance project</option>
               )}
               <option value={MAINTENANCE_OPTION_VALUE}>Maintenance Project</option>
-              {groupedProjects.fulltime.length > 0 && (
-                <optgroup label="Full-time Projects">
-                  {groupedProjects.fulltime.map((p) => (
+              {groupedProjects.map((grp) => (
+                <optgroup key={grp.categoryId} label={`${grp.label} Projects`}>
+                  {grp.projects.map((p) => (
                     <option key={p.id} value={p.id}>
                       {p.code} · {p.name}
                     </option>
                   ))}
                 </optgroup>
-              )}
-              {groupedProjects.freelance.length > 0 && (
-                <optgroup label="Freelance Projects">
-                  {groupedProjects.freelance.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.code} · {p.name}
-                    </option>
-                  ))}
-                </optgroup>
-              )}
+              ))}
             </select>
           </label>
 

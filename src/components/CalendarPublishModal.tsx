@@ -19,7 +19,9 @@ import {
   CalendarFeedTrackFilter,
   MaintenanceProject,
   Project,
+  ProjectCategory,
 } from '../types';
+import { createDefaultProjectCategories } from '../data/seedData';
 import {
   createCalendarFeed,
   deleteCalendarFeed,
@@ -30,8 +32,9 @@ import {
 } from '../services/localAuth';
 import {
   formatShortDate,
+  groupProjectsByCategory,
   sortMaintenanceProjects,
-  splitAndSortProjects,
+  trackLabel as formatTrackName,
 } from '../utils/format';
 import { useBodyScrollLock } from '../utils/useBodyScrollLock';
 import { useNotifications } from '../utils/notifications';
@@ -40,31 +43,49 @@ interface CalendarPublishModalProps {
   isOpen: boolean;
   onClose: () => void;
   projects: Project[];
+  projectCategories?: ProjectCategory[];
   maintenanceProjects: MaintenanceProject[];
   onSessionExpired: () => void;
-}
-
-const TRACK_OPTIONS: Array<{ value: CalendarFeedTrackFilter; label: string }> = [
-  { value: 'all', label: 'All Tracks' },
-  { value: 'fulltime_maintenance', label: 'Full-time & Maintenance' },
-  { value: 'fulltime', label: 'Full-time Only' },
-  { value: 'maintenance', label: 'Maintenance Only' },
-  { value: 'freelance', label: 'Freelance Only' },
-];
-
-function trackLabel(track: CalendarFeedTrackFilter): string {
-  return TRACK_OPTIONS.find((t) => t.value === track)?.label || 'All Tracks';
 }
 
 export const CalendarPublishModal: React.FC<CalendarPublishModalProps> = ({
   isOpen,
   onClose,
   projects,
+  projectCategories,
   maintenanceProjects,
   onSessionExpired,
 }) => {
   useBodyScrollLock(isOpen);
   const { notifyError, notifySuccess, setBackgroundBusy } = useNotifications();
+
+  const categories = useMemo(
+    () =>
+      projectCategories && projectCategories.length > 0
+        ? projectCategories
+        : createDefaultProjectCategories(),
+    [projectCategories]
+  );
+
+  const trackOptions = useMemo<Array<{ value: CalendarFeedTrackFilter; label: string }>>(() => {
+    const opts: Array<{ value: CalendarFeedTrackFilter; label: string }> = [
+      { value: 'all', label: 'All Categories' },
+      { value: 'fulltime_maintenance', label: 'Full-time & Maintenance' },
+    ];
+    for (const cat of categories) {
+      opts.push({ value: cat.id, label: `${cat.name} Only` });
+    }
+    return opts;
+  }, [categories]);
+
+  const getFeedTrackLabel = useCallback(
+    (track: CalendarFeedTrackFilter): string => {
+      const found = trackOptions.find((t) => t.value === track);
+      if (found) return found.label;
+      return formatTrackName(track, categories);
+    },
+    [trackOptions, categories]
+  );
 
   const [feeds, setFeeds] = useState<CalendarFeedSummary[]>([]);
   const [loading, setLoading] = useState(false);
@@ -103,8 +124,8 @@ export const CalendarPublishModal: React.FC<CalendarPublishModalProps> = ({
     [maintenanceProjects]
   );
   const groupedProjects = useMemo(
-    () => splitAndSortProjects(projects),
-    [projects]
+    () => groupProjectsByCategory(projects, categories),
+    [projects, categories]
   );
 
   const projectNameMap = useMemo(() => {
@@ -627,7 +648,7 @@ export const CalendarPublishModal: React.FC<CalendarPublishModalProps> = ({
                 </label>
 
                 <label className="block text-xs text-slate-700">
-                  <span className="font-medium">Work Track Scope</span>
+                  <span className="font-medium">Project Category Scope</span>
                   <select
                     value={formTrack}
                     onChange={(e) =>
@@ -635,7 +656,7 @@ export const CalendarPublishModal: React.FC<CalendarPublishModalProps> = ({
                     }
                     className="mt-1.5 w-full rounded-md border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
                   >
-                    {TRACK_OPTIONS.map((opt) => (
+                    {trackOptions.map((opt) => (
                       <option key={opt.value} value={opt.value}>
                         {opt.label}
                       </option>
@@ -660,24 +681,15 @@ export const CalendarPublishModal: React.FC<CalendarPublishModalProps> = ({
                         ))}
                       </optgroup>
                     )}
-                    {groupedProjects.fulltime.length > 0 && (
-                      <optgroup label="Full-time Projects">
-                        {groupedProjects.fulltime.map((p) => (
+                    {groupedProjects.map((grp) => (
+                      <optgroup key={grp.categoryId} label={`${grp.label} Projects`}>
+                        {grp.projects.map((p) => (
                           <option key={p.id} value={p.id}>
                             {p.code} · {p.name}
                           </option>
                         ))}
                       </optgroup>
-                    )}
-                    {groupedProjects.freelance.length > 0 && (
-                      <optgroup label="Freelance Projects">
-                        {groupedProjects.freelance.map((p) => (
-                          <option key={p.id} value={p.id}>
-                            {p.code} · {p.name}
-                          </option>
-                        ))}
-                      </optgroup>
-                    )}
+                    ))}
                   </select>
                 </label>
               </div>
@@ -874,7 +886,7 @@ export const CalendarPublishModal: React.FC<CalendarPublishModalProps> = ({
                     <div className="text-xs text-slate-600 space-y-1">
                       <div>
                         <span className="font-medium text-slate-700">Scope:</span>{' '}
-                        {trackLabel(feed.trackFilter)} · {projectLabel}
+                        {getFeedTrackLabel(feed.trackFilter)} · {projectLabel}
                       </div>
                       <div className="flex flex-wrap items-center gap-1.5">
                         <span className="font-medium text-slate-700">Includes:</span>

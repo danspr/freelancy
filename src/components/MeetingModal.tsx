@@ -5,12 +5,13 @@ import {
   Meeting,
   MeetingStatus,
   Project,
+  ProjectCategory,
 } from '../types';
 import {
   calculateEndTimeHHMM,
   getTodayISO,
+  groupProjectsByCategory,
   sortMaintenanceProjects,
-  splitAndSortProjects,
 } from '../utils/format';
 import { useBodyScrollLock } from '../utils/useBodyScrollLock';
 
@@ -19,6 +20,7 @@ const MAINTENANCE_OPTION_VALUE = '__maintenance__';
 interface MeetingModalProps {
   open: boolean;
   projects: Project[];
+  projectCategories?: ProjectCategory[];
   maintenanceProjects: MaintenanceProject[];
   editingMeeting: Meeting | null;
   defaultDate?: string;
@@ -44,6 +46,7 @@ interface MeetingModalProps {
 export const MeetingModal: React.FC<MeetingModalProps> = ({
   open,
   projects,
+  projectCategories,
   maintenanceProjects,
   editingMeeting,
   defaultDate,
@@ -78,8 +81,8 @@ export const MeetingModal: React.FC<MeetingModalProps> = ({
   );
 
   const groupedProjects = useMemo(
-    () => splitAndSortProjects(projects),
-    [projects]
+    () => groupProjectsByCategory(projects, projectCategories),
+    [projects, projectCategories]
   );
 
   useBodyScrollLock(open);
@@ -257,24 +260,15 @@ export const MeetingModal: React.FC<MeetingModalProps> = ({
                 >
                   <option value="">Standalone Meeting</option>
                   <option value={MAINTENANCE_OPTION_VALUE}>Maintenance Project</option>
-                  {groupedProjects.fulltime.length > 0 && (
-                    <optgroup label="Full-time Projects">
-                      {groupedProjects.fulltime.map((p) => (
+                  {groupedProjects.map((grp) => (
+                    <optgroup key={grp.categoryId} label={`${grp.label} Projects`}>
+                      {grp.projects.map((p) => (
                         <option key={p.id} value={p.id}>
                           {p.code} · {p.name}
                         </option>
                       ))}
                     </optgroup>
-                  )}
-                  {groupedProjects.freelance.length > 0 && (
-                    <optgroup label="Freelance Projects">
-                      {groupedProjects.freelance.map((p) => (
-                        <option key={p.id} value={p.id}>
-                          {p.code} · {p.name}
-                        </option>
-                      ))}
-                    </optgroup>
-                  )}
+                  ))}
                 </select>
               </label>
 

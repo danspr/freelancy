@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
+  ArrowLeft,
   Ban,
   Check,
   Copy,
@@ -120,6 +121,8 @@ export const UsersAccessView: React.FC<UsersAccessViewProps> = ({
   const { notifyError, notifyInfo, notifySuccess, setBackgroundBusy } =
     useNotifications();
   const [pendingTokenDeleteId, setPendingTokenDeleteId] = useState<string | null>(null);
+  const [mobileSelectedUserId, setMobileSelectedUserId] = useState<string | null>(null);
+  const [mobileSelectedTokenId, setMobileSelectedTokenId] = useState<string | null>(null);
 
   useBodyScrollLock(modalOpen || tokenModalOpen);
 
@@ -494,8 +497,304 @@ export const UsersAccessView: React.FC<UsersAccessViewProps> = ({
   ).length;
   const disabledCount = users.filter((u) => u.status === 'disabled').length;
 
+  const mobileSelectedUser = mobileSelectedUserId
+    ? users.find((u) => u.id === mobileSelectedUserId) ?? null
+    : null;
+  const mobileSelectedToken = mobileSelectedTokenId
+    ? apiTokens.find((t) => t.id === mobileSelectedTokenId) ?? null
+    : null;
+  const hasMobileDetailOpen = Boolean(mobileSelectedUser || mobileSelectedToken);
+
   return (
     <div className="space-y-6">
+      {/* Mobile User Detail Subpage */}
+      {mobileSelectedUser && (() => {
+        const isSelf = mobileSelectedUser.id === currentUser.id;
+        const allowedLabels = mobileSelectedUser.allowedSections.map(
+          (s) => SECTION_OPTIONS.find((opt) => opt.id === s)?.label ?? s
+        );
+
+        return (
+          <div className="md:hidden space-y-4">
+            <button
+              type="button"
+              onClick={() => {
+                setMobileSelectedUserId(null);
+                setPendingDeleteId(null);
+              }}
+              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-md border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+            >
+              <ArrowLeft className="h-3.5 w-3.5" />
+              <span>Back to Access &amp; Users</span>
+            </button>
+
+            <div className="rounded-lg border border-slate-200 bg-white p-4 space-y-4">
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <h2 className="font-display text-lg font-bold text-slate-900 break-words">
+                    {mobileSelectedUser.displayName}
+                    {isSelf && (
+                      <span className="ml-1.5 text-sm font-normal text-blue-600">(You)</span>
+                    )}
+                  </h2>
+                  <div className="font-mono text-xs text-slate-500">
+                    @{mobileSelectedUser.username}
+                  </div>
+                </div>
+                <span
+                  className={`text-xs font-semibold shrink-0 ${
+                    mobileSelectedUser.status === 'active'
+                      ? 'text-emerald-700'
+                      : 'text-red-600'
+                  }`}
+                >
+                  {mobileSelectedUser.status === 'active' ? 'Active' : 'Disabled'}
+                </span>
+              </div>
+
+              <div className="rounded-md border border-slate-200 bg-slate-50 p-3 space-y-2 text-xs">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-slate-500">Role</span>
+                  <span className="capitalize font-semibold text-slate-900">
+                    {mobileSelectedUser.role === 'viewer'
+                      ? 'Viewer (Read-only)'
+                      : mobileSelectedUser.role}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-slate-500">Last Sign-In</span>
+                  <span className="font-mono text-slate-900">
+                    {mobileSelectedUser.lastLoginAt
+                      ? formatShortDate(mobileSelectedUser.lastLoginAt.slice(0, 10))
+                      : 'Never'}
+                  </span>
+                </div>
+              </div>
+
+              <div className="space-y-2">
+                <div className="text-xs font-medium text-slate-500">
+                  Authorized Workspace Menus
+                </div>
+                {mobileSelectedUser.role === 'admin' ? (
+                  <div className="rounded-md border border-blue-200 bg-blue-50 px-3 py-2 text-xs font-medium text-blue-800">
+                    All menus (Full administrator access)
+                  </div>
+                ) : (
+                  <div className="flex flex-wrap gap-1.5">
+                    {allowedLabels.map((lbl) => (
+                      <span
+                        key={lbl}
+                        className="rounded border border-slate-200 bg-slate-50 px-2 py-1 text-xs font-medium text-slate-700"
+                      >
+                        {lbl}
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <div className="flex flex-col gap-2 pt-2 border-t border-slate-100">
+                <button
+                  type="button"
+                  onClick={() => openEditModal(mobileSelectedUser)}
+                  className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-md bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-700"
+                >
+                  <Edit2 className="h-3.5 w-3.5" />
+                  <span>Edit Access &amp; Credentials</span>
+                </button>
+
+                {!isSelf && (
+                  <button
+                    type="button"
+                    onClick={() => void handleToggleStatus(mobileSelectedUser)}
+                    className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-md border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700"
+                  >
+                    {mobileSelectedUser.status === 'active' ? (
+                      <>
+                        <UserX className="h-3.5 w-3.5 text-amber-600" />
+                        <span>Disable Account</span>
+                      </>
+                    ) : (
+                      <>
+                        <UserCheck className="h-3.5 w-3.5 text-emerald-600" />
+                        <span>Enable Account</span>
+                      </>
+                    )}
+                  </button>
+                )}
+
+                {!isSelf &&
+                  (pendingDeleteId === mobileSelectedUser.id ? (
+                    <div className="grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          void handleDeleteUser(mobileSelectedUser);
+                          setMobileSelectedUserId(null);
+                        }}
+                        className="min-h-[42px] rounded-md bg-red-600 px-3 py-2 text-xs font-semibold text-white"
+                      >
+                        Confirm Delete
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setPendingDeleteId(null)}
+                        className="min-h-[42px] rounded-md border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setPendingDeleteId(mobileSelectedUser.id)}
+                      className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-md border border-red-200 bg-white px-4 py-2 text-xs font-semibold text-red-700"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      <span>Delete User</span>
+                    </button>
+                  ))}
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* Mobile API Key Detail Subpage */}
+      {!mobileSelectedUser && mobileSelectedToken && (
+        <div className="md:hidden space-y-4">
+          <button
+            type="button"
+            onClick={() => {
+              setMobileSelectedTokenId(null);
+              setPendingTokenDeleteId(null);
+            }}
+            className="inline-flex min-h-[38px] items-center gap-1.5 rounded-md border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+          >
+            <ArrowLeft className="h-3.5 w-3.5" />
+            <span>Back to Access &amp; Users</span>
+          </button>
+
+          <div className="rounded-lg border border-slate-200 bg-white p-4 space-y-4">
+            <div className="flex items-start justify-between gap-3">
+              <div className="min-w-0">
+                <h2 className="font-display text-lg font-bold text-slate-900 break-words">
+                  {mobileSelectedToken.name}
+                </h2>
+                <div className="font-mono text-xs text-slate-500">
+                  {mobileSelectedToken.tokenPrefix}••••••••
+                </div>
+              </div>
+              <span
+                className={`text-xs font-semibold shrink-0 ${
+                  mobileSelectedToken.status === 'active'
+                    ? 'text-emerald-700'
+                    : 'text-slate-500'
+                }`}
+              >
+                {mobileSelectedToken.status === 'active' ? 'Active' : 'Revoked'}
+              </span>
+            </div>
+
+            <div className="rounded-md border border-slate-200 bg-slate-50 p-3 space-y-2 text-xs">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-slate-500">Assigned User</span>
+                <span className="font-mono font-semibold text-slate-900">
+                  @{mobileSelectedToken.username}
+                </span>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-slate-500">Transport Policy</span>
+                <span className="font-medium text-slate-900">
+                  {mobileSelectedToken.allowHttpLocalhost
+                    ? 'HTTP Localhost Allowed'
+                    : 'HTTPS / Same-Origin Only'}
+                </span>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-slate-500">Created</span>
+                <span className="font-mono text-slate-900">
+                  {formatShortDate(mobileSelectedToken.createdAt.slice(0, 10))}
+                </span>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-slate-500">Last Used</span>
+                <span className="font-mono text-slate-900">
+                  {mobileSelectedToken.lastUsedAt
+                    ? formatShortDate(mobileSelectedToken.lastUsedAt.slice(0, 10))
+                    : 'Never'}
+                </span>
+              </div>
+            </div>
+
+            {mobileSelectedToken.allowedOrigins.length > 0 && (
+              <div className="rounded-md border border-slate-200 bg-slate-50 p-3 space-y-1 text-xs">
+                <div className="font-medium text-slate-600">Allowed Custom Origins</div>
+                <div className="font-mono text-[11px] text-slate-800 break-all">
+                  {mobileSelectedToken.allowedOrigins.join(', ')}
+                </div>
+              </div>
+            )}
+
+            <div className="flex flex-col gap-2 pt-2 border-t border-slate-100">
+              {mobileSelectedToken.status === 'active' && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => openEditTokenPolicyModal(mobileSelectedToken)}
+                    className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-md bg-blue-600 px-4 py-2 text-xs font-semibold text-white"
+                  >
+                    <Globe className="h-3.5 w-3.5" />
+                    <span>Configure HTTP / Origins</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleRevokeToken(mobileSelectedToken)}
+                    className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-md border border-amber-200 bg-amber-50 px-4 py-2 text-xs font-semibold text-amber-800"
+                  >
+                    <Ban className="h-3.5 w-3.5" />
+                    <span>Revoke API Key</span>
+                  </button>
+                </>
+              )}
+
+              {pendingTokenDeleteId === mobileSelectedToken.id ? (
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void handleDeleteToken(mobileSelectedToken);
+                      setMobileSelectedTokenId(null);
+                    }}
+                    className="min-h-[42px] rounded-md bg-red-600 px-3 py-2 text-xs font-semibold text-white"
+                  >
+                    Confirm Delete
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPendingTokenDeleteId(null)}
+                    className="min-h-[42px] rounded-md border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setPendingTokenDeleteId(mobileSelectedToken.id)}
+                  className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-md border border-red-200 bg-white px-4 py-2 text-xs font-semibold text-red-700"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  <span>Delete API Key</span>
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Main Page Content (hidden on < md when mobile detail subpage is open) */}
+      <div className={hasMobileDetailOpen ? 'hidden md:block space-y-6' : 'space-y-6'}>
       <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <h1 className="font-display text-2xl font-bold tracking-tight text-slate-900">
@@ -617,19 +916,17 @@ export const UsersAccessView: React.FC<UsersAccessViewProps> = ({
           </div>
         ) : (
           <>
-            {/* Mobile User Cards */}
+            {/* Mobile User Clean Listing (tapping opens Mobile User Detail Subpage) */}
             <div className="md:hidden divide-y divide-slate-200">
               {users.map((u) => {
                 const isSelf = u.id === currentUser.id;
-                const sectionLabels = u.allowedSections
-                  .map(
-                    (s) =>
-                      SECTION_OPTIONS.find((opt) => opt.id === s)?.label ?? s
-                  )
-                  .join(' · ');
-
                 return (
-                  <div key={u.id} className="p-4 space-y-3">
+                  <button
+                    key={u.id}
+                    type="button"
+                    onClick={() => setMobileSelectedUserId(u.id)}
+                    className="w-full p-4 text-left hover:bg-slate-50 transition-colors space-y-1.5"
+                  >
                     <div className="flex items-start justify-between gap-3">
                       <div className="min-w-0">
                         <div className="text-sm font-semibold text-slate-900 break-words">
@@ -651,86 +948,18 @@ export const UsersAccessView: React.FC<UsersAccessViewProps> = ({
                       </span>
                     </div>
 
-                    <div className="space-y-1 text-xs text-slate-600">
-                      <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-                        <span className="capitalize font-medium text-slate-800">
-                          {u.role === 'viewer' ? 'Viewer (Read-only)' : u.role}
-                        </span>
-                        <span aria-hidden="true">·</span>
-                        <span className="font-mono tabular-nums text-slate-500">
-                          Last sign-in:{' '}
-                          {u.lastLoginAt
-                            ? formatShortDate(u.lastLoginAt.slice(0, 10))
-                            : 'Never'}
-                        </span>
-                      </div>
-                      <div className="text-[11px] text-slate-500 break-words">
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
+                      <span className="capitalize font-medium text-slate-700">
+                        {u.role === 'viewer' ? 'Viewer' : u.role} ·{' '}
                         {u.role === 'admin'
-                          ? 'All menus (Full access)'
-                          : `${u.allowedSections.length}/${SECTION_OPTIONS.length} menus: ${sectionLabels}`}
-                      </div>
+                          ? 'All menus'
+                          : `${u.allowedSections.length}/${SECTION_OPTIONS.length} menus`}
+                      </span>
+                      <span className="text-[11px] font-semibold text-blue-600">
+                        Details →
+                      </span>
                     </div>
-
-                    <div className="flex flex-wrap items-center gap-2 pt-1">
-                      <button
-                        type="button"
-                        onClick={() => openEditModal(u)}
-                        className="inline-flex min-h-[38px] items-center gap-1.5 rounded-md border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap"
-                      >
-                        <Edit2 className="h-3.5 w-3.5" />
-                        <span>Edit Access</span>
-                      </button>
-
-                      {!isSelf && (
-                        <button
-                          type="button"
-                          onClick={() => void handleToggleStatus(u)}
-                          className="inline-flex min-h-[38px] items-center gap-1.5 rounded-md border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap"
-                        >
-                          {u.status === 'active' ? (
-                            <>
-                              <UserX className="h-3.5 w-3.5 text-amber-600" />
-                              <span>Disable</span>
-                            </>
-                          ) : (
-                            <>
-                              <UserCheck className="h-3.5 w-3.5 text-emerald-600" />
-                              <span>Enable</span>
-                            </>
-                          )}
-                        </button>
-                      )}
-
-                      {!isSelf &&
-                        (pendingDeleteId === u.id ? (
-                          <div className="inline-flex items-center gap-1.5">
-                            <button
-                              type="button"
-                              onClick={() => void handleDeleteUser(u)}
-                              className="min-h-[38px] rounded-md bg-red-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-red-700 whitespace-nowrap"
-                            >
-                              Confirm Delete
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setPendingDeleteId(null)}
-                              className="min-h-[38px] rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-600 hover:bg-slate-50"
-                            >
-                              Cancel
-                            </button>
-                          </div>
-                        ) : (
-                          <button
-                            type="button"
-                            onClick={() => setPendingDeleteId(u.id)}
-                            className="inline-flex h-[38px] w-[38px] items-center justify-center rounded-md border border-slate-200 bg-white text-slate-500 hover:border-red-200 hover:bg-red-50 hover:text-red-600"
-                            aria-label={`Delete user ${u.username}`}
-                          >
-                            <Trash2 className="h-4 w-4" />
-                          </button>
-                        ))}
-                    </div>
-                  </div>
+                  </button>
                 );
               })}
             </div>
@@ -884,8 +1113,8 @@ export const UsersAccessView: React.FC<UsersAccessViewProps> = ({
         )}
       </div>
 
-      {/* Open API Keys & External Integrations (desktop/tablet) */}
-      <div className="hidden md:block rounded-lg border border-slate-200 bg-white overflow-hidden">
+      {/* Open API Keys & External Integrations */}
+      <div className="rounded-lg border border-slate-200 bg-white overflow-hidden">
         <div className="border-b border-slate-200 px-4 py-4 sm:px-6 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div>
             <h2 className="font-display text-base font-semibold text-slate-900">
@@ -955,8 +1184,8 @@ export const UsersAccessView: React.FC<UsersAccessViewProps> = ({
           </div>
         )}
 
-        {/* Quick API reference bar */}
-        <div className="border-b border-slate-200 bg-slate-50/80 px-4 py-3 sm:px-6 flex flex-col gap-1.5 sm:flex-row sm:items-center sm:justify-between text-[11px] text-slate-600">
+        {/* Quick API reference bar (desktop) */}
+        <div className="hidden md:flex border-b border-slate-200 bg-slate-50/80 px-4 py-3 sm:px-6 flex-col gap-1.5 sm:flex-row sm:items-center sm:justify-between text-[11px] text-slate-600">
           <div className="flex items-center gap-2 min-w-0">
             <Terminal className="h-3.5 w-3.5 text-slate-500 shrink-0" />
             <span className="font-mono truncate">
@@ -983,17 +1212,22 @@ export const UsersAccessView: React.FC<UsersAccessViewProps> = ({
           </div>
         ) : (
           <>
-            {/* Mobile API Token Cards */}
+            {/* Mobile API Token Clean Listing (tapping opens Mobile API Key Detail Subpage) */}
             <div className="md:hidden divide-y divide-slate-200">
               {apiTokens.map((tok) => (
-                <div key={tok.id} className="p-4 space-y-2.5">
+                <button
+                  key={tok.id}
+                  type="button"
+                  onClick={() => setMobileSelectedTokenId(tok.id)}
+                  className="w-full p-4 text-left hover:bg-slate-50 transition-colors space-y-1.5"
+                >
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
                       <div className="text-sm font-semibold text-slate-900 break-words">
                         {tok.name}
                       </div>
                       <div className="font-mono text-xs text-slate-500">
-                        {tok.tokenPrefix}••••••••
+                        {tok.tokenPrefix}•••••••• · @{tok.username}
                       </div>
                     </div>
                     <span
@@ -1006,89 +1240,17 @@ export const UsersAccessView: React.FC<UsersAccessViewProps> = ({
                       {tok.status === 'active' ? 'Active' : 'Revoked'}
                     </span>
                   </div>
-
-                  <div className="text-xs text-slate-600 space-y-0.5">
-                    <div>
-                      Owner: <span className="font-mono">@{tok.username}</span>
-                    </div>
-                    <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-                      <span
-                        className={`font-medium ${
-                          tok.allowHttpLocalhost
-                            ? 'text-blue-700'
-                            : 'text-slate-600'
-                        }`}
-                      >
-                        {tok.allowHttpLocalhost
-                          ? 'HTTP Localhost Allowed'
-                          : 'HTTPS / Same-Origin Only'}
-                      </span>
-                      {tok.allowedOrigins.length > 0 && (
-                        <span className="text-[11px] text-slate-500">
-                          · {tok.allowedOrigins.length} custom origin
-                          {tok.allowedOrigins.length === 1 ? '' : 's'}
-                        </span>
-                      )}
-                    </div>
-                    <div className="font-mono text-[11px] text-slate-500 tabular-nums">
-                      Created: {formatShortDate(tok.createdAt.slice(0, 10))} · Last used:{' '}
-                      {tok.lastUsedAt
-                        ? formatShortDate(tok.lastUsedAt.slice(0, 10))
-                        : 'Never'}
-                    </div>
+                  <div className="flex items-center justify-between text-xs text-slate-500">
+                    <span>
+                      {tok.allowHttpLocalhost
+                        ? 'HTTP Localhost Allowed'
+                        : 'HTTPS / Same-Origin'}
+                    </span>
+                    <span className="text-[11px] font-semibold text-blue-600">
+                      Details →
+                    </span>
                   </div>
-
-                  <div className="flex flex-wrap items-center gap-2 pt-1">
-                    {tok.status === 'active' && (
-                      <>
-                        <button
-                          type="button"
-                          onClick={() => openEditTokenPolicyModal(tok)}
-                          className="inline-flex min-h-[36px] items-center gap-1.5 rounded-md border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
-                        >
-                          <Globe className="h-3.5 w-3.5 text-blue-600" />
-                          <span>HTTP / Origins</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => void handleRevokeToken(tok)}
-                          className="inline-flex min-h-[36px] items-center gap-1.5 rounded-md border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-amber-700 hover:bg-amber-50"
-                        >
-                          <Ban className="h-3.5 w-3.5" />
-                          <span>Revoke</span>
-                        </button>
-                      </>
-                    )}
-
-                    {pendingTokenDeleteId === tok.id ? (
-                      <div className="inline-flex items-center gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => void handleDeleteToken(tok)}
-                          className="min-h-[36px] rounded-md bg-red-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-red-700"
-                        >
-                          Confirm Delete
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setPendingTokenDeleteId(null)}
-                          className="min-h-[36px] rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-600 hover:bg-slate-50"
-                        >
-                          Cancel
-                        </button>
-                      </div>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => setPendingTokenDeleteId(tok.id)}
-                        className="inline-flex h-[36px] w-[36px] items-center justify-center rounded-md border border-slate-200 bg-white text-slate-500 hover:border-red-200 hover:bg-red-50 hover:text-red-600"
-                        aria-label={`Delete API key ${tok.name}`}
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
-                    )}
-                  </div>
-                </div>
+                </button>
               ))}
             </div>
 
@@ -1219,6 +1381,7 @@ export const UsersAccessView: React.FC<UsersAccessViewProps> = ({
             </div>
           </>
         )}
+      </div>
       </div>
 
       {/* Create / Edit User & Permissions Modal */}

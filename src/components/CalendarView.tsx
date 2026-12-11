@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import {
+  ArrowLeft,
   Calendar as CalendarIcon,
   ChevronLeft,
   ChevronRight,
@@ -8,7 +9,9 @@ import {
   Plus,
   RefreshCw,
   Rss,
+  SlidersHorizontal,
   Trash2,
+  X,
 } from 'lucide-react';
 import {
   CustomerVisit,
@@ -18,6 +21,7 @@ import {
   OutlookCalendarEvent,
   OutlookUser,
   Project,
+  ProjectCategory,
   Task,
 } from '../types';
 import {
@@ -30,18 +34,22 @@ import {
   formatTimeRange,
   getTaskPlanDates,
   getTodayISO,
+  groupProjectsByCategory,
   isValidISODate,
   priorityLabel,
   sortMaintenanceProjects,
-  splitAndSortProjects,
   taskStatusLabel,
+  trackLabel,
 } from '../utils/format';
+import { createDefaultProjectCategories } from '../data/seedData';
 import { exportDeadlinesICS } from '../utils/exportReports';
 import { CalendarPublishModal } from './CalendarPublishModal';
 import { useNotifications } from '../utils/notifications';
+import { useBodyScrollLock } from '../utils/useBodyScrollLock';
 
 interface CalendarViewProps {
   projects: Project[];
+  projectCategories?: ProjectCategory[];
   maintenanceProjects?: MaintenanceProject[];
   tasks: Task[];
   visits: CustomerVisit[];
@@ -84,6 +92,7 @@ function toISODate(year: number, monthIndex: number, day: number): string {
 
 export const CalendarView: React.FC<CalendarViewProps> = ({
   projects,
+  projectCategories,
   maintenanceProjects = [],
   tasks,
   visits,
@@ -123,6 +132,14 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
   const today = getTodayISO();
   const [todayYear, todayMonth] = today.split('-').map(Number);
 
+  const categories = useMemo(
+    () =>
+      projectCategories && projectCategories.length > 0
+        ? projectCategories
+        : createDefaultProjectCategories(),
+    [projectCategories]
+  );
+
   const [viewYear, setViewYear] = useState(todayYear);
   const [viewMonth, setViewMonth] = useState(todayMonth - 1); // 0-indexed
   const [selectedDate, setSelectedDate] = useState(today);
@@ -132,6 +149,10 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
   const [showVisits, setShowVisits] = useState(true);
   const [showMeetings, setShowMeetings] = useState(true);
   const [publishModalOpen, setPublishModalOpen] = useState(false);
+  const [mobileFilterModalOpen, setMobileFilterModalOpen] = useState(false);
+  const [mobileShowingDayDetail, setMobileShowingDayDetail] = useState(false);
+
+  useBodyScrollLock(mobileFilterModalOpen);
 
   const projectMap = useMemo(
     () => new Map(projects.map((p) => [p.id, p])),
@@ -145,9 +166,9 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
     () => sortMaintenanceProjects(maintenanceProjects),
     [maintenanceProjects]
   );
-  const groupedProjects = useMemo(
-    () => splitAndSortProjects(projects),
-    [projects]
+  const groupedProjectGroups = useMemo(
+    () => groupProjectsByCategory(projects, categories),
+    [projects, categories]
   );
 
   const filteredTasks = useMemo(() => {
@@ -360,10 +381,35 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
     outlook: [],
   };
 
+  const activeMobileFilterCount = [
+    projectFilter !== 'all',
+    !showPlanned,
+    !showDeadlines,
+    !showVisits,
+    !showMeetings,
+  ].filter(Boolean).length;
+
   return (
     <div className="space-y-6">
+      {mobileShowingDayDetail && (
+        <div className="md:hidden">
+          <button
+            type="button"
+            onClick={() => setMobileShowingDayDetail(false)}
+            className="inline-flex min-h-[38px] items-center gap-1.5 rounded-md border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+          >
+            <ArrowLeft className="h-3.5 w-3.5" />
+            <span>Back to Calendar</span>
+          </button>
+        </div>
+      )}
+
       {/* Header + Google & Outlook Calendar integration toolbar */}
-      <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+      <div
+        className={`${
+          mobileShowingDayDetail ? 'hidden md:flex' : 'flex'
+        } flex-col gap-4 lg:flex-row lg:items-center lg:justify-between`}
+      >
         <div>
           <h1 className="font-display text-2xl font-bold tracking-tight text-slate-900">
             Calendar & Deadline Timeline
@@ -496,8 +542,12 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
       )}
 
       {/* Calendar Controls Bar */}
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between rounded-lg border border-slate-200 bg-white px-3.5 py-3 sm:px-4">
-        <div className="flex items-center justify-between sm:justify-start gap-3">
+      <div
+        className={`${
+          mobileShowingDayDetail ? 'hidden md:flex' : 'flex'
+        } flex-col gap-3 sm:flex-row sm:items-center sm:justify-between rounded-lg border border-slate-200 bg-white px-3.5 py-3 sm:px-4`}
+      >
+        <div className="flex items-center justify-between sm:justify-start gap-2.5">
           <div className="flex items-center gap-1">
             <button
               type="button"
@@ -526,10 +576,27 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
           <h2 className="font-display text-base font-semibold text-slate-900 truncate">
             {monthLabel}
           </h2>
+          <button
+            type="button"
+            onClick={() => setMobileFilterModalOpen(true)}
+            className={`md:hidden inline-flex min-h-[38px] shrink-0 items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-semibold ${
+              activeMobileFilterCount > 0
+                ? 'border-blue-200 bg-blue-50 text-blue-700'
+                : 'border-slate-200 bg-white text-slate-700'
+            }`}
+          >
+            <SlidersHorizontal className="h-3.5 w-3.5" />
+            <span>Filter</span>
+            {activeMobileFilterCount > 0 && (
+              <span className="rounded-full bg-blue-600 px-1.5 py-0.5 font-mono text-[10px] leading-none text-white">
+                {activeMobileFilterCount}
+              </span>
+            )}
+          </button>
         </div>
 
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-2 sm:gap-3">
-          <label className="inline-flex items-center gap-1.5 py-1 sm:py-0 text-xs text-slate-700 cursor-pointer">
+        <div className="hidden md:flex flex-wrap items-center gap-3">
+          <label className="inline-flex items-center gap-1.5 text-xs text-slate-700 cursor-pointer">
             <input
               type="checkbox"
               checked={showPlanned}
@@ -541,11 +608,11 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                   `${checked ? 'Showing' : 'Hid'} planned dates`
                 );
               }}
-              className="h-4 w-4 sm:h-3.5 sm:w-3.5 rounded border-slate-300 text-blue-600 focus:ring-blue-600"
+              className="h-3.5 w-3.5 rounded border-slate-300 text-blue-600 focus:ring-blue-600"
             />
             <span>Plan dates</span>
           </label>
-          <label className="inline-flex items-center gap-1.5 py-1 sm:py-0 text-xs text-slate-700 cursor-pointer">
+          <label className="inline-flex items-center gap-1.5 text-xs text-slate-700 cursor-pointer">
             <input
               type="checkbox"
               checked={showDeadlines}
@@ -557,11 +624,11 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                   `${checked ? 'Showing' : 'Hid'} task deadlines`
                 );
               }}
-              className="h-4 w-4 sm:h-3.5 sm:w-3.5 rounded border-slate-300 text-red-600 focus:ring-red-600"
+              className="h-3.5 w-3.5 rounded border-slate-300 text-red-600 focus:ring-red-600"
             />
             <span>Deadlines</span>
           </label>
-          <label className="inline-flex items-center gap-1.5 py-1 sm:py-0 text-xs text-slate-700 cursor-pointer">
+          <label className="inline-flex items-center gap-1.5 text-xs text-slate-700 cursor-pointer">
             <input
               type="checkbox"
               checked={showVisits}
@@ -573,11 +640,11 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                   `${checked ? 'Showing' : 'Hid'} customer visits`
                 );
               }}
-              className="h-4 w-4 sm:h-3.5 sm:w-3.5 rounded border-slate-300 text-amber-600 focus:ring-amber-600"
+              className="h-3.5 w-3.5 rounded border-slate-300 text-amber-600 focus:ring-amber-600"
             />
             <span>Visits</span>
           </label>
-          <label className="inline-flex items-center gap-1.5 py-1 sm:py-0 text-xs text-slate-700 cursor-pointer">
+          <label className="inline-flex items-center gap-1.5 text-xs text-slate-700 cursor-pointer">
             <input
               type="checkbox"
               checked={showMeetings}
@@ -589,7 +656,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                   `${checked ? 'Showing' : 'Hid'} meetings`
                 );
               }}
-              className="h-4 w-4 sm:h-3.5 sm:w-3.5 rounded border-slate-300 text-indigo-600 focus:ring-indigo-600"
+              className="h-3.5 w-3.5 rounded border-slate-300 text-indigo-600 focus:ring-indigo-600"
             />
             <span>Meetings</span>
           </label>
@@ -611,7 +678,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                       : 'Selected Project'
               );
             }}
-            className="w-full sm:w-auto min-h-[38px] sm:min-h-0 rounded-md border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 focus:border-blue-600 focus:outline-none"
+            className="w-auto rounded-md border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 focus:border-blue-600 focus:outline-none"
             aria-label="Filter calendar by project"
           >
             <option value="all">All Projects</option>
@@ -624,31 +691,26 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                 ))}
               </optgroup>
             )}
-            {groupedProjects.fulltime.length > 0 && (
-              <optgroup label="Full-time Projects">
-                {groupedProjects.fulltime.map((p) => (
+            {groupedProjectGroups.map((group) => (
+              <optgroup key={group.categoryId} label={`${group.label} Projects`}>
+                {group.projects.map((p) => (
                   <option key={p.id} value={p.id}>
                     {p.code} · {p.name}
                   </option>
                 ))}
               </optgroup>
-            )}
-            {groupedProjects.freelance.length > 0 && (
-              <optgroup label="Freelance Projects">
-                {groupedProjects.freelance.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.code} · {p.name}
-                  </option>
-                ))}
-              </optgroup>
-            )}
+            ))}
           </select>
         </div>
       </div>
 
       {/* Month Grid + Selected Day Inspector */}
       <div className="grid grid-cols-1 gap-6 xl:grid-cols-12">
-        <div className="xl:col-span-8 rounded-lg border border-slate-200 bg-white overflow-hidden">
+        <div
+          className={`${
+            mobileShowingDayDetail ? 'hidden md:block' : 'block'
+          } xl:col-span-8 rounded-lg border border-slate-200 bg-white overflow-hidden`}
+        >
           <div className="grid grid-cols-7 border-b border-slate-200 bg-slate-50 text-center text-[11px] font-semibold uppercase tracking-wider text-slate-500">
             {['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map((d) => (
               <div key={d} className="py-2.5">
@@ -685,6 +747,7 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
                   type="button"
                   onClick={() => {
                     setSelectedDate(cell.iso);
+                    setMobileShowingDayDetail(true);
                     notifyFilterChange(
                       'Selected calendar date',
                       `${formatFullDate(cell.iso)} (${combinedCount} ${combinedCount === 1 ? 'item' : 'items'})`
@@ -810,7 +873,11 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
         </div>
 
         {/* Selected Day Details */}
-        <aside className="xl:col-span-4 rounded-lg border border-slate-200 bg-white p-4 sm:p-5 flex flex-col">
+        <aside
+          className={`${
+            mobileShowingDayDetail ? 'flex' : 'hidden md:flex'
+          } xl:col-span-4 rounded-lg border border-slate-200 bg-white p-4 sm:p-5 flex-col`}
+        >
           <div className="flex flex-wrap items-start justify-between gap-2.5 border-b border-slate-200 pb-4">
             <div className="min-w-0">
               <div className="text-xs font-medium text-slate-500">Selected Date</div>
@@ -1314,10 +1381,139 @@ export const CalendarView: React.FC<CalendarViewProps> = ({
         </aside>
       </div>
 
+      {/* Mobile Fullscreen Calendar Filters Modal */}
+      {mobileFilterModalOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-stretch sm:items-center justify-center bg-slate-900/40 p-0 sm:p-4 overflow-hidden md:hidden"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="calendar-filter-modal-title"
+        >
+          <div className="flex h-full w-full flex-col overflow-hidden bg-white sm:h-auto sm:max-h-[90dvh] sm:max-w-md sm:rounded-xl sm:border sm:border-slate-200">
+            <div className="flex shrink-0 items-center justify-between border-b border-slate-200 px-4 py-3.5">
+              <h2
+                id="calendar-filter-modal-title"
+                className="font-display text-base font-semibold text-slate-900"
+              >
+                Calendar Filters
+              </h2>
+              <button
+                type="button"
+                onClick={() => setMobileFilterModalOpen(false)}
+                className="inline-flex h-10 w-10 items-center justify-center rounded-md text-slate-500 hover:bg-slate-100"
+                aria-label="Close calendar filters"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4 space-y-4">
+              <div>
+                <span className="block text-xs font-medium text-slate-700 mb-2">
+                  Visible Calendar Layers
+                </span>
+                <div className="space-y-2">
+                  {[
+                    {
+                      label: 'Plan dates',
+                      checked: showPlanned,
+                      onChange: (checked: boolean) => setShowPlanned(checked),
+                    },
+                    {
+                      label: 'Task deadlines',
+                      checked: showDeadlines,
+                      onChange: (checked: boolean) => setShowDeadlines(checked),
+                    },
+                    {
+                      label: 'Customer visits',
+                      checked: showVisits,
+                      onChange: (checked: boolean) => setShowVisits(checked),
+                    },
+                    {
+                      label: 'Meetings',
+                      checked: showMeetings,
+                      onChange: (checked: boolean) => setShowMeetings(checked),
+                    },
+                  ].map((item) => (
+                    <label
+                      key={item.label}
+                      className="flex min-h-[42px] items-center justify-between rounded-md border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-medium text-slate-800"
+                    >
+                      <span>{item.label}</span>
+                      <input
+                        type="checkbox"
+                        checked={item.checked}
+                        onChange={(e) => item.onChange(e.target.checked)}
+                        className="h-4 w-4 rounded border-slate-300 text-blue-600 focus:ring-blue-600"
+                      />
+                    </label>
+                  ))}
+                </div>
+              </div>
+
+              <label className="block text-xs font-medium text-slate-700">
+                Filter by Project
+                <select
+                  value={projectFilter}
+                  onChange={(e) => setProjectFilter(e.target.value)}
+                  className="mt-1.5 w-full min-h-[42px] rounded-md border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-800 focus:border-blue-600 focus:outline-none"
+                >
+                  <option value="all">All Projects</option>
+                  {sortedMaintenanceProjects.length > 0 && (
+                    <optgroup label="Maintenance Projects">
+                      {sortedMaintenanceProjects.map((m) => (
+                        <option key={m.id} value={m.id}>
+                          {m.code} · {m.name}
+                        </option>
+                      ))}
+                    </optgroup>
+                  )}
+                  {groupedProjectGroups.map((group) => (
+                    <optgroup key={group.categoryId} label={`${group.label} Projects`}>
+                      {group.projects.map((p) => (
+                        <option key={p.id} value={p.id}>
+                          {p.code} · {p.name}
+                        </option>
+                      ))}
+                    </optgroup>
+                  ))}
+                </select>
+              </label>
+            </div>
+
+            <div className="flex shrink-0 items-center gap-2.5 border-t border-slate-200 bg-white px-4 py-3.5">
+              <button
+                type="button"
+                onClick={() => {
+                  setProjectFilter('all');
+                  setShowPlanned(true);
+                  setShowDeadlines(true);
+                  setShowVisits(true);
+                  setShowMeetings(true);
+                  notifyFilterChange('Calendar filters reset', 'Showing all layers & projects');
+                  setMobileFilterModalOpen(false);
+                }}
+                className="flex-1 min-h-[42px] rounded-md border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700"
+              >
+                Reset All
+              </button>
+              <button
+                type="button"
+                onClick={() => setMobileFilterModalOpen(false)}
+                className="flex-1 min-h-[42px] rounded-md bg-blue-600 px-3 py-2 text-xs font-semibold text-white"
+              >
+                Apply Filters
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       <CalendarPublishModal
         isOpen={publishModalOpen}
         onClose={() => setPublishModalOpen(false)}
         projects={projects}
+        projectCategories={categories}
         maintenanceProjects={maintenanceProjects}
         onSessionExpired={onSessionExpired}
       />

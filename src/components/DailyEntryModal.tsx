@@ -5,6 +5,7 @@ import {
   MaintenanceProject,
   Meeting,
   Project,
+  ProjectCategory,
   Task,
   WorkLog,
   WorkLogStatus,
@@ -14,8 +15,8 @@ import {
   formatShortDate,
   getCurrentTimeHHMM,
   getTodayISO,
+  groupProjectsByCategory,
   sortMaintenanceProjects,
-  splitAndSortProjects,
 } from '../utils/format';
 import {
   getPlannedActivitiesForDate,
@@ -38,6 +39,7 @@ interface DailyEntryModalProps {
   editingWorkLog?: WorkLog | null;
   initialDraft?: DailyEntryDraft | null;
   projects: Project[];
+  projectCategories?: ProjectCategory[];
   maintenanceProjects: MaintenanceProject[];
   tasks: Task[];
   meetings: Meeting[];
@@ -53,6 +55,7 @@ export const DailyEntryModal: React.FC<DailyEntryModalProps> = ({
   editingWorkLog = null,
   initialDraft = null,
   projects,
+  projectCategories,
   maintenanceProjects,
   tasks,
   meetings,
@@ -82,8 +85,8 @@ export const DailyEntryModal: React.FC<DailyEntryModalProps> = ({
   );
 
   const groupedProjects = useMemo(
-    () => splitAndSortProjects(projects),
-    [projects]
+    () => groupProjectsByCategory(projects, projectCategories),
+    [projects, projectCategories]
   );
 
   const projectMap = useMemo(
@@ -359,24 +362,15 @@ export const DailyEntryModal: React.FC<DailyEntryModalProps> = ({
                 >
                   <option value="">Standalone Custom Task</option>
                   <option value={MAINTENANCE_OPTION_VALUE}>Maintenance Project</option>
-                  {groupedProjects.fulltime.length > 0 && (
-                    <optgroup label="Full-time Projects">
-                      {groupedProjects.fulltime.map((p) => (
+                  {groupedProjects.map((grp) => (
+                    <optgroup key={grp.categoryId} label={`${grp.label} Projects`}>
+                      {grp.projects.map((p) => (
                         <option key={p.id} value={p.id}>
                           {p.code} · {p.name}
                         </option>
                       ))}
                     </optgroup>
-                  )}
-                  {groupedProjects.freelance.length > 0 && (
-                    <optgroup label="Freelance Projects">
-                      {groupedProjects.freelance.map((p) => (
-                        <option key={p.id} value={p.id}>
-                          {p.code} · {p.name}
-                        </option>
-                      ))}
-                    </optgroup>
-                  )}
+                  ))}
                 </select>
               </label>
             </div>

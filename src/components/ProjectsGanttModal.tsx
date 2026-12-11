@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { CalendarRange, Filter, X } from 'lucide-react';
-import { PriorityLevel, Project, Task, TaskStatus } from '../types';
+import { PriorityLevel, Project, ProjectCategory, Task, TaskStatus } from '../types';
 import { taskStatusLabel, trackLabel } from '../utils/format';
 import { GanttZoomLevel } from '../utils/ganttZoom';
 import { useBodyScrollLock } from '../utils/useBodyScrollLock';
@@ -9,6 +9,7 @@ import { ProjectGanttTimeline } from './ProjectGanttTimeline';
 
 interface ProjectsGanttModalProps {
   project: Project | null;
+  projectCategories?: ProjectCategory[];
   onClose: () => void;
   tasks: Task[];
   onEditTask: (task: Task) => void;
@@ -17,6 +18,7 @@ interface ProjectsGanttModalProps {
 
 export const ProjectsGanttModal: React.FC<ProjectsGanttModalProps> = ({
   project,
+  projectCategories,
   onClose,
   tasks,
   onEditTask,
@@ -86,7 +88,7 @@ export const ProjectsGanttModal: React.FC<ProjectsGanttModalProps> = ({
                 {project.code} · {project.name} Gantt Chart
               </h2>
               <p className="text-xs text-slate-500 truncate">
-                {trackLabel(project.track)} · {project.clientOrDept}. Click any task bar to edit.
+                {trackLabel(project.track, projectCategories)} · {project.clientOrDept}. Click any task bar to edit.
               </p>
             </div>
           </div>
@@ -155,6 +157,7 @@ export const ProjectsGanttModal: React.FC<ProjectsGanttModalProps> = ({
         <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain p-3 sm:p-5">
           <ProjectGanttTimeline
             project={project}
+            projectCategories={projectCategories}
             tasks={projectTasks}
             onEditTask={onEditTask}
             onOpenNewTask={onOpenNewTask}

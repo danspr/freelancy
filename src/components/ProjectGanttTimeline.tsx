@@ -1,6 +1,6 @@
 import React, { useMemo } from 'react';
 import { CalendarClock, Plus } from 'lucide-react';
-import { Project, Task } from '../types';
+import { Project, ProjectCategory, Task } from '../types';
 import {
   addDaysISO,
   compareOptionalDateAsc,
@@ -21,6 +21,7 @@ import {
 
 interface ProjectGanttTimelineProps {
   project: Project;
+  projectCategories?: ProjectCategory[];
   tasks: Task[];
   onEditTask: (task: Task) => void;
   onOpenNewTask?: (projectId: string) => void;
@@ -43,6 +44,7 @@ function getTaskScheduleDates(task: Task): string[] {
 
 export const ProjectGanttTimeline: React.FC<ProjectGanttTimelineProps> = ({
   project,
+  projectCategories,
   tasks,
   onEditTask,
   onOpenNewTask,
@@ -141,7 +143,7 @@ export const ProjectGanttTimeline: React.FC<ProjectGanttTimelineProps> = ({
               />
               <span className="font-mono font-semibold text-slate-700">{project.code}</span>
               <span aria-hidden="true">·</span>
-              <span>{trackLabel(project.track)}</span>
+              <span>{trackLabel(project.track, projectCategories)}</span>
               <span aria-hidden="true">·</span>
               <span>{projectStatusLabel(project.status)}</span>
               <span aria-hidden="true">·</span>

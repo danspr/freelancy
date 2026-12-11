@@ -1,9 +1,12 @@
 import React, { useEffect, useState } from 'react';
 import { User } from 'firebase/auth';
 import {
+  ArrowLeft,
   Bell,
   Calendar,
+  ChevronRight,
   Edit2,
+  FolderKanban,
   KeyRound,
   LogOut,
   Plus,
@@ -20,14 +23,18 @@ import {
   MaintenanceProject,
   NotificationSettings,
   OutlookUser,
+  Project,
+  ProjectCategory,
   WorkspaceSection,
 } from '../types';
 import { changeOwnPassword } from '../services/localAuth';
+import { formatCurrency } from '../utils/format';
+import { useBodyScrollLock } from '../utils/useBodyScrollLock';
+import { useNotifications } from '../utils/notifications';
 import { FormattedNumberInput } from './FormattedNumberInput';
 import { GoogleSignInButton } from './GoogleSignInButton';
 import { MicrosoftSignInButton } from './MicrosoftSignInButton';
 import { PWAInstallButton } from './PWAInstallButton';
-import { useNotifications } from '../utils/notifications';
 
 interface SettingsViewProps {
   currentUser: LocalUser;
@@ -49,6 +56,14 @@ interface SettingsViewProps {
   calendarStatusMessage: string | null;
   settings: NotificationSettings;
   onUpdateSettings: (next: Partial<NotificationSettings>) => void;
+  projectCategories: ProjectCategory[];
+  projects: Project[];
+  onAddProjectCategory: (data: Omit<ProjectCategory, 'id' | 'createdAt'>) => void;
+  onUpdateProjectCategory: (
+    id: string,
+    data: Omit<ProjectCategory, 'id' | 'createdAt'>
+  ) => void;
+  onDeleteProjectCategory: (category: ProjectCategory) => void;
   maintenanceProjects: MaintenanceProject[];
   onAddMaintenanceProject: (
     data: Omit<MaintenanceProject, 'id' | 'createdAt'>
@@ -75,6 +90,21 @@ const SECTION_NAMES: Record<WorkspaceSection, string> = {
   users: 'Access & Users',
 };
 
+const CATEGORY_SWATCHES = [
+  '#2563eb',
+  '#059669',
+  '#d97706',
+  '#7c3aed',
+  '#e11d48',
+  '#0891b2',
+  '#475569',
+];
+
+type MobileDetailItem =
+  | { type: 'category'; id: string }
+  | { type: 'maintenance'; id: string }
+  | null;
+
 export const SettingsView: React.FC<SettingsViewProps> = ({
   currentUser,
   googleUser,
@@ -95,6 +125,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   calendarStatusMessage,
   settings,
   onUpdateSettings,
+  projectCategories,
+  projects,
+  onAddProjectCategory,
+  onUpdateProjectCategory,
+  onDeleteProjectCategory,
   maintenanceProjects,
   onAddMaintenanceProject,
   onUpdateMaintenanceProject,
@@ -135,6 +170,33 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     String(Number(((settings.notificationDurationMs ?? 1500) / 1000).toFixed(1)))
   );
 
+  // Project Category modal state
+  const [catModalOpen, setCatModalOpen] = useState(false);
+  const [editingCatId, setEditingCatId] = useState<string | null>(null);
+  const [catName, setCatName] = useState('');
+  const [catPrefix, setCatPrefix] = useState('');
+  const [catColor, setCatColor] = useState('#2563eb');
+  const [catError, setCatError] = useState('');
+
+  // Maintenance Project modal state
+  const [mntFormOpen, setMntFormOpen] = useState(false);
+  const [editingMntId, setEditingMntId] = useState<string | null>(null);
+  const [mntCode, setMntCode] = useState('');
+  const [mntName, setMntName] = useState('');
+  const [mntClientOrSite, setMntClientOrSite] = useState('');
+  const [mntNotes, setMntNotes] = useState('');
+  const [mntError, setMntError] = useState('');
+
+  // Mobile fullscreen form modals & detail subpage
+  const [defaultsModalOpen, setDefaultsModalOpen] = useState(false);
+  const [rulesModalOpen, setRulesModalOpen] = useState(false);
+  const [passwordModalOpen, setPasswordModalOpen] = useState(false);
+  const [mobileDetail, setMobileDetail] = useState<MobileDetailItem>(null);
+
+  useBodyScrollLock(
+    catModalOpen || mntFormOpen || defaultsModalOpen || rulesModalOpen || passwordModalOpen
+  );
+
   useEffect(() => {
     setDraftProjectBudget(settings.defaultProjectBudget);
   }, [settings.defaultProjectBudget]);
@@ -167,18 +229,69 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
   const isViewer = currentUser.role === 'viewer';
 
-  const [mntFormOpen, setMntFormOpen] = useState(false);
-  const [editingMntId, setEditingMntId] = useState<string | null>(null);
-  const [mntCode, setMntCode] = useState('');
-  const [mntName, setMntName] = useState('');
-  const [mntClientOrSite, setMntClientOrSite] = useState('');
-  const [mntNotes, setMntNotes] = useState('');
-  const [mntError, setMntError] = useState('');
+  const openNewCategoryModal = () => {
+    if (isViewer) return;
+    setEditingCatId(null);
+    setCatName('');
+    setCatPrefix('');
+    setCatColor('#2563eb');
+    setCatError('');
+    setCatModalOpen(true);
+  };
+
+  const openEditCategoryModal = (cat: ProjectCategory) => {
+    if (isViewer) return;
+    setEditingCatId(cat.id);
+    setCatName(cat.name);
+    setCatPrefix(cat.codePrefix);
+    setCatColor(cat.color || '#2563eb');
+    setCatError('');
+    setCatModalOpen(true);
+  };
+
+  const closeCategoryModal = () => {
+    setCatModalOpen(false);
+    setEditingCatId(null);
+    setCatError('');
+  };
+
+  const handleCategorySubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (isViewer) return;
+    const cleanName = catName.trim();
+    if (!cleanName) {
+      setCatError('Category name is required.');
+      return;
+    }
+    const cleanPrefix =
+      catPrefix
+        .trim()
+        .toUpperCase()
+        .replace(/[^A-Z0-9_-]/g, '')
+        .slice(0, 12) ||
+      cleanName
+        .replace(/[^a-zA-Z0-9]/g, '')
+        .slice(0, 3)
+        .toUpperCase() ||
+      'CAT';
+
+    const payload = {
+      name: cleanName,
+      codePrefix: cleanPrefix,
+      color: catColor,
+    };
+    if (editingCatId) {
+      onUpdateProjectCategory(editingCatId, payload);
+    } else {
+      onAddProjectCategory(payload);
+    }
+    closeCategoryModal();
+  };
 
   const openNewMaintenanceForm = () => {
     if (isViewer) return;
     setEditingMntId(null);
-    setMntCode(`MNT-${String(maintenanceProjects.length + 1).padStart(2, '0')}`);
+    setMntCode(`MNT-${String(maintenanceProjects.length + 1).padStart(2, '0')}`.slice(0, 50));
     setMntName('');
     setMntClientOrSite('');
     setMntNotes('');
@@ -189,7 +302,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const openEditMaintenanceForm = (project: MaintenanceProject) => {
     if (isViewer) return;
     setEditingMntId(project.id);
-    setMntCode(project.code);
+    setMntCode(project.code.slice(0, 50));
     setMntName(project.name);
     setMntClientOrSite(project.clientOrSite);
     setMntNotes(project.notes);
@@ -210,9 +323,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       setMntError('Maintenance project name is required.');
       return;
     }
+    const trimmedCode = mntCode.trim().slice(0, 50);
     const payload = {
       code:
-        mntCode.trim() ||
+        trimmedCode ||
         `MNT-${String(maintenanceProjects.length + 1).padStart(2, '0')}`,
       name: mntName.trim(),
       clientOrSite: mntClientOrSite.trim(),
@@ -286,6 +400,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         text: 'Your password has been updated.',
       });
       notifySuccess('Password updated', 'Your local workspace password was changed.');
+      setPasswordModalOpen(false);
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Failed to update password.';
       setPasswordStatus({
@@ -299,295 +414,1371 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     }
   };
 
+  const selectedMobileCategory =
+    mobileDetail?.type === 'category'
+      ? projectCategories.find((c) => c.id === mobileDetail.id) ?? null
+      : null;
+
+  const selectedMobileMaintenance =
+    mobileDetail?.type === 'maintenance'
+      ? maintenanceProjects.find((m) => m.id === mobileDetail.id) ?? null
+      : null;
+
+  const isMobileDetailActive = Boolean(selectedMobileCategory || selectedMobileMaintenance);
+
   return (
     <div className="space-y-6">
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <h1 className="font-display text-2xl font-bold tracking-tight text-slate-900">
-            Settings & Integrations
-          </h1>
-          <p className="mt-1 text-sm text-slate-600">
-            Connect Google Calendar or Microsoft Outlook email & calendar, manage sync rules, and update your local account security.
-          </p>
-        </div>
+      {/* Mobile Detail Subpage */}
+      {isMobileDetailActive && (
+        <div className="md:hidden space-y-4">
+          <button
+            type="button"
+            onClick={() => setMobileDetail(null)}
+            className="inline-flex min-h-[38px] items-center gap-1.5 rounded-md border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+          >
+            <ArrowLeft className="h-3.5 w-3.5" />
+            <span>Back to Settings</span>
+          </button>
 
-        <button
-          type="button"
-          onClick={onLogout}
-          className="inline-flex min-h-[42px] sm:min-h-0 w-full sm:w-auto items-center justify-center gap-2 self-start sm:self-auto rounded-md border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
-        >
-          <LogOut className="h-3.5 w-3.5 text-slate-500" />
-          <span>Sign Out (@{currentUser.username})</span>
-        </button>
-      </div>
-
-      <PWAInstallButton variant="card" />
-
-      {settings.externalCalendarSyncEnabled && calendarStatusMessage && (
-        <div className="rounded-lg border border-blue-200 bg-blue-50 px-4 py-3 text-xs font-medium text-blue-900">
-          <div>{calendarStatusMessage}</div>
-          {!outlookConfigured &&
-            calendarStatusMessage.toLowerCase().includes('outlook') && (
-              <div className="mt-1.5 font-mono text-[11px] text-blue-800 break-all">
-                Callback URL: {outlookRedirectUri}
+          {selectedMobileCategory && (
+            <div className="rounded-lg border border-slate-200 bg-white p-4 space-y-4">
+              <div className="flex items-start gap-3">
+                <span
+                  className="mt-1 h-4 w-4 rounded shrink-0 border border-slate-200"
+                  style={{ backgroundColor: selectedMobileCategory.color || '#2563eb' }}
+                />
+                <div className="min-w-0 flex-1">
+                  <div className="text-xs font-mono font-semibold text-slate-500">
+                    Prefix: {selectedMobileCategory.codePrefix}
+                  </div>
+                  <h2 className="mt-0.5 font-display text-lg font-bold text-slate-900">
+                    {selectedMobileCategory.name}
+                  </h2>
+                </div>
               </div>
-            )}
+
+              <div className="rounded-md border border-slate-200 bg-slate-50 p-3 space-y-2 text-xs">
+                <div className="flex items-center justify-between">
+                  <span className="text-slate-500">Linked Projects</span>
+                  <span className="font-mono font-semibold text-slate-900">
+                    {projects.filter((p) => p.track === selectedMobileCategory.id).length}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between">
+                  <span className="text-slate-500">Badge Color</span>
+                  <span className="font-mono text-slate-700">
+                    {selectedMobileCategory.color}
+                  </span>
+                </div>
+              </div>
+
+              {!isViewer && (
+                <div className="grid grid-cols-2 gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => openEditCategoryModal(selectedMobileCategory)}
+                    className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-md border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                  >
+                    <Edit2 className="h-3.5 w-3.5" />
+                    <span>Edit</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={projectCategories.length <= 1}
+                    onClick={() => {
+                      onDeleteProjectCategory(selectedMobileCategory);
+                      setMobileDetail(null);
+                    }}
+                    className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-md border border-red-200 bg-white px-3 py-2 text-xs font-semibold text-red-700 hover:bg-red-50 disabled:opacity-40"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    <span>Delete</span>
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+
+          {selectedMobileMaintenance && (
+            <div className="rounded-lg border border-slate-200 bg-white p-4 space-y-4">
+              <div>
+                <span className="inline-block rounded border border-amber-200 bg-amber-50 px-2 py-0.5 font-mono text-xs font-semibold text-amber-800">
+                  {selectedMobileMaintenance.code}
+                </span>
+                <h2 className="mt-1.5 font-display text-lg font-bold text-slate-900 break-words">
+                  {selectedMobileMaintenance.name}
+                </h2>
+                {selectedMobileMaintenance.clientOrSite && (
+                  <p className="mt-0.5 text-xs text-slate-600">
+                    Client / Site: {selectedMobileMaintenance.clientOrSite}
+                  </p>
+                )}
+              </div>
+
+              {selectedMobileMaintenance.notes && (
+                <div className="rounded-md border border-slate-200 bg-slate-50 p-3 text-xs text-slate-700 leading-relaxed">
+                  {selectedMobileMaintenance.notes}
+                </div>
+              )}
+
+              {!isViewer && (
+                <div className="grid grid-cols-2 gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => openEditMaintenanceForm(selectedMobileMaintenance)}
+                    className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-md border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                  >
+                    <Edit2 className="h-3.5 w-3.5" />
+                    <span>Edit</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onDeleteMaintenanceProject(selectedMobileMaintenance);
+                      setMobileDetail(null);
+                    }}
+                    className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-md border border-red-200 bg-white px-3 py-2 text-xs font-semibold text-red-700 hover:bg-red-50"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    <span>Delete</span>
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
         </div>
       )}
 
-      {/* Calendar & Email Account Connections */}
-      <section className="rounded-lg border border-slate-200 bg-white">
-        <div className="border-b border-slate-200 px-4 py-4 sm:px-6 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <div className="flex items-start sm:items-center gap-2.5">
-            <Calendar className="h-4 w-4 text-slate-500 shrink-0 mt-0.5 sm:mt-0" />
-            <div>
-              <h2 className="font-display text-base font-semibold text-slate-900">
-                External Calendar Sync
-              </h2>
-              <p className="text-xs text-slate-500">
-                {settings.externalCalendarSyncEnabled
-                  ? 'Connect Google Calendar or Outlook email to sync deadlines and customer visits.'
-                  : 'External calendar sync is disabled. All Google and Outlook controls are hidden across the workspace.'}
-              </p>
-            </div>
+      {/* Main Settings Content (hidden on mobile when viewing mobile detail subpage) */}
+      <div className={isMobileDetailActive ? 'hidden md:block space-y-6' : 'space-y-6'}>
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <h1 className="font-display text-2xl font-bold tracking-tight text-slate-900">
+              Settings & Integrations
+            </h1>
+            <p className="mt-1 text-sm text-slate-600">
+              Manage project categories, calendar sync, workspace defaults, and account security.
+            </p>
           </div>
 
           <button
             type="button"
-            disabled={isViewer}
-            onClick={() =>
-              onUpdateSettings({
-                externalCalendarSyncEnabled: !settings.externalCalendarSyncEnabled,
-              })
-            }
-            className={`inline-flex min-h-[40px] sm:min-h-0 items-center justify-center gap-2 self-start sm:self-auto rounded-md border px-3.5 py-2 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 disabled:opacity-50 ${
-              settings.externalCalendarSyncEnabled
-                ? 'border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
-                : 'border-slate-200 bg-slate-100 text-slate-700 hover:bg-slate-200'
-            }`}
-            aria-pressed={settings.externalCalendarSyncEnabled}
+            onClick={onLogout}
+            className="inline-flex min-h-[42px] sm:min-h-0 w-full sm:w-auto items-center justify-center gap-2 self-start sm:self-auto rounded-md border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
           >
-            <span>
-              {settings.externalCalendarSyncEnabled
-                ? 'External Sync: Enabled'
-                : 'External Sync: Disabled'}
-            </span>
+            <LogOut className="h-3.5 w-3.5 text-slate-500" />
+            <span>Sign Out (@{currentUser.username})</span>
           </button>
         </div>
 
-        {settings.externalCalendarSyncEnabled ? (
-          <div className="divide-y divide-slate-200">
-          {/* Google Calendar */}
-          <div className="p-4 sm:p-6 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-            <div className="space-y-1 min-w-0">
-              <div className="text-sm font-semibold text-slate-900">
-                Google Calendar
-              </div>
-              <div className="text-xs text-slate-600">
-                {googleConnected && googleUser ? (
-                  <>
-                    Connected as{' '}
-                    <span className="font-medium text-slate-900">
-                      {googleUser.email || googleUser.displayName || 'Google Account'}
-                    </span>
-                    <span className="mx-1.5 text-slate-300">·</span>
-                    <span className="text-emerald-700 font-medium">Sync ready</span>
-                  </>
-                ) : (
-                  'Not connected · Sign in to push task deadlines and customer visits to Google Calendar.'
-                )}
+        <PWAInstallButton variant="card" />
+
+        {settings.externalCalendarSyncEnabled && calendarStatusMessage && (
+          <div className="rounded-lg border border-blue-200 bg-blue-50 px-4 py-3 text-xs font-medium text-blue-900">
+            <div>{calendarStatusMessage}</div>
+            {!outlookConfigured &&
+              calendarStatusMessage.toLowerCase().includes('outlook') && (
+                <div className="mt-1.5 font-mono text-[11px] text-blue-800 break-all">
+                  Callback URL: {outlookRedirectUri}
+                </div>
+              )}
+          </div>
+        )}
+
+        {/* Project Categories Management */}
+        <section
+          id="project-categories"
+          className="rounded-lg border border-slate-200 bg-white"
+        >
+          <div className="border-b border-slate-200 px-4 py-4 sm:px-6 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex items-start sm:items-center gap-2.5">
+              <FolderKanban className="h-4 w-4 text-blue-600 shrink-0 mt-0.5 sm:mt-0" />
+              <div>
+                <h2 className="font-display text-base font-semibold text-slate-900">
+                  Project Categories ({projectCategories.length})
+                </h2>
+                <p className="text-xs text-slate-500">
+                  Define project tracks such as Full-time, Freelance, Retainer, or Internal R&D.
+                </p>
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-              {googleConnected ? (
-                <>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      notifyInfo('Refreshing Google Calendar...');
-                      onRefreshGoogleEvents();
-                    }}
-                    disabled={isSyncingCalendar}
-                    className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap"
-                  >
-                    <RefreshCw
-                      className={`h-3.5 w-3.5 ${isSyncingCalendar ? 'animate-spin' : ''}`}
-                    />
-                    <span>Refresh Google</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={onGoogleSignOut}
-                    className="inline-flex items-center gap-1.5 rounded-md border border-red-200 bg-white px-3 py-2 text-xs font-medium text-red-700 hover:bg-red-50 whitespace-nowrap"
-                  >
-                    <LogOut className="h-3.5 w-3.5" />
-                    <span>Disconnect</span>
-                  </button>
-                </>
-              ) : (
-                <GoogleSignInButton
-                  onClick={onGoogleSignIn}
-                  disabled={isGoogleLoggingIn || isViewer}
-                  label={isGoogleLoggingIn ? 'Connecting...' : 'Sign in with Google'}
-                />
-              )}
-            </div>
+            {!isViewer && (
+              <button
+                type="button"
+                onClick={openNewCategoryModal}
+                className="inline-flex min-h-[38px] sm:min-h-0 items-center justify-center gap-1.5 self-start sm:self-auto rounded-md bg-blue-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-blue-700 whitespace-nowrap shrink-0"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                <span>Add Category</span>
+              </button>
+            )}
           </div>
 
-          {/* Microsoft Outlook */}
-          <div className="p-4 sm:p-6 space-y-3">
-            <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-              <div className="space-y-1 min-w-0">
-                <div className="text-sm font-semibold text-slate-900">
-                  Microsoft Outlook Email & Calendar
+          <div className="divide-y divide-slate-200">
+            {projectCategories.map((cat) => {
+              const linkedCount = projects.filter((p) => p.track === cat.id).length;
+              return (
+                <div key={cat.id}>
+                  {/* Mobile list row (taps into detail subpage) */}
+                  <button
+                    type="button"
+                    onClick={() => setMobileDetail({ type: 'category', id: cat.id })}
+                    className="md:hidden w-full px-4 py-3.5 text-left flex items-center justify-between gap-3 hover:bg-slate-50"
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <span
+                        className="h-3 w-3 rounded-sm shrink-0"
+                        style={{ backgroundColor: cat.color || '#2563eb' }}
+                      />
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2">
+                          <span className="text-sm font-semibold text-slate-900 truncate">
+                            {cat.name}
+                          </span>
+                          <span className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-slate-700">
+                            {cat.codePrefix}
+                          </span>
+                        </div>
+                        <div className="mt-0.5 text-xs text-slate-500">
+                          {linkedCount} {linkedCount === 1 ? 'project' : 'projects'}
+                        </div>
+                      </div>
+                    </div>
+                    <ChevronRight className="h-4 w-4 text-slate-400 shrink-0" />
+                  </button>
+
+                  {/* Desktop row */}
+                  <div className="hidden md:flex px-6 py-3.5 items-center justify-between gap-4">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <span
+                        className="h-3 w-3 rounded-sm shrink-0"
+                        style={{ backgroundColor: cat.color || '#2563eb' }}
+                      />
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2">
+                          <span className="text-sm font-semibold text-slate-900">
+                            {cat.name}
+                          </span>
+                          <span className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-slate-700">
+                            {cat.codePrefix}
+                          </span>
+                        </div>
+                        <div className="text-xs text-slate-500">
+                          {linkedCount} {linkedCount === 1 ? 'linked project' : 'linked projects'}
+                        </div>
+                      </div>
+                    </div>
+
+                    {!isViewer && (
+                      <div className="flex items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => openEditCategoryModal(cat)}
+                          className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                        >
+                          <Edit2 className="h-3 w-3" />
+                          <span>Edit</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={projectCategories.length <= 1}
+                          onClick={() => onDeleteProjectCategory(cat)}
+                          className="inline-flex items-center gap-1 rounded-md border border-red-200 bg-white px-2.5 py-1.5 text-xs font-medium text-red-700 hover:bg-red-50 disabled:opacity-40"
+                        >
+                          <Trash2 className="h-3 w-3" />
+                          <span>Delete</span>
+                        </button>
+                      </div>
+                    )}
+                  </div>
                 </div>
-                <div className="text-xs text-slate-600">
-                  {outlookConnected && outlookUser ? (
+              );
+            })}
+          </div>
+        </section>
+
+        {/* Calendar & Email Account Connections */}
+        <section className="rounded-lg border border-slate-200 bg-white">
+          <div className="border-b border-slate-200 px-4 py-4 sm:px-6 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex items-start sm:items-center gap-2.5">
+              <Calendar className="h-4 w-4 text-slate-500 shrink-0 mt-0.5 sm:mt-0" />
+              <div>
+                <h2 className="font-display text-base font-semibold text-slate-900">
+                  External Calendar Sync
+                </h2>
+                <p className="text-xs text-slate-500">
+                  {settings.externalCalendarSyncEnabled
+                    ? 'Connect Google Calendar or Outlook email to sync deadlines and customer visits.'
+                    : 'External calendar sync is disabled. All Google and Outlook controls are hidden across the workspace.'}
+                </p>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              disabled={isViewer}
+              onClick={() =>
+                onUpdateSettings({
+                  externalCalendarSyncEnabled: !settings.externalCalendarSyncEnabled,
+                })
+              }
+              className={`inline-flex min-h-[40px] sm:min-h-0 items-center justify-center gap-2 self-start sm:self-auto rounded-md border px-3.5 py-2 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 disabled:opacity-50 ${
+                settings.externalCalendarSyncEnabled
+                  ? 'border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
+                  : 'border-slate-200 bg-slate-100 text-slate-700 hover:bg-slate-200'
+              }`}
+              aria-pressed={settings.externalCalendarSyncEnabled}
+            >
+              <span>
+                {settings.externalCalendarSyncEnabled
+                  ? 'External Sync: Enabled'
+                  : 'External Sync: Disabled'}
+              </span>
+            </button>
+          </div>
+
+          {settings.externalCalendarSyncEnabled ? (
+            <div className="divide-y divide-slate-200">
+              {/* Google Calendar */}
+              <div className="p-4 sm:p-6 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+                <div className="space-y-1 min-w-0">
+                  <div className="text-sm font-semibold text-slate-900">
+                    Google Calendar
+                  </div>
+                  <div className="text-xs text-slate-600">
+                    {googleConnected && googleUser ? (
+                      <>
+                        Connected as{' '}
+                        <span className="font-medium text-slate-900">
+                          {googleUser.email || googleUser.displayName || 'Google Account'}
+                        </span>
+                        <span className="mx-1.5 text-slate-300">·</span>
+                        <span className="text-emerald-700 font-medium">Sync ready</span>
+                      </>
+                    ) : (
+                      'Not connected · Sign in to push task deadlines and customer visits to Google Calendar.'
+                    )}
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+                  {googleConnected ? (
                     <>
-                      Connected as{' '}
-                      <span className="font-medium text-slate-900">
-                        {outlookUser.email || outlookUser.displayName}
-                      </span>
-                      <span className="mx-1.5 text-slate-300">·</span>
-                      <span className="text-emerald-700 font-medium">Sync ready</span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          notifyInfo('Refreshing Google Calendar...');
+                          onRefreshGoogleEvents();
+                        }}
+                        disabled={isSyncingCalendar}
+                        className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap"
+                      >
+                        <RefreshCw
+                          className={`h-3.5 w-3.5 ${isSyncingCalendar ? 'animate-spin' : ''}`}
+                        />
+                        <span>Refresh Google</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={onGoogleSignOut}
+                        className="inline-flex items-center gap-1.5 rounded-md border border-red-200 bg-white px-3 py-2 text-xs font-medium text-red-700 hover:bg-red-50 whitespace-nowrap"
+                      >
+                        <LogOut className="h-3.5 w-3.5" />
+                        <span>Disconnect</span>
+                      </button>
                     </>
                   ) : (
-                    'Not connected · Sign in with your Microsoft Outlook email to sync calendar events.'
+                    <GoogleSignInButton
+                      onClick={onGoogleSignIn}
+                      disabled={isGoogleLoggingIn || isViewer}
+                      label={isGoogleLoggingIn ? 'Connecting...' : 'Sign in with Google'}
+                    />
                   )}
                 </div>
               </div>
 
-              <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-                {outlookConnected ? (
-                  <>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        notifyInfo('Refreshing Outlook Calendar...');
-                        onRefreshOutlookEvents();
-                      }}
-                      disabled={isSyncingCalendar}
-                      className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap"
-                    >
-                      <RefreshCw
-                        className={`h-3.5 w-3.5 ${isSyncingCalendar ? 'animate-spin' : ''}`}
+              {/* Microsoft Outlook */}
+              <div className="p-4 sm:p-6 space-y-3">
+                <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+                  <div className="space-y-1 min-w-0">
+                    <div className="text-sm font-semibold text-slate-900">
+                      Microsoft Outlook Email & Calendar
+                    </div>
+                    <div className="text-xs text-slate-600">
+                      {outlookConnected && outlookUser ? (
+                        <>
+                          Connected as{' '}
+                          <span className="font-medium text-slate-900">
+                            {outlookUser.email || outlookUser.displayName}
+                          </span>
+                          <span className="mx-1.5 text-slate-300">·</span>
+                          <span className="text-emerald-700 font-medium">Sync ready</span>
+                        </>
+                      ) : (
+                        'Not connected · Sign in with your Microsoft Outlook email to sync calendar events.'
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+                    {outlookConnected ? (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            notifyInfo('Refreshing Outlook Calendar...');
+                            onRefreshOutlookEvents();
+                          }}
+                          disabled={isSyncingCalendar}
+                          className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap"
+                        >
+                          <RefreshCw
+                            className={`h-3.5 w-3.5 ${isSyncingCalendar ? 'animate-spin' : ''}`}
+                          />
+                          <span>Refresh Outlook</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={onOutlookSignOut}
+                          className="inline-flex items-center gap-1.5 rounded-md border border-red-200 bg-white px-3 py-2 text-xs font-medium text-red-700 hover:bg-red-50 whitespace-nowrap"
+                        >
+                          <LogOut className="h-3.5 w-3.5" />
+                          <span>Disconnect</span>
+                        </button>
+                      </>
+                    ) : (
+                      <MicrosoftSignInButton
+                        onClick={onOutlookSignIn}
+                        disabled={isOutlookLoggingIn || isViewer}
+                        label={
+                          isOutlookLoggingIn ? 'Connecting...' : 'Sign in with Outlook'
+                        }
                       />
-                      <span>Refresh Outlook</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={onOutlookSignOut}
-                      className="inline-flex items-center gap-1.5 rounded-md border border-red-200 bg-white px-3 py-2 text-xs font-medium text-red-700 hover:bg-red-50 whitespace-nowrap"
-                    >
-                      <LogOut className="h-3.5 w-3.5" />
-                      <span>Disconnect</span>
-                    </button>
-                  </>
-                ) : (
-                  <MicrosoftSignInButton
-                    onClick={onOutlookSignIn}
-                    disabled={isOutlookLoggingIn || isViewer}
-                    label={
-                      isOutlookLoggingIn ? 'Connecting...' : 'Sign in with Outlook'
-                    }
-                  />
+                    )}
+                  </div>
+                </div>
+
+                {!outlookConfigured && (
+                  <div className="rounded-md border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs text-slate-600">
+                    <span className="font-medium text-slate-800">
+                      Outlook OAuth Configuration:
+                    </span>{' '}
+                    Set <code className="font-mono text-slate-900">OUTLOOK_CLIENT_ID</code>{' '}
+                    and <code className="font-mono text-slate-900">OUTLOOK_CLIENT_SECRET</code>{' '}
+                    in Secrets and register callback{' '}
+                    <span className="font-mono text-[11px] text-slate-800 break-all">
+                      {outlookRedirectUri}
+                    </span>
+                  </div>
                 )}
               </div>
             </div>
-
-            {!outlookConfigured && (
-              <div className="rounded-md border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs text-slate-600">
-                <span className="font-medium text-slate-800">
-                  Outlook OAuth Configuration:
-                </span>{' '}
-                Set <code className="font-mono text-slate-900">OUTLOOK_CLIENT_ID</code>{' '}
-                and <code className="font-mono text-slate-900">OUTLOOK_CLIENT_SECRET</code>{' '}
-                in Secrets and register callback{' '}
-                <span className="font-mono text-[11px] text-slate-800 break-all">
-                  {outlookRedirectUri}
-                </span>
-              </div>
-            )}
-          </div>
-        </div>
-        ) : (
-          <div className="px-6 py-5 text-xs text-slate-600">
-            External calendar integrations are turned off. Enable the toggle above whenever you want to connect or sync tasks and visits with external calendars.
-          </div>
-        )}
-      </section>
-
-      {/* Maintenance Projects Management */}
-      <section
-        id="maintenance-projects"
-        className="rounded-lg border border-slate-200 bg-white"
-      >
-        <div className="border-b border-slate-200 px-4 py-4 sm:px-6 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <div className="flex items-start sm:items-center gap-2.5">
-            <Wrench className="h-4 w-4 text-amber-600 shrink-0 mt-0.5 sm:mt-0" />
-            <div>
-              <h2 className="font-display text-base font-semibold text-slate-900">
-                Maintenance Projects
-              </h2>
-              <p className="text-xs text-slate-500">
-                Keep infrequent maintenance work separate from regular projects. Selectable under &ldquo;Maintenance Project&rdquo; in tasks and daily logs.
-              </p>
+          ) : (
+            <div className="px-6 py-5 text-xs text-slate-600">
+              External calendar integrations are turned off. Enable the toggle above whenever you want to connect or sync tasks and visits with external calendars.
             </div>
-          </div>
+          )}
+        </section>
 
-          <button
-            type="button"
-            disabled={isViewer}
-            onClick={() =>
-              mntFormOpen && !editingMntId
-                ? closeMaintenanceForm()
-                : openNewMaintenanceForm()
-            }
-            className="inline-flex min-h-[38px] sm:min-h-0 items-center justify-center gap-1.5 self-start sm:self-auto rounded-md bg-slate-900 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50 whitespace-nowrap shrink-0"
-          >
-            <Plus className="h-3.5 w-3.5" />
-            <span>Add Maintenance Project</span>
-          </button>
-        </div>
+        {/* Maintenance Projects Management */}
+        <section
+          id="maintenance-projects"
+          className="rounded-lg border border-slate-200 bg-white"
+        >
+          <div className="border-b border-slate-200 px-4 py-4 sm:px-6 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex items-start sm:items-center gap-2.5">
+              <Wrench className="h-4 w-4 text-amber-600 shrink-0 mt-0.5 sm:mt-0" />
+              <div>
+                <h2 className="font-display text-base font-semibold text-slate-900">
+                  Maintenance Projects
+                </h2>
+                <p className="text-xs text-slate-500">
+                  Keep infrequent maintenance work separate from regular projects. Selectable under &ldquo;Maintenance Project&rdquo; in tasks and daily logs.
+                </p>
+              </div>
+            </div>
 
-        {mntFormOpen && !isViewer && (
-          <form
-            onSubmit={handleMaintenanceSubmit}
-            className="border-b border-slate-200 bg-amber-50/40 px-4 py-4 sm:px-6 space-y-3"
-          >
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-semibold uppercase tracking-wider text-amber-900">
-                {editingMntId ? 'Edit Maintenance Project' : 'New Maintenance Project'}
-              </span>
+            {!isViewer && (
               <button
                 type="button"
-                onClick={closeMaintenanceForm}
-                className="rounded p-1 text-slate-500 hover:bg-white hover:text-slate-800"
-                aria-label="Close maintenance project form"
+                onClick={openNewMaintenanceForm}
+                className="inline-flex min-h-[38px] sm:min-h-0 items-center justify-center gap-1.5 self-start sm:self-auto rounded-md bg-slate-900 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 whitespace-nowrap shrink-0"
               >
-                <X className="h-4 w-4" />
+                <Plus className="h-3.5 w-3.5" />
+                <span>Add Maintenance Project</span>
+              </button>
+            )}
+          </div>
+
+          {maintenanceProjects.length === 0 ? (
+            <div className="px-6 py-6 text-center text-xs text-slate-500">
+              No maintenance projects configured yet. Add one above so seldom maintenance work stays separate from active regular projects.
+            </div>
+          ) : (
+            <div className="divide-y divide-slate-200">
+              {maintenanceProjects.map((mnt) => (
+                <div key={mnt.id}>
+                  {/* Mobile list row */}
+                  <button
+                    type="button"
+                    onClick={() => setMobileDetail({ type: 'maintenance', id: mnt.id })}
+                    className="md:hidden w-full px-4 py-3.5 text-left flex items-center justify-between gap-3 hover:bg-slate-50"
+                  >
+                    <div className="min-w-0 space-y-0.5">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="rounded border border-amber-200 bg-amber-50 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-amber-800">
+                          {mnt.code}
+                        </span>
+                        <span className="text-sm font-semibold text-slate-900 truncate">
+                          {mnt.name}
+                        </span>
+                      </div>
+                      {mnt.clientOrSite && (
+                        <div className="text-xs text-slate-500 truncate">
+                          {mnt.clientOrSite}
+                        </div>
+                      )}
+                    </div>
+                    <ChevronRight className="h-4 w-4 text-slate-400 shrink-0" />
+                  </button>
+
+                  {/* Desktop row */}
+                  <div className="hidden md:flex px-6 py-3.5 items-center justify-between gap-4">
+                    <div className="min-w-0 space-y-0.5">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="rounded border border-amber-200 bg-amber-50 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-amber-800">
+                          {mnt.code}
+                        </span>
+                        <span className="text-sm font-semibold text-slate-900 break-words">
+                          {mnt.name}
+                        </span>
+                        {mnt.clientOrSite && (
+                          <span className="text-xs text-slate-500">
+                            · {mnt.clientOrSite}
+                          </span>
+                        )}
+                      </div>
+                      {mnt.notes && (
+                        <p className="text-xs text-slate-500 leading-relaxed">
+                          {mnt.notes}
+                        </p>
+                      )}
+                    </div>
+
+                    {!isViewer && (
+                      <div className="flex items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => openEditMaintenanceForm(mnt)}
+                          className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                        >
+                          <Edit2 className="h-3 w-3" />
+                          <span>Edit</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onDeleteMaintenanceProject(mnt)}
+                          className="inline-flex items-center gap-1 rounded-md border border-red-200 bg-white px-2.5 py-1.5 text-xs font-medium text-red-700 hover:bg-red-50"
+                        >
+                          <Trash2 className="h-3 w-3" />
+                          <span>Delete</span>
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+
+        {/* Mobile summary card for Default Cost & Budget Setup */}
+        <section className="md:hidden rounded-lg border border-slate-200 bg-white">
+          <div className="border-b border-slate-200 px-4 py-3.5 flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Wallet className="h-4 w-4 text-slate-500" />
+              <h2 className="font-display text-base font-semibold text-slate-900">
+                Default Cost & Budget Setup
+              </h2>
+            </div>
+            {!isViewer && (
+              <button
+                type="button"
+                onClick={() => setDefaultsModalOpen(true)}
+                className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+              >
+                <Edit2 className="h-3 w-3" />
+                <span>Edit</span>
+              </button>
+            )}
+          </div>
+          <div className="divide-y divide-slate-200 text-xs">
+            <div className="px-4 py-2.5 flex items-center justify-between">
+              <span className="text-slate-500">Default Project Budget</span>
+              <span className="font-mono font-semibold text-slate-900 tabular-nums">
+                {formatCurrency(settings.defaultProjectBudget)}
+              </span>
+            </div>
+            <div className="px-4 py-2.5 flex items-center justify-between">
+              <span className="text-slate-500">Default Expense Amount</span>
+              <span className="font-mono font-semibold text-slate-900 tabular-nums">
+                {formatCurrency(settings.defaultExpenseAmount)}
+              </span>
+            </div>
+            <div className="px-4 py-2.5 flex items-center justify-between">
+              <span className="text-slate-500">Car Gas / Oil Cost</span>
+              <span className="font-mono font-semibold text-slate-900 tabular-nums">
+                {formatCurrency(settings.defaultVisitCarGasCost)}
+              </span>
+            </div>
+            <div className="px-4 py-2.5 flex items-center justify-between">
+              <span className="text-slate-500">Motorcycle Gas / Oil Cost</span>
+              <span className="font-mono font-semibold text-slate-900 tabular-nums">
+                {formatCurrency(settings.defaultVisitMotorcycleGasCost)}
+              </span>
+            </div>
+            <div className="px-4 py-2.5 flex items-center justify-between">
+              <span className="text-slate-500">Default Visit Toll Cost</span>
+              <span className="font-mono font-semibold text-slate-900 tabular-nums">
+                {formatCurrency(settings.defaultVisitTollCost)}
+              </span>
+            </div>
+          </div>
+        </section>
+
+        {/* Desktop Default Cost & Budget Setup */}
+        <section className="hidden md:block rounded-lg border border-slate-200 bg-white">
+          <div className="border-b border-slate-200 px-6 py-4 flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5">
+              <Wallet className="h-4 w-4 text-slate-500 shrink-0" />
+              <div>
+                <h2 className="font-display text-base font-semibold text-slate-900">
+                  Default Cost & Budget Setup
+                </h2>
+                <p className="text-xs text-slate-500">
+                  Pre-filled cost defaults when creating new projects, logging expenses, or scheduling customer visits.
+                </p>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              disabled={isViewer}
+              onClick={handleResetCostDefaults}
+              className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap shrink-0"
+            >
+              <RotateCcw className="h-3.5 w-3.5 text-slate-500" />
+              <span>Reset Defaults</span>
+            </button>
+          </div>
+
+          <div className="p-6 grid grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-4">
+            <label className="block text-xs text-slate-700">
+              <span className="font-medium">Default Project Budget</span>
+              <div className="mt-1.5">
+                <FormattedNumberInput
+                  min={0}
+                  value={draftProjectBudget}
+                  disabled={isViewer}
+                  onChange={(val) => {
+                    setDraftProjectBudget(val);
+                    if (val !== '') {
+                      onUpdateSettings({ defaultProjectBudget: val });
+                    }
+                  }}
+                  onBlur={() => {
+                    if (draftProjectBudget === '') {
+                      setDraftProjectBudget(0);
+                      onUpdateSettings({ defaultProjectBudget: 0 });
+                    }
+                  }}
+                  placeholder="10.000.000"
+                  aria-label="Default project budget"
+                />
+              </div>
+              <span className="mt-1.5 block text-[11px] text-slate-500">
+                Applied to new projects.
+              </span>
+            </label>
+
+            <label className="block text-xs text-slate-700">
+              <span className="font-medium">Default Expense Amount</span>
+              <div className="mt-1.5">
+                <FormattedNumberInput
+                  min={0}
+                  value={draftExpenseAmount}
+                  disabled={isViewer}
+                  onChange={(val) => {
+                    setDraftExpenseAmount(val);
+                    if (val !== '') {
+                      onUpdateSettings({ defaultExpenseAmount: val });
+                    }
+                  }}
+                  onBlur={() => {
+                    if (draftExpenseAmount === '') {
+                      setDraftExpenseAmount(0);
+                      onUpdateSettings({ defaultExpenseAmount: 0 });
+                    }
+                  }}
+                  placeholder="0"
+                  aria-label="Default expense amount"
+                />
+              </div>
+              <span className="mt-1.5 block text-[11px] text-slate-500">
+                Set 0 to leave new expense amounts blank.
+              </span>
+            </label>
+
+            <label className="block text-xs text-slate-700">
+              <span className="font-medium">Car Gas / Oil Cost</span>
+              <div className="mt-1.5">
+                <FormattedNumberInput
+                  min={0}
+                  value={draftVisitCarGasCost}
+                  disabled={isViewer}
+                  onChange={(val) => {
+                    setDraftVisitCarGasCost(val);
+                    if (val !== '') {
+                      onUpdateSettings({ defaultVisitCarGasCost: val });
+                    }
+                  }}
+                  onBlur={() => {
+                    if (draftVisitCarGasCost === '') {
+                      setDraftVisitCarGasCost(0);
+                      onUpdateSettings({ defaultVisitCarGasCost: 0 });
+                    }
+                  }}
+                  placeholder="50.000"
+                  aria-label="Default car gas or oil cost"
+                />
+              </div>
+              <span className="mt-1.5 block text-[11px] text-slate-500">
+                Pre-filled when Car is selected.
+              </span>
+            </label>
+
+            <label className="block text-xs text-slate-700">
+              <span className="font-medium">Motorcycle Gas / Oil Cost</span>
+              <div className="mt-1.5">
+                <FormattedNumberInput
+                  min={0}
+                  value={draftVisitMotorcycleGasCost}
+                  disabled={isViewer}
+                  onChange={(val) => {
+                    setDraftVisitMotorcycleGasCost(val);
+                    if (val !== '') {
+                      onUpdateSettings({ defaultVisitMotorcycleGasCost: val });
+                    }
+                  }}
+                  onBlur={() => {
+                    if (draftVisitMotorcycleGasCost === '') {
+                      setDraftVisitMotorcycleGasCost(0);
+                      onUpdateSettings({ defaultVisitMotorcycleGasCost: 0 });
+                    }
+                  }}
+                  placeholder="20.000"
+                  aria-label="Default motorcycle gas or oil cost"
+                />
+              </div>
+              <span className="mt-1.5 block text-[11px] text-slate-500">
+                Pre-filled when Motorcycle is selected.
+              </span>
+            </label>
+
+            <label className="block text-xs text-slate-700">
+              <span className="font-medium">Default Visit Toll Cost</span>
+              <div className="mt-1.5">
+                <FormattedNumberInput
+                  min={0}
+                  value={draftVisitTollCost}
+                  disabled={isViewer}
+                  onChange={(val) => {
+                    setDraftVisitTollCost(val);
+                    if (val !== '') {
+                      onUpdateSettings({ defaultVisitTollCost: val });
+                    }
+                  }}
+                  onBlur={() => {
+                    if (draftVisitTollCost === '') {
+                      setDraftVisitTollCost(0);
+                      onUpdateSettings({ defaultVisitTollCost: 0 });
+                    }
+                  }}
+                  placeholder="0"
+                  aria-label="Default visit toll cost"
+                />
+              </div>
+              <span className="mt-1.5 block text-[11px] text-slate-500">
+                Pre-filled toll fee on new visits.
+              </span>
+            </label>
+          </div>
+        </section>
+
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+          {/* Sync & Notification Preferences */}
+          <section className="lg:col-span-6 rounded-lg border border-slate-200 bg-white">
+            <div className="border-b border-slate-200 px-4 py-4 sm:px-6 flex items-center justify-between gap-2.5">
+              <div className="flex items-center gap-2.5">
+                <Bell className="h-4 w-4 text-slate-500 shrink-0" />
+                <div>
+                  <h2 className="font-display text-base font-semibold text-slate-900">
+                    Sync & Notification Rules
+                  </h2>
+                  <p className="text-xs text-slate-500">
+                    Defaults for automatic calendar sync and alert thresholds.
+                  </p>
+                </div>
+              </div>
+              {!isViewer && (
+                <button
+                  type="button"
+                  onClick={() => setRulesModalOpen(true)}
+                  className="md:hidden inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 shrink-0"
+                >
+                  <Edit2 className="h-3 w-3" />
+                  <span>Edit</span>
+                </button>
+              )}
+            </div>
+
+            {/* Mobile Summary Listing */}
+            <div className="md:hidden divide-y divide-slate-200 text-xs">
+              <div className="px-4 py-3 flex items-center justify-between">
+                <span className="text-slate-500">Deadline lead time</span>
+                <span className="font-mono font-semibold text-slate-900">
+                  {settings.deadlineLeadDays} days
+                </span>
+              </div>
+              <div className="px-4 py-3 flex items-center justify-between">
+                <span className="text-slate-500">Budget warning</span>
+                <span className="font-mono font-semibold text-slate-900">
+                  {settings.budgetWarningPercent}%
+                </span>
+              </div>
+              <div className="px-4 py-3 flex items-center justify-between">
+                <span className="text-slate-500">Hours per manday</span>
+                <span className="font-mono font-semibold text-slate-900">
+                  {settings.hoursPerManday || 8}h / md
+                </span>
+              </div>
+              <div className="px-4 py-3 flex items-center justify-between">
+                <span className="text-slate-500">Notification duration</span>
+                <span className="font-mono font-semibold text-slate-900">
+                  {Number(((settings.notificationDurationMs ?? 1500) / 1000).toFixed(1))}s
+                </span>
+              </div>
+              <div className="px-4 py-3 flex items-center justify-between">
+                <span className="text-slate-500">Browser alerts</span>
+                <span className="font-semibold text-slate-900">
+                  {settings.browserNotificationsEnabled ? 'Enabled' : 'Disabled'}
+                </span>
+              </div>
+            </div>
+
+            {/* Desktop Form Inputs */}
+            <div className="hidden md:block p-6 space-y-5">
+              <div className="grid grid-cols-2 gap-4">
+                <label className="block text-xs text-slate-700">
+                  <span className="font-medium">Deadline lead time (days)</span>
+                  <input
+                    type="number"
+                    min={1}
+                    max={30}
+                    value={settings.deadlineLeadDays}
+                    disabled={isViewer}
+                    onChange={(e) =>
+                      onUpdateSettings({
+                        deadlineLeadDays: Math.max(1, Number(e.target.value) || 1),
+                      })
+                    }
+                    className="mt-1.5 w-full rounded-md border border-slate-200 bg-white px-3 py-2 font-mono text-sm tabular-nums text-slate-900 focus:border-blue-600 focus:outline-none disabled:bg-slate-50"
+                  />
+                </label>
+
+                <label className="block text-xs text-slate-700">
+                  <span className="font-medium">Budget warning (%)</span>
+                  <input
+                    type="number"
+                    min={10}
+                    max={100}
+                    value={settings.budgetWarningPercent}
+                    disabled={isViewer}
+                    onChange={(e) =>
+                      onUpdateSettings({
+                        budgetWarningPercent: Math.min(
+                          100,
+                          Math.max(10, Number(e.target.value) || 80)
+                        ),
+                      })
+                    }
+                    className="mt-1.5 w-full rounded-md border border-slate-200 bg-white px-3 py-2 font-mono text-sm tabular-nums text-slate-900 focus:border-blue-600 focus:outline-none disabled:bg-slate-50"
+                  />
+                </label>
+
+                <label className="block text-xs text-slate-700">
+                  <span className="font-medium">Hours per manday</span>
+                  <input
+                    type="number"
+                    min={1}
+                    max={24}
+                    step="0.5"
+                    value={draftHoursPerManday}
+                    disabled={isViewer}
+                    onChange={(e) => {
+                      const raw = e.target.value;
+                      setDraftHoursPerManday(raw);
+                      const parsed = Number(raw.replace(',', '.'));
+                      if (Number.isFinite(parsed) && parsed >= 1 && parsed <= 24) {
+                        onUpdateSettings({
+                          hoursPerManday: Math.round(parsed * 10) / 10,
+                        });
+                      }
+                    }}
+                    onBlur={() => {
+                      const parsed = Number(draftHoursPerManday.replace(',', '.'));
+                      const clamped =
+                        Number.isFinite(parsed) && parsed >= 1
+                          ? Math.min(24, Math.round(parsed * 10) / 10)
+                          : 8;
+                      setDraftHoursPerManday(String(clamped));
+                      onUpdateSettings({ hoursPerManday: clamped });
+                    }}
+                    className="mt-1.5 w-full rounded-md border border-slate-200 bg-white px-3 py-2 font-mono text-sm tabular-nums text-slate-900 focus:border-blue-600 focus:outline-none disabled:bg-slate-50"
+                  />
+                  <span className="mt-1 block text-[11px] text-slate-500">
+                    1 manday = {settings.hoursPerManday || 8} work hours
+                  </span>
+                </label>
+
+                <label className="block text-xs text-slate-700">
+                  <span className="font-medium">Notification duration (sec)</span>
+                  <input
+                    type="number"
+                    min={0.5}
+                    max={10}
+                    step="0.5"
+                    value={draftNotificationSeconds}
+                    disabled={isViewer}
+                    onChange={(e) => {
+                      const raw = e.target.value;
+                      setDraftNotificationSeconds(raw);
+                      const parsed = Number(raw.replace(',', '.'));
+                      if (Number.isFinite(parsed) && parsed >= 0.5 && parsed <= 10) {
+                        onUpdateSettings({
+                          notificationDurationMs: Math.round(parsed * 1000),
+                        });
+                      }
+                    }}
+                    onBlur={() => {
+                      const parsed = Number(draftNotificationSeconds.replace(',', '.'));
+                      const clampedSec =
+                        Number.isFinite(parsed) && parsed >= 0.5
+                          ? Math.min(10, Math.round(parsed * 10) / 10)
+                          : 1.5;
+                      setDraftNotificationSeconds(String(clampedSec));
+                      onUpdateSettings({
+                        notificationDurationMs: Math.round(clampedSec * 1000),
+                      });
+                    }}
+                    className="mt-1.5 w-full rounded-md border border-slate-200 bg-white px-3 py-2 font-mono text-sm tabular-nums text-slate-900 focus:border-blue-600 focus:outline-none disabled:bg-slate-50"
+                  />
+                  <span className="mt-1 block text-[11px] text-slate-500">
+                    Auto-dismiss speed (default 1.5s, range 0.5s – 10s).
+                  </span>
+                </label>
+              </div>
+
+              <div className="divide-y divide-slate-200 border-t border-slate-200 pt-2">
+                {settings.externalCalendarSyncEnabled && (
+                  <>
+                    <div className="py-3 flex items-center justify-between gap-4">
+                      <div>
+                        <div className="text-xs font-medium text-slate-900">
+                          Auto-sync new items to Google Calendar
+                        </div>
+                        <div className="text-[11px] text-slate-500">
+                          Pre-checks Google sync when creating tasks or customer visits.
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={isViewer}
+                        onClick={() =>
+                          onUpdateSettings({
+                            autoSyncGoogleCalendar: !settings.autoSyncGoogleCalendar,
+                          })
+                        }
+                        className={`rounded-md border px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 disabled:opacity-50 ${
+                          settings.autoSyncGoogleCalendar
+                            ? 'border-blue-200 bg-blue-50 text-blue-700'
+                            : 'border-slate-200 bg-white text-slate-600'
+                        }`}
+                      >
+                        {settings.autoSyncGoogleCalendar ? 'Enabled' : 'Manual'}
+                      </button>
+                    </div>
+
+                    <div className="py-3 flex items-center justify-between gap-4">
+                      <div>
+                        <div className="text-xs font-medium text-slate-900">
+                          Auto-sync new items to Outlook Calendar
+                        </div>
+                        <div className="text-[11px] text-slate-500">
+                          Pre-checks Outlook sync when creating tasks or customer visits.
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={isViewer}
+                        onClick={() =>
+                          onUpdateSettings({
+                            autoSyncOutlookCalendar: !settings.autoSyncOutlookCalendar,
+                          })
+                        }
+                        className={`rounded-md border px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 disabled:opacity-50 ${
+                          settings.autoSyncOutlookCalendar
+                            ? 'border-blue-200 bg-blue-50 text-blue-700'
+                            : 'border-slate-200 bg-white text-slate-600'
+                        }`}
+                      >
+                        {settings.autoSyncOutlookCalendar ? 'Enabled' : 'Manual'}
+                      </button>
+                    </div>
+                  </>
+                )}
+
+                <div className="pt-3 flex items-center justify-between gap-4">
+                  <div>
+                    <div className="text-xs font-medium text-slate-900">
+                      Desktop browser notifications
+                    </div>
+                    <div className="text-[11px] text-slate-500">
+                      Send browser alerts when critical deadlines are overdue.
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleToggleBrowserAlerts}
+                    className={`rounded-md border px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                      settings.browserNotificationsEnabled
+                        ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                        : 'border-slate-200 bg-white text-slate-600'
+                    }`}
+                  >
+                    {settings.browserNotificationsEnabled ? 'Enabled' : 'Enable'}
+                  </button>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          {/* My Account & Local Password */}
+          <section className="lg:col-span-6 rounded-lg border border-slate-200 bg-white">
+            <div className="border-b border-slate-200 px-4 py-4 sm:px-6 flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <Shield className="h-4 w-4 text-slate-500 shrink-0" />
+                <div>
+                  <h2 className="font-display text-base font-semibold text-slate-900">
+                    My Workspace Account
+                  </h2>
+                  <p className="text-xs text-slate-500">
+                    Signed in local credentials and authorized access scope.
+                  </p>
+                </div>
+              </div>
+              {onOpenUsersAccess && (
+                <button
+                  type="button"
+                  onClick={onOpenUsersAccess}
+                  className="py-1 sm:py-0 text-xs font-medium text-blue-600 hover:text-blue-800 whitespace-nowrap"
+                >
+                  Manage All Users
+                </button>
+              )}
+            </div>
+
+            <div className="p-4 sm:p-6 space-y-5">
+              <div className="rounded-lg border border-slate-200 bg-slate-50 p-4 space-y-2 text-xs">
+                <div className="flex items-center justify-between">
+                  <span className="text-slate-500">User</span>
+                  <span className="font-semibold text-slate-900">
+                    {currentUser.displayName} (@{currentUser.username})
+                  </span>
+                </div>
+                <div className="flex items-center justify-between">
+                  <span className="text-slate-500">Role</span>
+                  <span className="font-medium capitalize text-slate-900">
+                    {currentUser.role}
+                  </span>
+                </div>
+                <div>
+                  <div className="text-slate-500">Authorized Menus</div>
+                  <div className="mt-1 text-slate-700">
+                    {currentUser.allowedSections
+                      .map((s) => SECTION_NAMES[s] ?? s)
+                      .join(' · ')}
+                  </div>
+                </div>
+              </div>
+
+              {currentUser.isEnvManaged ? (
+                <div className="rounded-md border border-slate-200 bg-slate-50 p-4 text-xs text-slate-600">
+                  This administrator account is authenticated via{' '}
+                  <code className="font-mono text-slate-900">
+                    LOCAL_ADMIN_PASSWORD
+                  </code>{' '}
+                  in server Secrets. Update that Secret to rotate this password.
+                </div>
+              ) : (
+                <>
+                  {/* Mobile button -> Fullscreen Password Modal */}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPasswordStatus(null);
+                      setPasswordModalOpen(true);
+                    }}
+                    className="md:hidden inline-flex min-h-[42px] w-full items-center justify-center gap-2 rounded-md bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800"
+                  >
+                    <KeyRound className="h-3.5 w-3.5" />
+                    <span>Change My Password</span>
+                  </button>
+
+                  {/* Desktop inline password form */}
+                  <form
+                    onSubmit={handlePasswordChange}
+                    className="hidden md:block space-y-3"
+                  >
+                    <div className="flex items-center gap-2 text-xs font-semibold text-slate-800">
+                      <KeyRound className="h-3.5 w-3.5 text-slate-500" />
+                      <span>Change My Password</span>
+                    </div>
+
+                    {passwordStatus && (
+                      <div
+                        className={`rounded-md border px-3 py-2 text-xs font-medium ${
+                          passwordStatus.type === 'success'
+                            ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                            : 'border-red-200 bg-red-50 text-red-700'
+                        }`}
+                      >
+                        {passwordStatus.text}
+                      </div>
+                    )}
+
+                    <label className="block text-xs text-slate-700">
+                      <span className="font-medium">Current Password</span>
+                      <input
+                        type="password"
+                        value={currentPassword}
+                        onChange={(e) => setCurrentPassword(e.target.value)}
+                        autoComplete="current-password"
+                        required
+                        className="mt-1 w-full rounded-md border border-slate-200 bg-white px-3 py-1.5 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+                      />
+                    </label>
+
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                      <label className="block text-xs text-slate-700">
+                        <span className="font-medium">New Password</span>
+                        <input
+                          type="password"
+                          value={newPassword}
+                          onChange={(e) => setNewPassword(e.target.value)}
+                          autoComplete="new-password"
+                          placeholder="Min 6 chars"
+                          required
+                          className="mt-1 w-full rounded-md border border-slate-200 bg-white px-3 py-1.5 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+                        />
+                      </label>
+                      <label className="block text-xs text-slate-700">
+                        <span className="font-medium">Confirm Password</span>
+                        <input
+                          type="password"
+                          value={confirmNewPassword}
+                          onChange={(e) => setConfirmNewPassword(e.target.value)}
+                          autoComplete="new-password"
+                          placeholder="Repeat password"
+                          required
+                          className="mt-1 w-full rounded-md border border-slate-200 bg-white px-3 py-1.5 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+                        />
+                      </label>
+                    </div>
+
+                    <button
+                      type="submit"
+                      disabled={savingPassword}
+                      className="rounded-md bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50 transition-colors"
+                    >
+                      {savingPassword ? 'Updating...' : 'Update Password'}
+                    </button>
+                  </form>
+                </>
+              )}
+            </div>
+          </section>
+        </div>
+      </div>
+
+      {/* Fullscreen-on-Mobile Project Category Modal */}
+      {catModalOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-stretch sm:items-center justify-center bg-slate-900/45 p-0 sm:p-4 overflow-hidden"
+          role="dialog"
+          aria-modal="true"
+          aria-label={editingCatId ? 'Edit Project Category' : 'Add Project Category'}
+        >
+          <div className="flex h-full w-full max-w-none flex-col overflow-hidden bg-white sm:h-auto sm:max-h-[90dvh] sm:max-w-md sm:rounded-xl sm:border sm:border-slate-200 sm:shadow-xl">
+            <div className="flex shrink-0 items-center justify-between border-b border-slate-200 px-4 py-3.5 sm:px-6 sm:py-4">
+              <h2 className="font-display text-lg font-bold text-slate-900">
+                {editingCatId ? 'Edit Project Category' : 'New Project Category'}
+              </h2>
+              <button
+                type="button"
+                onClick={closeCategoryModal}
+                className="inline-flex h-10 w-10 items-center justify-center rounded-md text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+                aria-label="Close modal"
+              >
+                <X className="h-5 w-5 sm:h-4 sm:w-4" />
               </button>
             </div>
 
-            {mntError && (
-              <div className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-red-700">
-                {mntError}
-              </div>
-            )}
+            <form
+              onSubmit={handleCategorySubmit}
+              className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-4 sm:p-6 space-y-4"
+            >
+              {catError && (
+                <div className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-red-700">
+                  {catError}
+                </div>
+              )}
 
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-12">
-              <label className="block text-xs font-medium text-slate-700 sm:col-span-3">
-                Code
+              <label className="block text-xs font-medium text-slate-700">
+                Category Name
                 <input
                   type="text"
+                  value={catName}
+                  onChange={(e) => setCatName(e.target.value)}
+                  placeholder="e.g. Retainer, R&D, Client Consulting"
+                  required
+                  className="mt-1.5 w-full rounded-md border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+                />
+              </label>
+
+              <label className="block text-xs font-medium text-slate-700">
+                Code Prefix (Max 12 chars)
+                <input
+                  type="text"
+                  maxLength={12}
+                  value={catPrefix}
+                  onChange={(e) => setCatPrefix(e.target.value.toUpperCase())}
+                  placeholder="e.g. RET, RND, FT"
+                  className="mt-1.5 w-full rounded-md border border-slate-200 bg-white px-3 py-2 font-mono text-sm uppercase text-slate-900 focus:border-blue-600 focus:outline-none"
+                />
+              </label>
+
+              <div>
+                <span className="block text-xs font-medium text-slate-700">
+                  Category Color
+                </span>
+                <div className="mt-2 flex flex-wrap items-center gap-2">
+                  {CATEGORY_SWATCHES.map((swatch) => (
+                    <button
+                      key={swatch}
+                      type="button"
+                      onClick={() => setCatColor(swatch)}
+                      className={`h-8 w-8 rounded-md border-2 transition-transform ${
+                        catColor.toLowerCase() === swatch
+                          ? 'border-slate-900 scale-105'
+                          : 'border-transparent'
+                      }`}
+                      style={{ backgroundColor: swatch }}
+                      aria-label={`Select color ${swatch}`}
+                    />
+                  ))}
+                  <input
+                    type="color"
+                    value={catColor}
+                    onChange={(e) => setCatColor(e.target.value)}
+                    aria-label="Custom category color"
+                    className="h-8 w-10 cursor-pointer rounded border border-slate-200 bg-white p-0.5"
+                  />
+                </div>
+              </div>
+
+              <div className="flex flex-col-reverse sm:flex-row sm:items-center sm:justify-end gap-2.5 border-t border-slate-200 pt-4">
+                <button
+                  type="button"
+                  onClick={closeCategoryModal}
+                  className="min-h-[42px] sm:min-h-0 rounded-md border border-slate-200 bg-white px-4 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="min-h-[42px] sm:min-h-0 rounded-md bg-blue-600 px-5 py-2 text-xs font-semibold text-white hover:bg-blue-700"
+                >
+                  {editingCatId ? 'Save Changes' : 'Create Category'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Fullscreen-on-Mobile Maintenance Project Modal */}
+      {mntFormOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-stretch sm:items-center justify-center bg-slate-900/45 p-0 sm:p-4 overflow-hidden"
+          role="dialog"
+          aria-modal="true"
+          aria-label={editingMntId ? 'Edit Maintenance Project' : 'New Maintenance Project'}
+        >
+          <div className="flex h-full w-full max-w-none flex-col overflow-hidden bg-white sm:h-auto sm:max-h-[90dvh] sm:max-w-lg sm:rounded-xl sm:border sm:border-slate-200 sm:shadow-xl">
+            <div className="flex shrink-0 items-center justify-between border-b border-slate-200 px-4 py-3.5 sm:px-6 sm:py-4">
+              <h2 className="font-display text-lg font-bold text-slate-900">
+                {editingMntId ? 'Edit Maintenance Project' : 'New Maintenance Project'}
+              </h2>
+              <button
+                type="button"
+                onClick={closeMaintenanceForm}
+                className="inline-flex h-10 w-10 items-center justify-center rounded-md text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+                aria-label="Close maintenance modal"
+              >
+                <X className="h-5 w-5 sm:h-4 sm:w-4" />
+              </button>
+            </div>
+
+            <form
+              onSubmit={handleMaintenanceSubmit}
+              className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-4 sm:p-6 space-y-4"
+            >
+              {mntError && (
+                <div className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-red-700">
+                  {mntError}
+                </div>
+              )}
+
+              <label className="block text-xs font-medium text-slate-700">
+                <div className="flex items-center justify-between">
+                  <span>Code</span>
+                  <span className="font-mono text-[10px] text-slate-400">
+                    {mntCode.length}/50
+                  </span>
+                </div>
+                <input
+                  type="text"
+                  maxLength={50}
                   value={mntCode}
                   onChange={(e) => setMntCode(e.target.value)}
                   placeholder="MNT-01"
-                  className="mt-1 w-full rounded-md border border-slate-200 bg-white px-3 py-1.5 font-mono text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
+                  className="mt-1.5 w-full rounded-md border border-slate-200 bg-white px-3 py-2 font-mono text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
                 />
               </label>
-              <label className="block text-xs font-medium text-slate-700 sm:col-span-5">
+
+              <label className="block text-xs font-medium text-slate-700">
                 Project / System Name
                 <input
                   type="text"
@@ -595,293 +1786,220 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   onChange={(e) => setMntName(e.target.value)}
                   placeholder="e.g., Legacy Server Upkeep"
                   required
-                  className="mt-1 w-full rounded-md border border-slate-200 bg-white px-3 py-1.5 text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
+                  className="mt-1.5 w-full rounded-md border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
                 />
               </label>
-              <label className="block text-xs font-medium text-slate-700 sm:col-span-4">
+
+              <label className="block text-xs font-medium text-slate-700">
                 Client / Site (Optional)
                 <input
                   type="text"
                   value={mntClientOrSite}
                   onChange={(e) => setMntClientOrSite(e.target.value)}
                   placeholder="e.g., Internal Ops or Client Name"
-                  className="mt-1 w-full rounded-md border border-slate-200 bg-white px-3 py-1.5 text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
+                  className="mt-1.5 w-full rounded-md border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
                 />
               </label>
-              <label className="block text-xs font-medium text-slate-700 sm:col-span-12">
+
+              <label className="block text-xs font-medium text-slate-700">
                 Notes (Optional)
-                <input
-                  type="text"
+                <textarea
+                  rows={3}
                   value={mntNotes}
                   onChange={(e) => setMntNotes(e.target.value)}
                   placeholder="Scope, SLA, or recurring maintenance reminders"
-                  className="mt-1 w-full rounded-md border border-slate-200 bg-white px-3 py-1.5 text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
+                  className="mt-1.5 w-full rounded-md border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
                 />
               </label>
-            </div>
 
-            <div className="flex items-center justify-end gap-2">
-              <button
-                type="button"
-                onClick={closeMaintenanceForm}
-                className="rounded-md border border-slate-200 bg-white px-3.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
-              >
-                Cancel
-              </button>
-              <button
-                type="submit"
-                className="rounded-md bg-blue-600 px-4 py-1.5 text-xs font-semibold text-white hover:bg-blue-700"
-              >
-                {editingMntId ? 'Save Changes' : 'Add Maintenance Project'}
-              </button>
-            </div>
-          </form>
-        )}
-
-        {maintenanceProjects.length === 0 ? (
-          <div className="px-6 py-6 text-center text-xs text-slate-500">
-            No maintenance projects configured yet. Add one above so seldom maintenance work stays separate from active regular projects.
-          </div>
-        ) : (
-          <div className="divide-y divide-slate-200">
-            {maintenanceProjects.map((mnt) => (
-              <div
-                key={mnt.id}
-                className="px-4 py-3.5 sm:px-6 flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between"
-              >
-                <div className="min-w-0 space-y-0.5">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="rounded border border-amber-200 bg-amber-50 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-amber-800">
-                      {mnt.code}
-                    </span>
-                    <span className="text-sm font-semibold text-slate-900 break-words">
-                      {mnt.name}
-                    </span>
-                    {mnt.clientOrSite && (
-                      <span className="text-xs text-slate-500">
-                        · {mnt.clientOrSite}
-                      </span>
-                    )}
-                  </div>
-                  {mnt.notes && (
-                    <p className="text-xs text-slate-500 leading-relaxed">
-                      {mnt.notes}
-                    </p>
-                  )}
-                </div>
-
-                {!isViewer && (
-                  <div className="flex items-center gap-2 shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => openEditMaintenanceForm(mnt)}
-                      className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
-                    >
-                      <Edit2 className="h-3 w-3" />
-                      <span>Edit</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onDeleteMaintenanceProject(mnt)}
-                      className="inline-flex items-center gap-1 rounded-md border border-red-200 bg-white px-2.5 py-1.5 text-xs font-medium text-red-700 hover:bg-red-50"
-                    >
-                      <Trash2 className="h-3 w-3" />
-                      <span>Delete</span>
-                    </button>
-                  </div>
-                )}
+              <div className="flex flex-col-reverse sm:flex-row sm:items-center sm:justify-end gap-2.5 border-t border-slate-200 pt-4">
+                <button
+                  type="button"
+                  onClick={closeMaintenanceForm}
+                  className="min-h-[42px] sm:min-h-0 rounded-md border border-slate-200 bg-white px-4 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="min-h-[42px] sm:min-h-0 rounded-md bg-blue-600 px-5 py-2 text-xs font-semibold text-white hover:bg-blue-700"
+                >
+                  {editingMntId ? 'Save Changes' : 'Add Maintenance Project'}
+                </button>
               </div>
-            ))}
+            </form>
           </div>
-        )}
-      </section>
+        </div>
+      )}
 
-      {/* Default Cost & Budget Setup (desktop/tablet) */}
-      <section className="hidden md:block rounded-lg border border-slate-200 bg-white">
-        <div className="border-b border-slate-200 px-4 py-4 sm:px-6 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <div className="flex items-start sm:items-center gap-2.5">
-            <Wallet className="h-4 w-4 text-slate-500 shrink-0 mt-0.5 sm:mt-0" />
-            <div>
-              <h2 className="font-display text-base font-semibold text-slate-900">
+      {/* Mobile Fullscreen Cost Defaults Modal */}
+      {defaultsModalOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-stretch justify-center bg-slate-900/45 p-0 overflow-hidden"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Edit Default Cost & Budget Setup"
+        >
+          <div className="flex h-full w-full flex-col bg-white overflow-hidden">
+            <div className="flex shrink-0 items-center justify-between border-b border-slate-200 px-4 py-3.5">
+              <h2 className="font-display text-lg font-bold text-slate-900">
                 Default Cost & Budget Setup
               </h2>
-              <p className="text-xs text-slate-500">
-                Pre-filled cost defaults when creating new projects, logging expenses, or scheduling customer visits.
-              </p>
+              <button
+                type="button"
+                onClick={() => setDefaultsModalOpen(false)}
+                className="inline-flex h-10 w-10 items-center justify-center rounded-md text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+            <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-4 space-y-4">
+              <label className="block text-xs text-slate-700">
+                <span className="font-medium">Default Project Budget</span>
+                <div className="mt-1.5">
+                  <FormattedNumberInput
+                    min={0}
+                    value={draftProjectBudget}
+                    onChange={(val) => {
+                      setDraftProjectBudget(val);
+                      if (val !== '') onUpdateSettings({ defaultProjectBudget: val });
+                    }}
+                    onBlur={() => {
+                      if (draftProjectBudget === '') {
+                        setDraftProjectBudget(0);
+                        onUpdateSettings({ defaultProjectBudget: 0 });
+                      }
+                    }}
+                  />
+                </div>
+              </label>
+
+              <label className="block text-xs text-slate-700">
+                <span className="font-medium">Default Expense Amount</span>
+                <div className="mt-1.5">
+                  <FormattedNumberInput
+                    min={0}
+                    value={draftExpenseAmount}
+                    onChange={(val) => {
+                      setDraftExpenseAmount(val);
+                      if (val !== '') onUpdateSettings({ defaultExpenseAmount: val });
+                    }}
+                    onBlur={() => {
+                      if (draftExpenseAmount === '') {
+                        setDraftExpenseAmount(0);
+                        onUpdateSettings({ defaultExpenseAmount: 0 });
+                      }
+                    }}
+                  />
+                </div>
+              </label>
+
+              <label className="block text-xs text-slate-700">
+                <span className="font-medium">Car Gas / Oil Cost</span>
+                <div className="mt-1.5">
+                  <FormattedNumberInput
+                    min={0}
+                    value={draftVisitCarGasCost}
+                    onChange={(val) => {
+                      setDraftVisitCarGasCost(val);
+                      if (val !== '') onUpdateSettings({ defaultVisitCarGasCost: val });
+                    }}
+                    onBlur={() => {
+                      if (draftVisitCarGasCost === '') {
+                        setDraftVisitCarGasCost(0);
+                        onUpdateSettings({ defaultVisitCarGasCost: 0 });
+                      }
+                    }}
+                  />
+                </div>
+              </label>
+
+              <label className="block text-xs text-slate-700">
+                <span className="font-medium">Motorcycle Gas / Oil Cost</span>
+                <div className="mt-1.5">
+                  <FormattedNumberInput
+                    min={0}
+                    value={draftVisitMotorcycleGasCost}
+                    onChange={(val) => {
+                      setDraftVisitMotorcycleGasCost(val);
+                      if (val !== '') {
+                        onUpdateSettings({ defaultVisitMotorcycleGasCost: val });
+                      }
+                    }}
+                    onBlur={() => {
+                      if (draftVisitMotorcycleGasCost === '') {
+                        setDraftVisitMotorcycleGasCost(0);
+                        onUpdateSettings({ defaultVisitMotorcycleGasCost: 0 });
+                      }
+                    }}
+                  />
+                </div>
+              </label>
+
+              <label className="block text-xs text-slate-700">
+                <span className="font-medium">Default Visit Toll Cost</span>
+                <div className="mt-1.5">
+                  <FormattedNumberInput
+                    min={0}
+                    value={draftVisitTollCost}
+                    onChange={(val) => {
+                      setDraftVisitTollCost(val);
+                      if (val !== '') onUpdateSettings({ defaultVisitTollCost: val });
+                    }}
+                    onBlur={() => {
+                      if (draftVisitTollCost === '') {
+                        setDraftVisitTollCost(0);
+                        onUpdateSettings({ defaultVisitTollCost: 0 });
+                      }
+                    }}
+                  />
+                </div>
+              </label>
+
+              <div className="flex flex-col gap-2 pt-3 border-t border-slate-200">
+                <button
+                  type="button"
+                  onClick={handleResetCostDefaults}
+                  className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-md border border-slate-200 bg-white px-4 py-2 text-xs font-medium text-slate-700"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" />
+                  <span>Reset Defaults</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setDefaultsModalOpen(false)}
+                  className="min-h-[42px] rounded-md bg-blue-600 px-4 py-2 text-xs font-semibold text-white"
+                >
+                  Done
+                </button>
+              </div>
             </div>
           </div>
-
-          <button
-            type="button"
-            disabled={isViewer}
-            onClick={handleResetCostDefaults}
-            className="inline-flex min-h-[38px] sm:min-h-0 items-center gap-1.5 self-start sm:self-auto rounded-md border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap shrink-0"
-          >
-            <RotateCcw className="h-3.5 w-3.5 text-slate-500" />
-            <span>Reset Defaults</span>
-          </button>
         </div>
+      )}
 
-        <div className="p-4 sm:p-6 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
-          <label className="block text-xs text-slate-700">
-            <span className="font-medium">Default Project Budget</span>
-            <div className="mt-1.5">
-              <FormattedNumberInput
-                min={0}
-                value={draftProjectBudget}
-                disabled={isViewer}
-                onChange={(val) => {
-                  setDraftProjectBudget(val);
-                  if (val !== '') {
-                    onUpdateSettings({ defaultProjectBudget: val });
-                  }
-                }}
-                onBlur={() => {
-                  if (draftProjectBudget === '') {
-                    setDraftProjectBudget(0);
-                    onUpdateSettings({ defaultProjectBudget: 0 });
-                  }
-                }}
-                placeholder="10.000.000"
-                aria-label="Default project budget"
-              />
-            </div>
-            <span className="mt-1.5 block text-[11px] text-slate-500">
-              Applied to new projects.
-            </span>
-          </label>
-
-          <label className="block text-xs text-slate-700">
-            <span className="font-medium">Default Expense Amount</span>
-            <div className="mt-1.5">
-              <FormattedNumberInput
-                min={0}
-                value={draftExpenseAmount}
-                disabled={isViewer}
-                onChange={(val) => {
-                  setDraftExpenseAmount(val);
-                  if (val !== '') {
-                    onUpdateSettings({ defaultExpenseAmount: val });
-                  }
-                }}
-                onBlur={() => {
-                  if (draftExpenseAmount === '') {
-                    setDraftExpenseAmount(0);
-                    onUpdateSettings({ defaultExpenseAmount: 0 });
-                  }
-                }}
-                placeholder="0"
-                aria-label="Default expense amount"
-              />
-            </div>
-            <span className="mt-1.5 block text-[11px] text-slate-500">
-              Set 0 to leave new expense amounts blank.
-            </span>
-          </label>
-
-          <label className="block text-xs text-slate-700">
-            <span className="font-medium">Car Gas / Oil Cost</span>
-            <div className="mt-1.5">
-              <FormattedNumberInput
-                min={0}
-                value={draftVisitCarGasCost}
-                disabled={isViewer}
-                onChange={(val) => {
-                  setDraftVisitCarGasCost(val);
-                  if (val !== '') {
-                    onUpdateSettings({ defaultVisitCarGasCost: val });
-                  }
-                }}
-                onBlur={() => {
-                  if (draftVisitCarGasCost === '') {
-                    setDraftVisitCarGasCost(0);
-                    onUpdateSettings({ defaultVisitCarGasCost: 0 });
-                  }
-                }}
-                placeholder="50.000"
-                aria-label="Default car gas or oil cost"
-              />
-            </div>
-            <span className="mt-1.5 block text-[11px] text-slate-500">
-              Pre-filled when Car is selected.
-            </span>
-          </label>
-
-          <label className="block text-xs text-slate-700">
-            <span className="font-medium">Motorcycle Gas / Oil Cost</span>
-            <div className="mt-1.5">
-              <FormattedNumberInput
-                min={0}
-                value={draftVisitMotorcycleGasCost}
-                disabled={isViewer}
-                onChange={(val) => {
-                  setDraftVisitMotorcycleGasCost(val);
-                  if (val !== '') {
-                    onUpdateSettings({ defaultVisitMotorcycleGasCost: val });
-                  }
-                }}
-                onBlur={() => {
-                  if (draftVisitMotorcycleGasCost === '') {
-                    setDraftVisitMotorcycleGasCost(0);
-                    onUpdateSettings({ defaultVisitMotorcycleGasCost: 0 });
-                  }
-                }}
-                placeholder="20.000"
-                aria-label="Default motorcycle gas or oil cost"
-              />
-            </div>
-            <span className="mt-1.5 block text-[11px] text-slate-500">
-              Pre-filled when Motorcycle is selected.
-            </span>
-          </label>
-
-          <label className="block text-xs text-slate-700">
-            <span className="font-medium">Default Visit Toll Cost</span>
-            <div className="mt-1.5">
-              <FormattedNumberInput
-                min={0}
-                value={draftVisitTollCost}
-                disabled={isViewer}
-                onChange={(val) => {
-                  setDraftVisitTollCost(val);
-                  if (val !== '') {
-                    onUpdateSettings({ defaultVisitTollCost: val });
-                  }
-                }}
-                onBlur={() => {
-                  if (draftVisitTollCost === '') {
-                    setDraftVisitTollCost(0);
-                    onUpdateSettings({ defaultVisitTollCost: 0 });
-                  }
-                }}
-                placeholder="0"
-                aria-label="Default visit toll cost"
-              />
-            </div>
-            <span className="mt-1.5 block text-[11px] text-slate-500">
-              Pre-filled toll fee on new visits.
-            </span>
-          </label>
-        </div>
-      </section>
-
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-        {/* Sync & Notification Preferences */}
-        <section className="lg:col-span-6 rounded-lg border border-slate-200 bg-white">
-          <div className="border-b border-slate-200 px-4 py-4 sm:px-6 flex items-center gap-2.5">
-            <Bell className="h-4 w-4 text-slate-500 shrink-0" />
-            <div>
-              <h2 className="font-display text-base font-semibold text-slate-900">
+      {/* Mobile Fullscreen Sync & Notification Rules Modal */}
+      {rulesModalOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-stretch justify-center bg-slate-900/45 p-0 overflow-hidden"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Edit Sync & Notification Rules"
+        >
+          <div className="flex h-full w-full flex-col bg-white overflow-hidden">
+            <div className="flex shrink-0 items-center justify-between border-b border-slate-200 px-4 py-3.5">
+              <h2 className="font-display text-lg font-bold text-slate-900">
                 Sync & Notification Rules
               </h2>
-              <p className="text-xs text-slate-500">
-                Defaults for automatic calendar sync and alert thresholds.
-              </p>
+              <button
+                type="button"
+                onClick={() => setRulesModalOpen(false)}
+                className="inline-flex h-10 w-10 items-center justify-center rounded-md text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+              >
+                <X className="h-5 w-5" />
+              </button>
             </div>
-          </div>
-
-          <div className="p-4 sm:p-6 space-y-5">
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-4 space-y-4">
               <label className="block text-xs text-slate-700">
                 <span className="font-medium">Deadline lead time (days)</span>
                 <input
@@ -889,13 +2007,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   min={1}
                   max={30}
                   value={settings.deadlineLeadDays}
-                  disabled={isViewer}
                   onChange={(e) =>
                     onUpdateSettings({
                       deadlineLeadDays: Math.max(1, Number(e.target.value) || 1),
                     })
                   }
-                  className="mt-1.5 w-full rounded-md border border-slate-200 bg-white px-3 py-2 font-mono text-sm tabular-nums text-slate-900 focus:border-blue-600 focus:outline-none disabled:bg-slate-50"
+                  className="mt-1.5 w-full rounded-md border border-slate-200 bg-white px-3 py-2 font-mono text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
                 />
               </label>
 
@@ -906,7 +2023,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   min={10}
                   max={100}
                   value={settings.budgetWarningPercent}
-                  disabled={isViewer}
                   onChange={(e) =>
                     onUpdateSettings({
                       budgetWarningPercent: Math.min(
@@ -915,7 +2031,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                       ),
                     })
                   }
-                  className="mt-1.5 w-full rounded-md border border-slate-200 bg-white px-3 py-2 font-mono text-sm tabular-nums text-slate-900 focus:border-blue-600 focus:outline-none disabled:bg-slate-50"
+                  className="mt-1.5 w-full rounded-md border border-slate-200 bg-white px-3 py-2 font-mono text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
                 />
               </label>
 
@@ -927,15 +2043,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   max={24}
                   step="0.5"
                   value={draftHoursPerManday}
-                  disabled={isViewer}
                   onChange={(e) => {
                     const raw = e.target.value;
                     setDraftHoursPerManday(raw);
                     const parsed = Number(raw.replace(',', '.'));
                     if (Number.isFinite(parsed) && parsed >= 1 && parsed <= 24) {
-                      onUpdateSettings({
-                        hoursPerManday: Math.round(parsed * 10) / 10,
-                      });
+                      onUpdateSettings({ hoursPerManday: Math.round(parsed * 10) / 10 });
                     }
                   }}
                   onBlur={() => {
@@ -947,11 +2060,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     setDraftHoursPerManday(String(clamped));
                     onUpdateSettings({ hoursPerManday: clamped });
                   }}
-                  className="mt-1.5 w-full rounded-md border border-slate-200 bg-white px-3 py-2 font-mono text-sm tabular-nums text-slate-900 focus:border-blue-600 focus:outline-none disabled:bg-slate-50"
+                  className="mt-1.5 w-full rounded-md border border-slate-200 bg-white px-3 py-2 font-mono text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
                 />
-                <span className="mt-1 block text-[11px] text-slate-500">
-                  1 manday = {settings.hoursPerManday || 8} work hours
-                </span>
               </label>
 
               <label className="block text-xs text-slate-700">
@@ -962,7 +2072,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   max={10}
                   step="0.5"
                   value={draftNotificationSeconds}
-                  disabled={isViewer}
                   onChange={(e) => {
                     const raw = e.target.value;
                     setDraftNotificationSeconds(raw);
@@ -984,35 +2093,24 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                       notificationDurationMs: Math.round(clampedSec * 1000),
                     });
                   }}
-                  className="mt-1.5 w-full rounded-md border border-slate-200 bg-white px-3 py-2 font-mono text-sm tabular-nums text-slate-900 focus:border-blue-600 focus:outline-none disabled:bg-slate-50"
+                  className="mt-1.5 w-full rounded-md border border-slate-200 bg-white px-3 py-2 font-mono text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
                 />
-                <span className="mt-1 block text-[11px] text-slate-500">
-                  Auto-dismiss speed (default 1.5s, range 0.5s – 10s).
-                </span>
               </label>
-            </div>
 
-            <div className="divide-y divide-slate-200 border-t border-slate-200 pt-2">
               {settings.externalCalendarSyncEnabled && (
                 <>
-                  <div className="py-3 flex items-center justify-between gap-4">
-                    <div>
-                      <div className="text-xs font-medium text-slate-900">
-                        Auto-sync new items to Google Calendar
-                      </div>
-                      <div className="text-[11px] text-slate-500">
-                        Pre-checks Google sync when creating tasks or customer visits.
-                      </div>
-                    </div>
+                  <div className="flex items-center justify-between py-2 border-t border-slate-200">
+                    <span className="text-xs font-medium text-slate-900">
+                      Auto-sync Google Calendar
+                    </span>
                     <button
                       type="button"
-                      disabled={isViewer}
                       onClick={() =>
                         onUpdateSettings({
                           autoSyncGoogleCalendar: !settings.autoSyncGoogleCalendar,
                         })
                       }
-                      className={`rounded-md border px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 disabled:opacity-50 ${
+                      className={`rounded-md border px-3 py-1.5 text-xs font-medium ${
                         settings.autoSyncGoogleCalendar
                           ? 'border-blue-200 bg-blue-50 text-blue-700'
                           : 'border-slate-200 bg-white text-slate-600'
@@ -1021,25 +2119,18 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                       {settings.autoSyncGoogleCalendar ? 'Enabled' : 'Manual'}
                     </button>
                   </div>
-
-                  <div className="py-3 flex items-center justify-between gap-4">
-                    <div>
-                      <div className="text-xs font-medium text-slate-900">
-                        Auto-sync new items to Outlook Calendar
-                      </div>
-                      <div className="text-[11px] text-slate-500">
-                        Pre-checks Outlook sync when creating tasks or customer visits.
-                      </div>
-                    </div>
+                  <div className="flex items-center justify-between py-2 border-t border-slate-200">
+                    <span className="text-xs font-medium text-slate-900">
+                      Auto-sync Outlook Calendar
+                    </span>
                     <button
                       type="button"
-                      disabled={isViewer}
                       onClick={() =>
                         onUpdateSettings({
                           autoSyncOutlookCalendar: !settings.autoSyncOutlookCalendar,
                         })
                       }
-                      className={`rounded-md border px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 disabled:opacity-50 ${
+                      className={`rounded-md border px-3 py-1.5 text-xs font-medium ${
                         settings.autoSyncOutlookCalendar
                           ? 'border-blue-200 bg-blue-50 text-blue-700'
                           : 'border-slate-200 bg-white text-slate-600'
@@ -1051,19 +2142,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 </>
               )}
 
-              <div className="pt-3 flex items-center justify-between gap-4">
-                <div>
-                  <div className="text-xs font-medium text-slate-900">
-                    Desktop browser notifications
-                  </div>
-                  <div className="text-[11px] text-slate-500">
-                    Send browser alerts when critical deadlines are overdue.
-                  </div>
-                </div>
+              <div className="flex items-center justify-between py-2 border-t border-slate-200">
+                <span className="text-xs font-medium text-slate-900">
+                  Desktop browser notifications
+                </span>
                 <button
                   type="button"
                   onClick={handleToggleBrowserAlerts}
-                  className={`min-h-[38px] sm:min-h-0 rounded-md border px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                  className={`rounded-md border px-3 py-1.5 text-xs font-medium ${
                     settings.browserNotificationsEnabled
                       ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
                       : 'border-slate-200 bg-white text-slate-600'
@@ -1072,137 +2158,116 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   {settings.browserNotificationsEnabled ? 'Enabled' : 'Enable'}
                 </button>
               </div>
-            </div>
-          </div>
-        </section>
 
-        {/* My Account & Local Password */}
-        <section className="lg:col-span-6 rounded-lg border border-slate-200 bg-white">
-          <div className="border-b border-slate-200 px-4 py-4 sm:px-6 flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-2.5">
-              <Shield className="h-4 w-4 text-slate-500 shrink-0" />
-              <div>
-                <h2 className="font-display text-base font-semibold text-slate-900">
-                  My Workspace Account
-                </h2>
-                <p className="text-xs text-slate-500">
-                  Signed in local credentials and authorized access scope.
-                </p>
+              <div className="pt-3 border-t border-slate-200">
+                <button
+                  type="button"
+                  onClick={() => setRulesModalOpen(false)}
+                  className="min-h-[42px] w-full rounded-md bg-blue-600 px-4 py-2 text-xs font-semibold text-white"
+                >
+                  Done
+                </button>
               </div>
             </div>
-            {onOpenUsersAccess && (
+          </div>
+        </div>
+      )}
+
+      {/* Mobile Fullscreen Password Change Modal */}
+      {passwordModalOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-stretch justify-center bg-slate-900/45 p-0 overflow-hidden"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Change Password"
+        >
+          <div className="flex h-full w-full flex-col bg-white overflow-hidden">
+            <div className="flex shrink-0 items-center justify-between border-b border-slate-200 px-4 py-3.5">
+              <h2 className="font-display text-lg font-bold text-slate-900">
+                Change My Password
+              </h2>
               <button
                 type="button"
-                onClick={onOpenUsersAccess}
-                className="py-1 sm:py-0 text-xs font-medium text-blue-600 hover:text-blue-800 whitespace-nowrap"
+                onClick={() => setPasswordModalOpen(false)}
+                className="inline-flex h-10 w-10 items-center justify-center rounded-md text-slate-400 hover:bg-slate-100 hover:text-slate-700"
               >
-                Manage All Users
+                <X className="h-5 w-5" />
               </button>
-            )}
-          </div>
-
-          <div className="p-4 sm:p-6 space-y-5">
-            <div className="rounded-lg border border-slate-200 bg-slate-50 p-4 space-y-2 text-xs">
-              <div className="flex items-center justify-between">
-                <span className="text-slate-500">User</span>
-                <span className="font-semibold text-slate-900">
-                  {currentUser.displayName} (@{currentUser.username})
-                </span>
-              </div>
-              <div className="flex items-center justify-between">
-                <span className="text-slate-500">Role</span>
-                <span className="font-medium capitalize text-slate-900">
-                  {currentUser.role}
-                </span>
-              </div>
-              <div>
-                <div className="text-slate-500">Authorized Menus</div>
-                <div className="mt-1 text-slate-700">
-                  {currentUser.allowedSections
-                    .map((s) => SECTION_NAMES[s] ?? s)
-                    .join(' · ')}
-                </div>
-              </div>
             </div>
-
-            {currentUser.isEnvManaged ? (
-              <div className="rounded-md border border-slate-200 bg-slate-50 p-4 text-xs text-slate-600">
-                This administrator account is authenticated via{' '}
-                <code className="font-mono text-slate-900">
-                  LOCAL_ADMIN_PASSWORD
-                </code>{' '}
-                in server Secrets. Update that Secret to rotate this password.
-              </div>
-            ) : (
-              <form onSubmit={handlePasswordChange} className="space-y-3">
-                <div className="flex items-center gap-2 text-xs font-semibold text-slate-800">
-                  <KeyRound className="h-3.5 w-3.5 text-slate-500" />
-                  <span>Change My Password</span>
+            <form
+              onSubmit={handlePasswordChange}
+              className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-4 space-y-4"
+            >
+              {passwordStatus && (
+                <div
+                  className={`rounded-md border px-3 py-2 text-xs font-medium ${
+                    passwordStatus.type === 'success'
+                      ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                      : 'border-red-200 bg-red-50 text-red-700'
+                  }`}
+                >
+                  {passwordStatus.text}
                 </div>
+              )}
 
-                {passwordStatus && (
-                  <div
-                    className={`rounded-md border px-3 py-2 text-xs font-medium ${
-                      passwordStatus.type === 'success'
-                        ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
-                        : 'border-red-200 bg-red-50 text-red-700'
-                    }`}
-                  >
-                    {passwordStatus.text}
-                  </div>
-                )}
+              <label className="block text-xs text-slate-700">
+                <span className="font-medium">Current Password</span>
+                <input
+                  type="password"
+                  value={currentPassword}
+                  onChange={(e) => setCurrentPassword(e.target.value)}
+                  autoComplete="current-password"
+                  required
+                  className="mt-1.5 w-full rounded-md border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+                />
+              </label>
 
-                <label className="block text-xs text-slate-700">
-                  <span className="font-medium">Current Password</span>
-                  <input
-                    type="password"
-                    value={currentPassword}
-                    onChange={(e) => setCurrentPassword(e.target.value)}
-                    autoComplete="current-password"
-                    required
-                    className="mt-1 w-full rounded-md border border-slate-200 bg-white px-3 py-1.5 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
-                  />
-                </label>
+              <label className="block text-xs text-slate-700">
+                <span className="font-medium">New Password</span>
+                <input
+                  type="password"
+                  value={newPassword}
+                  onChange={(e) => setNewPassword(e.target.value)}
+                  autoComplete="new-password"
+                  placeholder="Min 6 chars"
+                  required
+                  className="mt-1.5 w-full rounded-md border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+                />
+              </label>
 
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                  <label className="block text-xs text-slate-700">
-                    <span className="font-medium">New Password</span>
-                    <input
-                      type="password"
-                      value={newPassword}
-                      onChange={(e) => setNewPassword(e.target.value)}
-                      autoComplete="new-password"
-                      placeholder="Min 6 chars"
-                      required
-                      className="mt-1 w-full rounded-md border border-slate-200 bg-white px-3 py-1.5 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
-                    />
-                  </label>
-                  <label className="block text-xs text-slate-700">
-                    <span className="font-medium">Confirm Password</span>
-                    <input
-                      type="password"
-                      value={confirmNewPassword}
-                      onChange={(e) => setConfirmNewPassword(e.target.value)}
-                      autoComplete="new-password"
-                      placeholder="Repeat password"
-                      required
-                      className="mt-1 w-full rounded-md border border-slate-200 bg-white px-3 py-1.5 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
-                    />
-                  </label>
-                </div>
+              <label className="block text-xs text-slate-700">
+                <span className="font-medium">Confirm Password</span>
+                <input
+                  type="password"
+                  value={confirmNewPassword}
+                  onChange={(e) => setConfirmNewPassword(e.target.value)}
+                  autoComplete="new-password"
+                  placeholder="Repeat password"
+                  required
+                  className="mt-1.5 w-full rounded-md border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+                />
+              </label>
 
+              <div className="flex flex-col-reverse gap-2 pt-3 border-t border-slate-200">
+                <button
+                  type="button"
+                  onClick={() => setPasswordModalOpen(false)}
+                  className="min-h-[42px] rounded-md border border-slate-200 bg-white px-4 py-2 text-xs font-medium text-slate-700"
+                >
+                  Cancel
+                </button>
                 <button
                   type="submit"
                   disabled={savingPassword}
-                  className="min-h-[42px] sm:min-h-0 w-full sm:w-auto rounded-md bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50 transition-colors"
+                  className="min-h-[42px] rounded-md bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50"
                 >
                   {savingPassword ? 'Updating...' : 'Update Password'}
                 </button>
-              </form>
-            )}
+              </div>
+            </form>
           </div>
-        </section>
-      </div>
+        </div>
+      )}
     </div>
   );
 };

@@ -1,4 +1,12 @@
-export type WorkTrack = 'fulltime' | 'freelance';
+export type WorkTrack = string;
+
+export interface ProjectCategory {
+  id: string;
+  name: string;
+  codePrefix: string;
+  color: string;
+  createdAt: string;
+}
 
 export type ProjectStatus = 'active' | 'on_hold' | 'completed' | 'archived';
 
@@ -10,6 +18,7 @@ export type ExpenseCategory =
   | 'software'
   | 'hardware'
   | 'contractor'
+  | 'labour'
   | 'travel'
   | 'marketing'
   | 'operations'
@@ -31,6 +40,8 @@ export interface Project {
   track: WorkTrack;
   status: ProjectStatus;
   budgetLimit: number;
+  budgetTransport: number;
+  budgetLabour: number;
   allocatedMandays: number;
   description: string;
   startDate: string; // YYYY-MM-DD
@@ -282,12 +293,7 @@ export interface ApiTokenSummary {
 }
 
 export type CalendarFeedStatus = 'active' | 'revoked';
-export type CalendarFeedTrackFilter =
-  | 'all'
-  | 'fulltime_maintenance'
-  | 'fulltime'
-  | 'maintenance'
-  | 'freelance';
+export type CalendarFeedTrackFilter = string;
 
 export interface CalendarFeedSummary {
   id: string;

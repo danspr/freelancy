@@ -117,13 +117,10 @@ function matchesFeedScope(
   if (projectId) {
     const project = projectMap.get(projectId);
     if (!project) return false;
-    if (feed.trackFilter === 'fulltime_maintenance' || feed.trackFilter === 'fulltime') {
+    if (feed.trackFilter === 'fulltime_maintenance') {
       return project.track === 'fulltime';
     }
-    if (feed.trackFilter === 'freelance') {
-      return project.track === 'freelance';
-    }
-    return false;
+    return project.track === feed.trackFilter;
   }
 
   if (maintenanceProjectId) {

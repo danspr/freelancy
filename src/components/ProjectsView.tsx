@@ -2,28 +2,30 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Archive,
   ArchiveRestore,
-  ArrowUp,
+  ArrowLeft,
   Calendar,
   CalendarRange,
   ChartGantt,
   Check,
   ChevronDown,
+  ChevronRight,
   Edit2,
   Filter,
   FolderPlus,
   MoreHorizontal,
   Plus,
   Search,
+  SlidersHorizontal,
   Trash2,
   X,
 } from 'lucide-react';
-import { GlobalProjectsGanttModal } from './GlobalProjectsGanttModal';
-import { ProjectsGanttModal } from './ProjectsGanttModal';
+import { createDefaultProjectCategories } from '../data/seedData';
 import {
   CustomerVisit,
   Expense,
   PriorityLevel,
   Project,
+  ProjectCategory,
   ProjectStatus,
   Task,
   TaskStatus,
@@ -32,6 +34,7 @@ import {
 } from '../types';
 import {
   compareOptionalDateAsc,
+  expenseCategoryLabel,
   formatCurrency,
   formatDuration,
   formatFullDate,
@@ -39,18 +42,23 @@ import {
   formatShortDate,
   formatTaskPlanDates,
   formatTimeRange,
+  getProjectBudgetBreakdown,
   getTaskPlanDates,
+  groupProjectsByCategory,
   isValidISODate,
   priorityLabel,
   projectStatusLabel,
-  splitAndSortProjects,
   taskStatusLabel,
   trackLabel,
 } from '../utils/format';
+import { useBodyScrollLock } from '../utils/useBodyScrollLock';
 import { useNotifications } from '../utils/notifications';
+import { GlobalProjectsGanttModal } from './GlobalProjectsGanttModal';
+import { ProjectsGanttModal } from './ProjectsGanttModal';
 
 interface ProjectsViewProps {
   projects: Project[];
+  projectCategories?: ProjectCategory[];
   tasks: Task[];
   expenses: Expense[];
   visits: CustomerVisit[];
@@ -82,6 +90,7 @@ function formatMandays(value: number): string {
 
 export const ProjectsView: React.FC<ProjectsViewProps> = ({
   projects,
+  projectCategories,
   tasks,
   expenses,
   visits,
@@ -111,11 +120,23 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
   const [ganttProject, setGanttProject] = useState<Project | null>(null);
   const [isGlobalGanttOpen, setIsGlobalGanttOpen] = useState(false);
   const [projectActionsOpen, setProjectActionsOpen] = useState(false);
+  const [mobileViewingDetail, setMobileViewingDetail] = useState(false);
+  const [mobileFilterModalOpen, setMobileFilterModalOpen] = useState(false);
   const projectActionsRef = useRef<HTMLDivElement>(null);
-  const projectListRef = useRef<HTMLDivElement>(null);
-  const projectDetailRef = useRef<HTMLDivElement>(null);
   const [detailTab, setDetailTab] = useState<'tasks' | 'budget' | 'visits' | 'logs'>('tasks');
   const searchMountedRef = useRef(false);
+  const [taskStatusFilter, setTaskStatusFilter] = useState<'all' | TaskStatus>('all');
+  const [taskPriorityFilter, setTaskPriorityFilter] = useState<'all' | PriorityLevel>('all');
+
+  useBodyScrollLock(mobileFilterModalOpen);
+
+  const categories = useMemo(
+    () =>
+      projectCategories && projectCategories.length > 0
+        ? projectCategories
+        : createDefaultProjectCategories(),
+    [projectCategories]
+  );
 
   useEffect(() => {
     if (!searchMountedRef.current) {
@@ -132,21 +153,6 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
     }, 450);
     return () => window.clearTimeout(timer);
   }, [search, notifyFilterChange, pulseProgress]);
-
-  const scrollTargetWithinMain = (target: HTMLElement | null) => {
-    if (!target) return;
-    const mainEl = target.closest('main');
-    if (mainEl) {
-      const mainRect = mainEl.getBoundingClientRect();
-      const targetRect = target.getBoundingClientRect();
-      const nextTop = Math.max(0, mainEl.scrollTop + (targetRect.top - mainRect.top) - 12);
-      mainEl.scrollTo({ top: nextTop, behavior: 'smooth' });
-      return;
-    }
-    target.scrollIntoView({ behavior: 'smooth', block: 'start' });
-  };
-  const [taskStatusFilter, setTaskStatusFilter] = useState<'all' | TaskStatus>('all');
-  const [taskPriorityFilter, setTaskPriorityFilter] = useState<'all' | PriorityLevel>('all');
 
   const activeProjectsTotal = useMemo(
     () => projects.filter((p) => p.status === 'active').length,
@@ -177,8 +183,8 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
       }
       return true;
     });
-    return splitAndSortProjects(filtered).ordered;
-  }, [projects, trackFilter, statusFilter, showArchived, search]);
+    return groupProjectsByCategory(filtered, categories).flatMap((g) => g.projects);
+  }, [projects, categories, trackFilter, statusFilter, showArchived, search]);
 
   const activeProject =
     filteredProjects.find((p) => p.id === selectedProjectId) ||
@@ -188,6 +194,12 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
   useEffect(() => {
     setProjectActionsOpen(false);
   }, [activeProject?.id]);
+
+  useEffect(() => {
+    if (!activeProject) {
+      setMobileViewingDetail(false);
+    }
+  }, [activeProject]);
 
   useEffect(() => {
     if (!projectActionsOpen) return;
@@ -302,6 +314,11 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
     };
   }, [filteredProjects, tasks, spendMap]);
 
+  const activeBudgetBreakdown = useMemo(
+    () => (activeProject ? getProjectBudgetBreakdown(activeProject, expenses) : null),
+    [activeProject, expenses]
+  );
+
   const activeSpent = activeProject ? spendMap.get(activeProject.id) ?? 0 : 0;
   const activeBudgetPct =
     activeProject && activeProject.budgetLimit > 0
@@ -310,8 +327,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
 
   const safeHoursPerManday = hoursPerManday > 0 ? hoursPerManday : 8;
   const activeLoggedMinutes = useMemo(
-    () =>
-      projectLogs.reduce((sum, log) => sum + (log.durationMinutes || 0), 0),
+    () => projectLogs.reduce((sum, log) => sum + (log.durationMinutes || 0), 0),
     [projectLogs]
   );
   const activeLoggedHours = Math.round((activeLoggedMinutes / 60) * 10) / 10;
@@ -324,186 +340,214 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
   const activeMandayPct =
     activeAllocatedMandays > 0 ? Math.min(100, activeMandayRawPct) : 0;
 
+  const activeMobileFilterCount =
+    (trackFilter !== 'all' ? 1 : 0) +
+    (statusFilter !== 'all' ? 1 : 0) +
+    (showArchived ? 1 : 0) +
+    (search.trim() ? 1 : 0);
+
   return (
     <div className="space-y-6">
-      {/* Header + filters */}
-      <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
-        <div>
-          <h1 className="font-display text-2xl font-bold tracking-tight text-slate-900">
-            Projects & Task Assignments
-          </h1>
-          <p className="mt-1 text-sm text-slate-600">
-            Organize full-time sprints and freelance engagements with dedicated task timelines and budgets.
-          </p>
-        </div>
-
-        <div className="flex w-full sm:w-auto flex-wrap items-center gap-2 shrink-0 self-start md:self-auto">
-          <button
-            type="button"
-            onClick={() => {
-              pulseProgress(240);
-              setIsGlobalGanttOpen(true);
-            }}
-            className="hidden sm:inline-flex min-h-[42px] sm:min-h-0 flex-1 sm:flex-initial items-center justify-center gap-1.5 rounded-md border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap"
-          >
-            <ChartGantt className="h-4 w-4 text-emerald-600" />
-            <span>Global Gantt ({activeProjectsTotal})</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={onOpenNewProject}
-            className="inline-flex min-h-[42px] sm:min-h-0 flex-1 sm:flex-initial items-center justify-center gap-1.5 rounded-md bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-700 whitespace-nowrap"
-          >
-            <FolderPlus className="h-4 w-4" />
-            <span>New Project</span>
-          </button>
-        </div>
-      </div>
-
-      {/* Portfolio Summary Stats Card (desktop/tablet) */}
-      <section
-        aria-label="Projects summary statistics"
-        className="hidden sm:block rounded-lg border border-slate-200 bg-white overflow-hidden"
-      >
-        <div className="grid grid-cols-1 divide-y divide-slate-200 sm:grid-cols-2 lg:grid-cols-4 lg:divide-y-0 sm:divide-x">
-          <div className="p-4 sm:p-5 min-w-0">
-            <div className="text-xs font-medium text-slate-500">Scoped Projects</div>
-            <div className="mt-1.5 font-mono text-2xl font-bold tracking-tight text-slate-900 tabular-nums">
-              {summaryStats.projectCount}
-            </div>
-            <div className="mt-1 text-xs text-slate-500 tabular-nums">
-              {summaryStats.activeProjectsCount} active ·{' '}
-              {summaryStats.projectCount - summaryStats.activeProjectsCount} other
-            </div>
+      {/* Header + filters (hidden on mobile when viewing mobile project detail page) */}
+      <div className={mobileViewingDetail ? 'hidden lg:block space-y-6' : 'space-y-6'}>
+        <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
+          <div>
+            <h1 className="font-display text-2xl font-bold tracking-tight text-slate-900">
+              Projects & Task Assignments
+            </h1>
+            <p className="mt-1 text-sm text-slate-600">
+              Organize project categories with dedicated task timelines, budgets, and mandays tracking.
+            </p>
           </div>
 
-          <div className="p-4 sm:p-5 min-w-0">
-            <div className="text-xs font-medium text-slate-500">Total Active Tasks</div>
-            <div className="mt-1.5 font-mono text-2xl font-bold tracking-tight text-slate-900 tabular-nums">
-              {summaryStats.totalActiveTasks}
-            </div>
-            <div className="mt-1 text-xs text-slate-500 tabular-nums">
-              {summaryStats.inProgressTasksCount} in progress · {summaryStats.totalTasksCount} total
-            </div>
-          </div>
-
-          <div className="p-4 sm:p-5 min-w-0">
-            <div className="text-xs font-medium text-slate-500">Pending Budget</div>
-            <div
-              className={`mt-1.5 font-mono text-2xl font-bold tracking-tight tabular-nums ${
-                summaryStats.pendingBudget < 0 ? 'text-red-600' : 'text-slate-900'
-              }`}
+          <div className="flex w-full sm:w-auto flex-wrap items-center gap-2 shrink-0 self-start md:self-auto">
+            <button
+              type="button"
+              onClick={() => setMobileFilterModalOpen(true)}
+              className="lg:hidden inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-md border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap"
             >
-              {formatCurrency(summaryStats.pendingBudget)}
-            </div>
-            <div className="mt-1 text-xs text-slate-500 font-mono tabular-nums truncate">
-              {formatCurrency(summaryStats.totalBudgetSpent)} spent of{' '}
-              {formatCurrency(summaryStats.totalBudgetLimit)}
-            </div>
-          </div>
+              <SlidersHorizontal className="h-3.5 w-3.5 text-slate-500" />
+              <span>Filter{activeMobileFilterCount > 0 ? ` (${activeMobileFilterCount})` : ''}</span>
+            </button>
 
-          <div className="p-4 sm:p-5 min-w-0">
-            <div className="flex items-center justify-between text-xs font-medium text-slate-500">
-              <span>Overall Progress</span>
-              <span className="font-mono text-slate-700 tabular-nums">
-                {summaryStats.completedTasksCount}/{summaryStats.totalTasksCount} done
-              </span>
-            </div>
-            <div className="mt-1.5 font-mono text-2xl font-bold tracking-tight text-slate-900 tabular-nums">
-              {summaryStats.overallProgressPct}%
-            </div>
-            <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
-              <div
-                className="h-full rounded-full bg-blue-600 transition-all"
-                style={{ width: `${summaryStats.overallProgressPct}%` }}
-              />
-            </div>
+            <button
+              type="button"
+              onClick={() => {
+                pulseProgress(240);
+                setIsGlobalGanttOpen(true);
+              }}
+              className="hidden sm:inline-flex min-h-[42px] sm:min-h-0 flex-1 sm:flex-initial items-center justify-center gap-1.5 rounded-md border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap"
+            >
+              <ChartGantt className="h-4 w-4 text-emerald-600" />
+              <span>Global Gantt ({activeProjectsTotal})</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={onOpenNewProject}
+              className="inline-flex min-h-[42px] sm:min-h-0 flex-1 sm:flex-initial items-center justify-center gap-1.5 rounded-md bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-700 whitespace-nowrap"
+            >
+              <FolderPlus className="h-4 w-4" />
+              <span>New Project</span>
+            </button>
           </div>
         </div>
-      </section>
 
-      {/* Filter toolbar */}
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between rounded-lg border border-slate-200 bg-white p-3">
-        <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
-          <div className="grid grid-cols-3 w-full sm:w-auto sm:flex items-center gap-1 rounded-md bg-slate-100 p-1">
-            {(['all', 'fulltime', 'freelance'] as const).map((t) => (
+        {/* Portfolio Summary Stats Card (desktop/tablet) */}
+        <section
+          aria-label="Projects summary statistics"
+          className="hidden sm:block rounded-lg border border-slate-200 bg-white overflow-hidden"
+        >
+          <div className="grid grid-cols-1 divide-y divide-slate-200 sm:grid-cols-2 lg:grid-cols-4 lg:divide-y-0 sm:divide-x">
+            <div className="p-4 sm:p-5 min-w-0">
+              <div className="text-xs font-medium text-slate-500">Scoped Projects</div>
+              <div className="mt-1.5 font-mono text-2xl font-bold tracking-tight text-slate-900 tabular-nums">
+                {summaryStats.projectCount}
+              </div>
+              <div className="mt-1 text-xs text-slate-500 tabular-nums">
+                {summaryStats.activeProjectsCount} active ·{' '}
+                {summaryStats.projectCount - summaryStats.activeProjectsCount} other
+              </div>
+            </div>
+
+            <div className="p-4 sm:p-5 min-w-0">
+              <div className="text-xs font-medium text-slate-500">Total Active Tasks</div>
+              <div className="mt-1.5 font-mono text-2xl font-bold tracking-tight text-slate-900 tabular-nums">
+                {summaryStats.totalActiveTasks}
+              </div>
+              <div className="mt-1 text-xs text-slate-500 tabular-nums">
+                {summaryStats.inProgressTasksCount} in progress · {summaryStats.totalTasksCount} total
+              </div>
+            </div>
+
+            <div className="p-4 sm:p-5 min-w-0">
+              <div className="text-xs font-medium text-slate-500">Pending Budget</div>
+              <div
+                className={`mt-1.5 font-mono text-2xl font-bold tracking-tight tabular-nums ${
+                  summaryStats.pendingBudget < 0 ? 'text-red-600' : 'text-slate-900'
+                }`}
+              >
+                {formatCurrency(summaryStats.pendingBudget)}
+              </div>
+              <div className="mt-1 text-xs text-slate-500 font-mono tabular-nums truncate">
+                {formatCurrency(summaryStats.totalBudgetSpent)} spent of{' '}
+                {formatCurrency(summaryStats.totalBudgetLimit)}
+              </div>
+            </div>
+
+            <div className="p-4 sm:p-5 min-w-0">
+              <div className="flex items-center justify-between text-xs font-medium text-slate-500">
+                <span>Overall Progress</span>
+                <span className="font-mono text-slate-700 tabular-nums">
+                  {summaryStats.completedTasksCount}/{summaryStats.totalTasksCount} done
+                </span>
+              </div>
+              <div className="mt-1.5 font-mono text-2xl font-bold tracking-tight text-slate-900 tabular-nums">
+                {summaryStats.overallProgressPct}%
+              </div>
+              <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
+                <div
+                  className="h-full rounded-full bg-blue-600 transition-all"
+                  style={{ width: `${summaryStats.overallProgressPct}%` }}
+                />
+              </div>
+            </div>
+          </div>
+        </section>
+
+        {/* Desktop Filter toolbar (hidden on < lg so mobile main page has zero form inputs) */}
+        <div className="hidden lg:flex flex-row items-center justify-between gap-3 rounded-lg border border-slate-200 bg-white p-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="flex flex-wrap items-center gap-1 rounded-md bg-slate-100 p-1">
               <button
-                key={t}
                 type="button"
                 onClick={() => {
-                  setTrackFilter(t);
-                  notifyFilterChange(
-                    'Track filter updated',
-                    t === 'all' ? 'All tracks' : trackLabel(t)
-                  );
+                  setTrackFilter('all');
+                  notifyFilterChange('Category filter updated', 'All Categories');
                 }}
-                className={`rounded px-2.5 sm:px-3 py-2 sm:py-1.5 text-xs font-medium transition-colors whitespace-nowrap text-center ${
-                  trackFilter === t
+                className={`rounded px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
+                  trackFilter === 'all'
                     ? 'bg-white text-slate-900 shadow-xs'
                     : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
-                {t === 'all' ? 'All Tracks' : trackLabel(t)}
+                All Categories
               </button>
-            ))}
-          </div>
+              {categories.map((cat) => (
+                <button
+                  key={cat.id}
+                  type="button"
+                  onClick={() => {
+                    setTrackFilter(cat.id);
+                    notifyFilterChange('Category filter updated', cat.name);
+                  }}
+                  className={`rounded px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
+                    trackFilter === cat.id
+                      ? 'bg-white text-slate-900 shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  {cat.name}
+                </button>
+              ))}
+            </div>
 
-          <select
-            value={statusFilter}
-            onChange={(e) => {
-              const val = e.target.value as 'all' | ProjectStatus;
-              setStatusFilter(val);
-              notifyFilterChange(
-                'Project status filter updated',
-                val === 'all' ? 'All statuses' : projectStatusLabel(val)
-              );
-            }}
-            className="flex-1 sm:flex-initial min-h-[38px] sm:min-h-0 rounded-md border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 focus:border-blue-600 focus:outline-none"
-            aria-label="Filter by project status"
-          >
-            <option value="all">All Statuses</option>
-            <option value="active">Active</option>
-            <option value="on_hold">On Hold</option>
-            <option value="completed">Completed</option>
-            <option value="archived">Archived</option>
-          </select>
-
-          {statusFilter === 'all' && (
-            <button
-              type="button"
-              onClick={() => {
-                const next = !showArchived;
-                setShowArchived(next);
+            <select
+              value={statusFilter}
+              onChange={(e) => {
+                const val = e.target.value as 'all' | ProjectStatus;
+                setStatusFilter(val);
                 notifyFilterChange(
-                  next ? 'Archived projects shown' : 'Archived projects hidden'
+                  'Project status filter updated',
+                  val === 'all' ? 'All statuses' : projectStatusLabel(val)
                 );
               }}
-              className={`inline-flex min-h-[38px] sm:min-h-0 items-center justify-center gap-1.5 rounded-md border px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
-                showArchived
-                  ? 'border-blue-200 bg-blue-50 text-blue-700'
-                  : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
-              }`}
+              className="rounded-md border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 focus:border-blue-600 focus:outline-none"
+              aria-label="Filter by project status"
             >
-              <Archive className="h-3.5 w-3.5" />
-              <span>
-                {showArchived
-                  ? `Hide Archived (${archivedCount})`
-                  : `Show Archived (${archivedCount})`}
-              </span>
-            </button>
-          )}
-        </div>
+              <option value="all">All Statuses</option>
+              <option value="active">Active</option>
+              <option value="on_hold">On Hold</option>
+              <option value="completed">Completed</option>
+              <option value="archived">Archived</option>
+            </select>
 
-        <div className="relative w-full sm:w-64">
-          <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
-          <input
-            type="text"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search projects..."
-            className="w-full min-h-[40px] sm:min-h-0 rounded-md border border-slate-200 bg-slate-50 pl-8 pr-3 py-1.5 text-xs text-slate-900 focus:border-blue-600 focus:bg-white focus:outline-none"
-          />
+            {statusFilter === 'all' && (
+              <button
+                type="button"
+                onClick={() => {
+                  const next = !showArchived;
+                  setShowArchived(next);
+                  notifyFilterChange(
+                    next ? 'Archived projects shown' : 'Archived projects hidden'
+                  );
+                }}
+                className={`inline-flex items-center justify-center gap-1.5 rounded-md border px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
+                  showArchived
+                    ? 'border-blue-200 bg-blue-50 text-blue-700'
+                    : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                }`}
+              >
+                <Archive className="h-3.5 w-3.5" />
+                <span>
+                  {showArchived
+                    ? `Hide Archived (${archivedCount})`
+                    : `Show Archived (${archivedCount})`}
+                </span>
+              </button>
+            )}
+          </div>
+
+          <div className="relative w-64">
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+            <input
+              type="text"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Search projects..."
+              className="w-full rounded-md border border-slate-200 bg-slate-50 pl-8 pr-3 py-1.5 text-xs text-slate-900 focus:border-blue-600 focus:bg-white focus:outline-none"
+            />
+          </div>
         </div>
       </div>
 
@@ -512,7 +556,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
         <div className="rounded-lg border border-slate-200 bg-white p-10 text-center">
           <p className="text-sm font-medium text-slate-900">No matching projects found</p>
           <p className="mt-1 text-xs text-slate-500">
-            Adjust your filters or create a new full-time or freelance project.
+            Adjust your filters or create a new project.
           </p>
           <button
             type="button"
@@ -525,8 +569,12 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
         </div>
       ) : (
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-          {/* Left project list */}
-          <div ref={projectListRef} className="min-w-0 lg:col-span-4 space-y-2.5">
+          {/* Left project list (hidden on < lg when viewing detail subpage) */}
+          <div
+            className={`min-w-0 lg:col-span-4 space-y-2.5 ${
+              mobileViewingDetail ? 'hidden lg:block' : 'block'
+            }`}
+          >
             {filteredProjects.map((project) => {
               const isSelected = activeProject?.id === project.id;
               const spent = spendMap.get(project.id) ?? 0;
@@ -541,15 +589,11 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                   onClick={() => {
                     pulseProgress(180);
                     onSelectProject(project.id);
-                    if (typeof window !== 'undefined' && window.innerWidth < 1024) {
-                      window.requestAnimationFrame(() => {
-                        scrollTargetWithinMain(projectDetailRef.current);
-                      });
-                    }
+                    setMobileViewingDetail(true);
                   }}
                   className={`w-full rounded-lg border p-4 text-left transition-colors ${
                     isSelected
-                      ? 'border-blue-600 bg-blue-50/40'
+                      ? 'lg:border-blue-600 lg:bg-blue-50/40 border-slate-200 bg-white hover:bg-slate-50'
                       : 'border-slate-200 bg-white hover:bg-slate-50'
                   }`}
                 >
@@ -567,13 +611,16 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                         {project.name}
                       </span>
                     </div>
-                    <span className="text-[11px] font-medium text-slate-500 shrink-0">
-                      {projectStatusLabel(project.status)}
-                    </span>
+                    <div className="flex items-center gap-1 shrink-0">
+                      <span className="text-[11px] font-medium text-slate-500">
+                        {projectStatusLabel(project.status)}
+                      </span>
+                      <ChevronRight className="h-4 w-4 text-slate-400 lg:hidden" />
+                    </div>
                   </div>
 
                   <div className="mt-1.5 text-xs text-slate-500 truncate">
-                    {trackLabel(project.track)} · {project.clientOrDept}
+                    {trackLabel(project.track, categories)} · {project.clientOrDept}
                   </div>
 
                   <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-2.5 text-xs tabular-nums">
@@ -587,22 +634,23 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
             })}
           </div>
 
-          {/* Right selected project workspace */}
+          {/* Right selected project workspace (on < lg shown only when mobileViewingDetail is true) */}
           {activeProject && (
             <div
-              ref={projectDetailRef}
-              className="min-w-0 lg:col-span-8 rounded-lg border border-slate-200 bg-white scroll-mt-4"
+              className={`min-w-0 lg:col-span-8 rounded-lg border border-slate-200 bg-white ${
+                mobileViewingDetail ? 'block' : 'hidden lg:block'
+              }`}
             >
               {/* Project header */}
               <div className="border-b border-slate-200 p-4 sm:p-6">
                 <div className="mb-3 flex items-center justify-between lg:hidden">
                   <button
                     type="button"
-                    onClick={() => scrollTargetWithinMain(projectListRef.current)}
-                    className="inline-flex min-h-[34px] items-center gap-1.5 rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-medium text-slate-600 hover:bg-slate-100"
+                    onClick={() => setMobileViewingDetail(false)}
+                    className="inline-flex min-h-[36px] items-center gap-1.5 rounded-md border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100"
                   >
-                    <ArrowUp className="h-3.5 w-3.5" />
-                    <span>All Projects ({filteredProjects.length})</span>
+                    <ArrowLeft className="h-3.5 w-3.5" />
+                    <span>Back to Projects</span>
                   </button>
                 </div>
 
@@ -613,7 +661,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                         {activeProject.code}
                       </span>
                       <span aria-hidden="true">·</span>
-                      <span>{trackLabel(activeProject.track)}</span>
+                      <span>{trackLabel(activeProject.track, categories)}</span>
                       <span aria-hidden="true">·</span>
                       <span>{activeProject.clientOrDept}</span>
                       <span aria-hidden="true">·</span>
@@ -754,6 +802,77 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                         style={{ width: `${Math.min(100, activeBudgetPct)}%` }}
                       />
                     </div>
+
+                    {activeBudgetBreakdown && (
+                      <div className="mt-3 grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+                        {[
+                          {
+                            label: 'Transport Budget',
+                            spent: activeBudgetBreakdown.transportSpent,
+                            allocated: activeBudgetBreakdown.transportAllocated,
+                            tone: 'bg-amber-500',
+                          },
+                          {
+                            label: 'Labour Cost Budget',
+                            spent: activeBudgetBreakdown.labourSpent,
+                            allocated: activeBudgetBreakdown.labourAllocated,
+                            tone: 'bg-indigo-600',
+                          },
+                          {
+                            label: 'Other / Operational',
+                            spent: activeBudgetBreakdown.otherSpent,
+                            allocated: activeBudgetBreakdown.otherAllocated,
+                            tone: 'bg-slate-600',
+                          },
+                        ].map((item) => {
+                          const itemPct =
+                            item.allocated > 0
+                              ? Math.round((item.spent / item.allocated) * 100)
+                              : item.spent > 0
+                                ? 100
+                                : 0;
+                          return (
+                            <div
+                              key={item.label}
+                              className="rounded-md border border-slate-200 bg-white px-3 py-2"
+                            >
+                              <div className="flex items-center justify-between gap-1 text-[11px]">
+                                <span className="font-medium text-slate-600 truncate">
+                                  {item.label}
+                                </span>
+                                <span className="font-mono text-slate-500 tabular-nums shrink-0">
+                                  {item.allocated > 0 ? `${itemPct}%` : '—'}
+                                </span>
+                              </div>
+                              <div className="mt-1 font-mono text-[11px] font-semibold text-slate-900 tabular-nums truncate">
+                                {formatCurrency(item.spent)}{' '}
+                                <span className="font-normal text-slate-400">
+                                  / {formatCurrency(item.allocated)}
+                                </span>
+                              </div>
+                              <div className="mt-1.5 h-1 w-full overflow-hidden rounded-full bg-slate-100">
+                                <div
+                                  className={`h-full rounded-full ${
+                                    item.allocated > 0 && itemPct >= 100
+                                      ? 'bg-red-600'
+                                      : item.tone
+                                  }`}
+                                  style={{
+                                    width: `${
+                                      item.allocated > 0
+                                        ? Math.min(100, itemPct)
+                                        : item.spent > 0
+                                          ? 100
+                                          : 0
+                                    }%`,
+                                  }}
+                                />
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
                   </div>
 
                   <div className="border-t border-slate-200/80 pt-3.5">
@@ -954,7 +1073,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                               );
                             }}
                             aria-label="Filter project tasks by priority"
-                            className="rounded-md border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 focus:border-blue-600 focus:outline-none"
+                            className="hidden md:inline-block rounded-md border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 focus:border-blue-600 focus:outline-none"
                           >
                             <option value="all">All Priorities</option>
                             <option value="urgent">Urgent</option>
@@ -1150,7 +1269,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                           No expenses logged for this project
                         </p>
                         <p className="mt-1 text-xs text-slate-500">
-                          Track software, contractor, or operational costs against the{' '}
+                          Track transport, labour, software, or operational costs against the{' '}
                           {formatCurrency(activeProject.budgetLimit)} allocation.
                         </p>
                       </div>
@@ -1171,7 +1290,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                                     {formatShortDate(exp.date)}
                                   </span>
                                   <span aria-hidden="true">·</span>
-                                  <span className="capitalize">{exp.category}</span>
+                                  <span>{expenseCategoryLabel(exp.category)}</span>
                                 </div>
                               </div>
                               <div className="font-mono text-xs font-semibold text-slate-900 tabular-nums shrink-0 pt-0.5">
@@ -1198,7 +1317,9 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                                     {formatShortDate(exp.date)}
                                   </td>
                                   <td className="font-medium text-slate-900">{exp.title}</td>
-                                  <td className="capitalize text-slate-600">{exp.category}</td>
+                                  <td className="text-slate-600">
+                                    {expenseCategoryLabel(exp.category)}
+                                  </td>
                                   <td className="text-right font-mono font-medium text-slate-900 tabular-nums">
                                     {formatCurrency(exp.amount)}
                                   </td>
@@ -1272,9 +1393,14 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                             log.endTime
                           );
                           return (
-                            <div key={log.id} className="py-3 flex items-start sm:items-center justify-between gap-3 sm:gap-4">
+                            <div
+                              key={log.id}
+                              className="py-3 flex items-start sm:items-center justify-between gap-3 sm:gap-4"
+                            >
                               <div className="min-w-0">
-                                <div className="text-sm font-medium text-slate-900 break-words">{log.title}</div>
+                                <div className="text-sm font-medium text-slate-900 break-words">
+                                  {log.title}
+                                </div>
                                 <div className="mt-0.5 text-xs text-slate-500">
                                   {formatFullDate(log.date)}
                                   {timeRange ? (
@@ -1302,8 +1428,125 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
         </div>
       )}
 
+      {/* Fullscreen Filter Projects Modal for Mobile */}
+      {mobileFilterModalOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-stretch justify-center bg-slate-900/45 p-0 overflow-hidden"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Filter Projects"
+        >
+          <div className="flex h-full w-full flex-col bg-white overflow-hidden">
+            <div className="flex shrink-0 items-center justify-between border-b border-slate-200 px-4 py-3.5">
+              <h2 className="font-display text-lg font-bold text-slate-900">
+                Filter Projects
+              </h2>
+              <button
+                type="button"
+                onClick={() => setMobileFilterModalOpen(false)}
+                className="inline-flex h-10 w-10 items-center justify-center rounded-md text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-4 space-y-4">
+              <label className="block text-xs font-medium text-slate-700">
+                Search Projects
+                <div className="relative mt-1.5">
+                  <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+                  <input
+                    type="text"
+                    value={search}
+                    onChange={(e) => setSearch(e.target.value)}
+                    placeholder="Code, name, client..."
+                    className="w-full rounded-md border border-slate-200 bg-white pl-8 pr-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+                  />
+                </div>
+              </label>
+
+              <label className="block text-xs font-medium text-slate-700">
+                Project Category
+                <select
+                  value={trackFilter}
+                  onChange={(e) => setTrackFilter(e.target.value as 'all' | WorkTrack)}
+                  className="mt-1.5 w-full rounded-md border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+                >
+                  <option value="all">All Categories</option>
+                  {categories.map((cat) => (
+                    <option key={cat.id} value={cat.id}>
+                      {cat.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+
+              <label className="block text-xs font-medium text-slate-700">
+                Project Status
+                <select
+                  value={statusFilter}
+                  onChange={(e) =>
+                    setStatusFilter(e.target.value as 'all' | ProjectStatus)
+                  }
+                  className="mt-1.5 w-full rounded-md border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+                >
+                  <option value="all">All Statuses</option>
+                  <option value="active">Active</option>
+                  <option value="on_hold">On Hold</option>
+                  <option value="completed">Completed</option>
+                  <option value="archived">Archived</option>
+                </select>
+              </label>
+
+              {statusFilter === 'all' && (
+                <div className="flex items-center justify-between rounded-md border border-slate-200 bg-slate-50 px-3 py-2.5">
+                  <span className="text-xs font-medium text-slate-700">
+                    Show Archived ({archivedCount})
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setShowArchived((v) => !v)}
+                    className={`rounded-md border px-3 py-1.5 text-xs font-semibold ${
+                      showArchived
+                        ? 'border-blue-200 bg-blue-50 text-blue-700'
+                        : 'border-slate-200 bg-white text-slate-600'
+                    }`}
+                  >
+                    {showArchived ? 'Shown' : 'Hidden'}
+                  </button>
+                </div>
+              )}
+
+              <div className="flex flex-col gap-2 pt-3 border-t border-slate-200">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setTrackFilter('all');
+                    setStatusFilter('all');
+                    setShowArchived(false);
+                    setSearch('');
+                    notifyFilterChange('Project filters reset');
+                  }}
+                  className="min-h-[42px] rounded-md border border-slate-200 bg-white px-4 py-2 text-xs font-medium text-slate-700"
+                >
+                  Reset Filters
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setMobileFilterModalOpen(false)}
+                  className="min-h-[42px] rounded-md bg-blue-600 px-4 py-2 text-xs font-semibold text-white"
+                >
+                  Apply ({filteredProjects.length} projects)
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
       <ProjectsGanttModal
         project={ganttProject}
+        projectCategories={categories}
         onClose={() => setGanttProject(null)}
         tasks={tasks}
         onEditTask={onEditTask}
@@ -1314,6 +1557,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
         isOpen={isGlobalGanttOpen}
         onClose={() => setIsGlobalGanttOpen(false)}
         projects={projects}
+        projectCategories={categories}
         tasks={tasks}
       />
     </div>

@@ -1,4 +1,13 @@
-import { PriorityLevel, ProjectStatus, TaskStatus, WorkTrack } from '../types';
+import {
+  Expense,
+  ExpenseCategory,
+  PriorityLevel,
+  Project,
+  ProjectCategory,
+  ProjectStatus,
+  TaskStatus,
+  WorkTrack,
+} from '../types';
 
 export function getTodayISO(): string {
   const now = new Date();
@@ -176,8 +185,120 @@ export function formatRelativeDeadline(deadlineISO: string): {
   return { label: `Due ${formatShortDate(deadlineISO)}`, tone: 'normal' };
 }
 
-export function trackLabel(track: WorkTrack): string {
-  return track === 'fulltime' ? 'Full-time' : 'Freelance';
+export function trackLabel(
+  track: WorkTrack,
+  categories?: ProjectCategory[]
+): string {
+  const matched = categories?.find((c) => c.id === track);
+  if (matched) return matched.name;
+  if (track === 'fulltime') return 'Full-time';
+  if (track === 'freelance') return 'Freelance';
+  if (track === 'maintenance') return 'Maintenance';
+  if (!track) return 'Uncategorized';
+  return track
+    .split(/[-_]+/)
+    .filter(Boolean)
+    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+    .join(' ');
+}
+
+export function getCategoryColor(
+  track: WorkTrack,
+  categories?: ProjectCategory[]
+): string {
+  const matched = categories?.find((c) => c.id === track);
+  if (matched?.color) return matched.color;
+  if (track === 'fulltime') return '#2563eb';
+  if (track === 'freelance') return '#059669';
+  if (track === 'maintenance') return '#d97706';
+  return '#475569';
+}
+
+export function getCategoryCodePrefix(
+  track: WorkTrack,
+  categories?: ProjectCategory[]
+): string {
+  const matched = categories?.find((c) => c.id === track);
+  if (matched?.codePrefix?.trim()) return matched.codePrefix.trim().toUpperCase();
+  if (track === 'fulltime') return 'FT';
+  if (track === 'freelance') return 'FL';
+  if (track === 'maintenance') return 'MNT';
+  return (
+    track
+      .replace(/[^a-zA-Z0-9]/g, '')
+      .slice(0, 3)
+      .toUpperCase() || 'PRJ'
+  );
+}
+
+export function expenseCategoryLabel(category: ExpenseCategory): string {
+  switch (category) {
+    case 'software':
+      return 'Software / SaaS';
+    case 'hardware':
+      return 'Hardware & Gear';
+    case 'contractor':
+      return 'Contractor';
+    case 'labour':
+      return 'Labour Cost';
+    case 'travel':
+      return 'Transport & Travel';
+    case 'marketing':
+      return 'Marketing';
+    case 'operations':
+      return 'Operations';
+    case 'other':
+    default:
+      return 'Other';
+  }
+}
+
+export interface ProjectBudgetBreakdown {
+  totalBudget: number;
+  transportAllocated: number;
+  labourAllocated: number;
+  otherAllocated: number;
+  transportSpent: number;
+  labourSpent: number;
+  otherSpent: number;
+  totalSpent: number;
+}
+
+export function getProjectBudgetBreakdown(
+  project: Pick<Project, 'id' | 'budgetLimit' | 'budgetTransport' | 'budgetLabour'>,
+  expenses: Expense[]
+): ProjectBudgetBreakdown {
+  const totalBudget = Math.max(0, Number(project.budgetLimit) || 0);
+  const transportAllocated = Math.max(0, Number(project.budgetTransport) || 0);
+  const labourAllocated = Math.max(0, Number(project.budgetLabour) || 0);
+  const otherAllocated = Math.max(0, totalBudget - transportAllocated - labourAllocated);
+
+  let transportSpent = 0;
+  let labourSpent = 0;
+  let otherSpent = 0;
+
+  for (const exp of expenses) {
+    if (exp.projectId !== project.id) continue;
+    const amt = Math.max(0, Number(exp.amount) || 0);
+    if (exp.category === 'travel') {
+      transportSpent += amt;
+    } else if (exp.category === 'labour' || exp.category === 'contractor') {
+      labourSpent += amt;
+    } else {
+      otherSpent += amt;
+    }
+  }
+
+  return {
+    totalBudget,
+    transportAllocated,
+    labourAllocated,
+    otherAllocated,
+    transportSpent,
+    labourSpent,
+    otherSpent,
+    totalSpent: transportSpent + labourSpent + otherSpent,
+  };
 }
 
 export function projectStatusLabel(status: ProjectStatus): string {
@@ -254,11 +375,72 @@ export function splitAndSortProjects<
     return byCode !== 0 ? byCode : a.name.localeCompare(b.name);
   };
   const fulltime = projects.filter((p) => p.track === 'fulltime').sort(byCodeThenName);
-  const freelance = projects.filter((p) => p.track === 'freelance').sort(byCodeThenName);
+  const freelance = projects.filter((p) => p.track !== 'fulltime').sort(byCodeThenName);
   return {
     fulltime,
     freelance,
     ordered: [...fulltime, ...freelance],
   };
+}
+
+export function groupProjectsByCategory<
+  T extends { track: WorkTrack; code: string; name: string },
+>(
+  projects: T[],
+  categories?: ProjectCategory[]
+): Array<{
+  categoryId: string;
+  label: string;
+  color: string;
+  projects: T[];
+}> {
+  const byCodeThenName = (a: T, b: T) => {
+    const byCode = compareProjectCode(a.code, b.code);
+    return byCode !== 0 ? byCode : a.name.localeCompare(b.name);
+  };
+
+  const groups: Array<{
+    categoryId: string;
+    label: string;
+    color: string;
+    projects: T[];
+  }> = [];
+  const handledTracks = new Set<string>();
+
+  if (Array.isArray(categories) && categories.length > 0) {
+    for (const cat of categories) {
+      handledTracks.add(cat.id);
+      const matching = projects
+        .filter((p) => p.track === cat.id)
+        .sort(byCodeThenName);
+      if (matching.length > 0) {
+        groups.push({
+          categoryId: cat.id,
+          label: cat.name,
+          color: cat.color || '#2563eb',
+          projects: matching,
+        });
+      }
+    }
+  }
+
+  const remainingByTrack = new Map<string, T[]>();
+  for (const proj of projects) {
+    if (handledTracks.has(proj.track)) continue;
+    const list = remainingByTrack.get(proj.track) ?? [];
+    list.push(proj);
+    remainingByTrack.set(proj.track, list);
+  }
+
+  for (const [track, list] of remainingByTrack.entries()) {
+    groups.push({
+      categoryId: track,
+      label: trackLabel(track, categories),
+      color: getCategoryColor(track, categories),
+      projects: [...list].sort(byCodeThenName),
+    });
+  }
+
+  return groups;
 }
 

@@ -6,12 +6,14 @@ import {
   Meeting,
   NotificationSettings,
   Project,
+  ProjectCategory,
   Task,
   WorkLog,
 } from '../types';
 import { addDaysISO, getTodayISO } from '../utils/format';
 
 export interface WorkspaceState {
+  projectCategories: ProjectCategory[];
   projects: Project[];
   maintenanceProjects: MaintenanceProject[];
   tasks: Task[];
@@ -26,8 +28,36 @@ export interface WorkspaceState {
 
 export const STORAGE_KEY = 'freelancy_workspace_v1';
 
+export function createDefaultProjectCategories(): ProjectCategory[] {
+  const now = new Date().toISOString();
+  return [
+    {
+      id: 'fulltime',
+      name: 'Full-time',
+      codePrefix: 'FT',
+      color: '#2563eb',
+      createdAt: now,
+    },
+    {
+      id: 'freelance',
+      name: 'Freelance',
+      codePrefix: 'FL',
+      color: '#059669',
+      createdAt: now,
+    },
+    {
+      id: 'maintenance',
+      name: 'Maintenance',
+      codePrefix: 'MNT',
+      color: '#d97706',
+      createdAt: now,
+    },
+  ];
+}
+
 export function createInitialWorkspaceState(): WorkspaceState {
   const today = getTodayISO();
+  const projectCategories = createDefaultProjectCategories();
 
   const projects: Project[] = [
     {
@@ -38,6 +68,8 @@ export function createInitialWorkspaceState(): WorkspaceState {
       track: 'fulltime',
       status: 'active',
       budgetLimit: 24000000,
+      budgetTransport: 1500000,
+      budgetLabour: 12000000,
       allocatedMandays: 20,
       description: 'Migrate recurring subscription invoicing and audit logging for full-time engineering sprint.',
       startDate: addDaysISO(today, -14),
@@ -53,6 +85,8 @@ export function createInitialWorkspaceState(): WorkspaceState {
       track: 'freelance',
       status: 'active',
       budgetLimit: 12000000,
+      budgetTransport: 1200000,
+      budgetLabour: 7500000,
       allocatedMandays: 12,
       description: 'Client-facing portfolio dashboard, responsive design system, and interactive chart components.',
       startDate: addDaysISO(today, -10),
@@ -68,6 +102,8 @@ export function createInitialWorkspaceState(): WorkspaceState {
       track: 'freelance',
       status: 'active',
       budgetLimit: 6500000,
+      budgetTransport: 600000,
+      budgetLabour: 3500000,
       allocatedMandays: 8,
       description: 'Custom scheduling flow and automated invoice triggers for photography studio client.',
       startDate: addDaysISO(today, -5),
@@ -355,6 +391,7 @@ export function createInitialWorkspaceState(): WorkspaceState {
   ];
 
   return {
+    projectCategories,
     projects,
     maintenanceProjects,
     tasks,
@@ -388,20 +425,33 @@ export function loadLegacyLocalWorkspace(): WorkspaceState | null {
     if (!raw) return null;
     const parsed = JSON.parse(raw) as Partial<WorkspaceState>;
     const fallback = createInitialWorkspaceState();
+    const loadedCategories =
+      Array.isArray(parsed.projectCategories) && parsed.projectCategories.length > 0
+        ? parsed.projectCategories
+        : fallback.projectCategories;
     const loadedProjects = Array.isArray(parsed.projects)
       ? parsed.projects.map((p, idx) => ({
           ...p,
+          budgetTransport:
+            typeof p.budgetTransport === 'number' && Number.isFinite(p.budgetTransport)
+              ? Math.max(0, p.budgetTransport)
+              : 0,
+          budgetLabour:
+            typeof p.budgetLabour === 'number' && Number.isFinite(p.budgetLabour)
+              ? Math.max(0, p.budgetLabour)
+              : 0,
           allocatedMandays:
             typeof p.allocatedMandays === 'number' && Number.isFinite(p.allocatedMandays)
               ? Math.max(0, p.allocatedMandays)
               : 0,
           code:
             p.code && p.code.trim()
-              ? p.code
+              ? p.code.slice(0, 50)
               : `${p.track === 'fulltime' ? 'FT' : 'FL'}-${101 + idx}`,
         }))
       : fallback.projects;
     return {
+      projectCategories: loadedCategories,
       projects: loadedProjects,
       maintenanceProjects: Array.isArray(parsed.maintenanceProjects)
         ? parsed.maintenanceProjects

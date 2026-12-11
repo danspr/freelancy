@@ -20,6 +20,7 @@ import {
   OutlookCalendarEvent,
   OutlookUser,
   Project,
+  ProjectCategory,
   Task,
   TaskStatus,
   VisitStatus,
@@ -28,6 +29,7 @@ import {
 } from './types';
 import {
   clearLegacyLocalWorkspace,
+  createDefaultProjectCategories,
   createInitialWorkspaceState,
   loadLegacyLocalWorkspace,
   WorkspaceState,
@@ -333,13 +335,27 @@ export default function App() {
         let nextWorkspace: WorkspaceState;
         if (res.initialized && res.workspace) {
           const fallbackDefaults = createInitialWorkspaceState();
+          const hydratedCategories =
+            Array.isArray(res.workspace.projectCategories) &&
+            res.workspace.projectCategories.length > 0
+              ? res.workspace.projectCategories
+              : createDefaultProjectCategories();
           nextWorkspace = {
             ...res.workspace,
+            projectCategories: hydratedCategories,
             projects: (res.workspace.projects ?? []).map((p) => ({
               ...p,
+              budgetTransport:
+                typeof p.budgetTransport === 'number' && Number.isFinite(p.budgetTransport)
+                  ? Math.max(0, p.budgetTransport)
+                  : 0,
+              budgetLabour:
+                typeof p.budgetLabour === 'number' && Number.isFinite(p.budgetLabour)
+                  ? Math.max(0, p.budgetLabour)
+                  : 0,
               allocatedMandays:
                 typeof p.allocatedMandays === 'number' && Number.isFinite(p.allocatedMandays)
-                  ? p.allocatedMandays
+                  ? Math.max(0, p.allocatedMandays)
                   : 0,
             })),
             dailyTasks: Array.isArray(res.workspace.dailyTasks)
@@ -822,6 +838,113 @@ export default function App() {
           setSelectedProjectId(null);
         }
         notifySuccess('Project deleted', `${project.code} · ${project.name}`);
+      },
+    });
+  };
+
+  // Project Category CRUD
+  const handleAddProjectCategory = (
+    data: Omit<ProjectCategory, 'id' | 'createdAt'>
+  ) => {
+    const cleanName = data.name.trim();
+    if (!cleanName) return;
+    const baseSlug =
+      cleanName
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '_')
+        .replace(/^_+|_+$/g, '')
+        .slice(0, 32) || 'category';
+    let candidateId = baseSlug;
+    let suffix = 2;
+    const existingIds = new Set(workspace.projectCategories.map((c) => c.id));
+    while (existingIds.has(candidateId) || candidateId === 'all' || candidateId === 'fulltime_maintenance') {
+      candidateId = `${baseSlug}_${suffix++}`;
+    }
+    const cleanPrefix =
+      data.codePrefix
+        .trim()
+        .toUpperCase()
+        .replace(/[^A-Z0-9_-]/g, '')
+        .slice(0, 12) ||
+      cleanName
+        .replace(/[^a-zA-Z0-9]/g, '')
+        .slice(0, 3)
+        .toUpperCase() ||
+      'CAT';
+
+    const newCategory: ProjectCategory = {
+      id: candidateId,
+      name: cleanName,
+      codePrefix: cleanPrefix,
+      color: data.color || '#2563eb',
+      createdAt: new Date().toISOString(),
+    };
+    setWorkspace((prev) => ({
+      ...prev,
+      projectCategories: [...prev.projectCategories, newCategory],
+    }));
+    notifySuccess('Project category added', `${newCategory.name} (${newCategory.codePrefix})`);
+  };
+
+  const handleUpdateProjectCategory = (
+    id: string,
+    data: Omit<ProjectCategory, 'id' | 'createdAt'>
+  ) => {
+    const cleanName = data.name.trim();
+    if (!cleanName) return;
+    const cleanPrefix =
+      data.codePrefix
+        .trim()
+        .toUpperCase()
+        .replace(/[^A-Z0-9_-]/g, '')
+        .slice(0, 12) ||
+      cleanName
+        .replace(/[^a-zA-Z0-9]/g, '')
+        .slice(0, 3)
+        .toUpperCase() ||
+      'CAT';
+    setWorkspace((prev) => ({
+      ...prev,
+      projectCategories: prev.projectCategories.map((c) =>
+        c.id === id
+          ? {
+              ...c,
+              name: cleanName,
+              codePrefix: cleanPrefix,
+              color: data.color || c.color,
+            }
+          : c
+      ),
+    }));
+    notifySuccess('Project category updated', `${cleanName} (${cleanPrefix})`);
+  };
+
+  const handleDeleteProjectCategory = (cat: ProjectCategory) => {
+    if (workspace.projectCategories.length <= 1) {
+      notifyError('Cannot delete category', 'At least one project category is required.');
+      return;
+    }
+    const fallbackCat = workspace.projectCategories.find((c) => c.id !== cat.id);
+    if (!fallbackCat) return;
+    const linkedProjects = workspace.projects.filter((p) => p.track === cat.id).length;
+
+    setDeleteConfirmRequest({
+      title: 'Delete Project Category?',
+      itemName: `${cat.name} (${cat.codePrefix})`,
+      description:
+        linkedProjects > 0
+          ? `${linkedProjects} project${linkedProjects === 1 ? '' : 's'} currently use this category and will be reassigned to "${fallbackCat.name}".`
+          : 'This will remove the category from your workspace settings.',
+      confirmLabel: 'Delete Category',
+      onConfirm: () => {
+        setWorkspace((prev) => ({
+          ...prev,
+          projectCategories: prev.projectCategories.filter((c) => c.id !== cat.id),
+          projects: prev.projects.map((p) =>
+            p.track === cat.id ? { ...p, track: fallbackCat.id } : p
+          ),
+        }));
+        notifySuccess('Project category deleted', cat.name);
       },
     });
   };
@@ -3360,6 +3483,7 @@ export default function App() {
           {activeSection === 'dashboard' && canAccessSection('dashboard') && (
             <DashboardView
               projects={workspace.projects}
+              projectCategories={workspace.projectCategories}
               maintenanceProjects={workspace.maintenanceProjects}
               tasks={workspace.tasks}
               expenses={workspace.expenses}
@@ -3398,6 +3522,7 @@ export default function App() {
           {activeSection === 'projects' && canAccessSection('projects') && (
             <ProjectsView
               projects={workspace.projects}
+              projectCategories={workspace.projectCategories}
               tasks={workspace.tasks}
               expenses={workspace.expenses}
               visits={workspace.visits}
@@ -3433,6 +3558,7 @@ export default function App() {
             <DailyTasksView
               tasks={workspace.tasks}
               projects={workspace.projects}
+              projectCategories={workspace.projectCategories}
               maintenanceProjects={workspace.maintenanceProjects}
               meetings={workspace.meetings}
               visits={workspace.visits}
@@ -3456,6 +3582,7 @@ export default function App() {
           {activeSection === 'tasks' && canAccessSection('tasks') && (
             <TasksView
               projects={workspace.projects}
+              projectCategories={workspace.projectCategories}
               maintenanceProjects={workspace.maintenanceProjects}
               tasks={workspace.tasks}
               deadlineLeadDays={workspace.settings.deadlineLeadDays}
@@ -3481,6 +3608,7 @@ export default function App() {
           {activeSection === 'calendar' && canAccessSection('calendar') && (
             <CalendarView
               projects={workspace.projects}
+              projectCategories={workspace.projectCategories}
               maintenanceProjects={workspace.maintenanceProjects}
               tasks={workspace.tasks}
               visits={workspace.visits}
@@ -3529,6 +3657,7 @@ export default function App() {
           {activeSection === 'visits' && canAccessSection('visits') && (
             <VisitsView
               projects={workspace.projects}
+              projectCategories={workspace.projectCategories}
               visits={workspace.visits}
               externalCalendarSyncEnabled={externalSyncEnabled}
               googleConnected={googleConnected}
@@ -3549,6 +3678,7 @@ export default function App() {
           {activeSection === 'budgets' && canAccessSection('budgets') && (
             <BudgetsView
               projects={workspace.projects}
+              projectCategories={workspace.projectCategories}
               expenses={workspace.expenses}
               budgetWarningPercent={workspace.settings.budgetWarningPercent}
               onOpenNewExpense={openNewExpense}
@@ -3561,6 +3691,7 @@ export default function App() {
           {activeSection === 'logs' && canAccessSection('logs') && (
             <WorkLogReportsView
               projects={workspace.projects}
+              projectCategories={workspace.projectCategories}
               maintenanceProjects={workspace.maintenanceProjects}
               tasks={workspace.tasks}
               meetings={workspace.meetings}
@@ -3612,6 +3743,17 @@ export default function App() {
               onUpdateSettings={(next) => {
                 if (!isReadOnly) handleUpdateSettings(next);
               }}
+              projectCategories={workspace.projectCategories}
+              projects={workspace.projects}
+              onAddProjectCategory={(data) => {
+                if (!isReadOnly) handleAddProjectCategory(data);
+              }}
+              onUpdateProjectCategory={(id, data) => {
+                if (!isReadOnly) handleUpdateProjectCategory(id, data);
+              }}
+              onDeleteProjectCategory={(cat) => {
+                if (!isReadOnly) handleDeleteProjectCategory(cat);
+              }}
               maintenanceProjects={workspace.maintenanceProjects}
               onAddMaintenanceProject={(data) => {
                 if (!isReadOnly) handleAddMaintenanceProject(data);
@@ -3658,6 +3800,7 @@ export default function App() {
       <ProjectModal
         open={projectModalOpen}
         editingProject={editingProject}
+        projectCategories={workspace.projectCategories}
         defaultBudgetLimit={workspace.settings.defaultProjectBudget}
         hoursPerManday={workspace.settings.hoursPerManday ?? 8}
         onClose={() => setProjectModalOpen(false)}
@@ -3667,6 +3810,7 @@ export default function App() {
       <TaskModal
         open={taskModalOpen}
         projects={workspace.projects}
+        projectCategories={workspace.projectCategories}
         maintenanceProjects={workspace.maintenanceProjects}
         editingTask={editingTask}
         defaultProjectId={taskDefaultProjectId}
@@ -3686,6 +3830,7 @@ export default function App() {
       <ExpenseModal
         open={expenseModalOpen}
         projects={workspace.projects}
+        projectCategories={workspace.projectCategories}
         defaultProjectId={expenseDefaultProjectId}
         defaultAmount={workspace.settings.defaultExpenseAmount}
         onClose={() => setExpenseModalOpen(false)}
@@ -3696,6 +3841,7 @@ export default function App() {
         open={dailyEntryModalOpen}
         initialDraft={dailyEntryDraft}
         projects={workspace.projects}
+        projectCategories={workspace.projectCategories}
         maintenanceProjects={workspace.maintenanceProjects}
         tasks={workspace.tasks}
         meetings={workspace.meetings}
@@ -3714,6 +3860,7 @@ export default function App() {
       <VisitModal
         open={visitModalOpen}
         projects={workspace.projects}
+        projectCategories={workspace.projectCategories}
         editingVisit={editingVisit}
         defaultProjectId={visitDefaultProjectId}
         defaultDate={visitDefaultDate}
@@ -3732,6 +3879,7 @@ export default function App() {
       <MeetingModal
         open={meetingModalOpen}
         projects={workspace.projects}
+        projectCategories={workspace.projectCategories}
         maintenanceProjects={workspace.maintenanceProjects}
         editingMeeting={editingMeeting}
         defaultDate={meetingDefaultDate}
