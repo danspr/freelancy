@@ -5,6 +5,7 @@ import {
   PriorityLevel,
   Project,
   ProjectCategory,
+  ProjectTaskCategory,
   Task,
   TaskStatus,
 } from '../types';
@@ -25,10 +26,12 @@ interface TaskModalProps {
   open: boolean;
   projects: Project[];
   projectCategories?: ProjectCategory[];
+  projectTaskCategories?: ProjectTaskCategory[];
   maintenanceProjects: MaintenanceProject[];
   editingTask: Task | null;
   defaultProjectId?: string;
   defaultPlanDate?: string;
+  defaultTaskCategoryId?: string;
   externalCalendarSyncEnabled: boolean;
   googleConnected: boolean;
   autoSyncDefault: boolean;
@@ -46,10 +49,12 @@ export const TaskModal: React.FC<TaskModalProps> = ({
   open,
   projects,
   projectCategories,
+  projectTaskCategories = [],
   maintenanceProjects,
   editingTask,
   defaultProjectId,
   defaultPlanDate,
+  defaultTaskCategoryId,
   externalCalendarSyncEnabled,
   googleConnected,
   autoSyncDefault,
@@ -61,6 +66,7 @@ export const TaskModal: React.FC<TaskModalProps> = ({
 }) => {
   const [projectSelection, setProjectSelection] = useState('');
   const [maintenanceProjectId, setMaintenanceProjectId] = useState('');
+  const [taskCategoryId, setTaskCategoryId] = useState('');
   const [title, setTitle] = useState('');
   const [priority, setPriority] = useState<PriorityLevel>('medium');
   const [status, setStatus] = useState<TaskStatus>('todo');
@@ -82,15 +88,22 @@ export const TaskModal: React.FC<TaskModalProps> = ({
     [projects, projectCategories]
   );
 
+  const availableTaskCategories = useMemo(() => {
+    if (!projectSelection || projectSelection === MAINTENANCE_OPTION_VALUE) return [];
+    return projectTaskCategories.filter((c) => c.projectId === projectSelection);
+  }, [projectTaskCategories, projectSelection]);
+
   useEffect(() => {
     if (!open) return;
     if (editingTask) {
       if (editingTask.maintenanceProjectId) {
         setProjectSelection(MAINTENANCE_OPTION_VALUE);
         setMaintenanceProjectId(editingTask.maintenanceProjectId);
+        setTaskCategoryId('');
       } else {
         setProjectSelection(editingTask.projectId);
         setMaintenanceProjectId(sortedMaintenanceProjects[0]?.id ?? '');
+        setTaskCategoryId(editingTask.taskCategoryId || '');
       }
       setTitle(editingTask.title);
       setPriority(editingTask.priority);
@@ -109,13 +122,22 @@ export const TaskModal: React.FC<TaskModalProps> = ({
       if (defaultIsMaintenance) {
         setProjectSelection(MAINTENANCE_OPTION_VALUE);
         setMaintenanceProjectId(defaultProjectId);
+        setTaskCategoryId('');
       } else {
-        setProjectSelection(
+        const resolvedProjectId =
           defaultProjectId ||
-            groupedProjects[0]?.projects[0]?.id ||
-            (sortedMaintenanceProjects.length > 0 ? MAINTENANCE_OPTION_VALUE : '')
-        );
+          groupedProjects[0]?.projects[0]?.id ||
+          (sortedMaintenanceProjects.length > 0 ? MAINTENANCE_OPTION_VALUE : '');
+        setProjectSelection(resolvedProjectId);
         setMaintenanceProjectId(sortedMaintenanceProjects[0]?.id ?? '');
+        const validDefaultCat =
+          defaultTaskCategoryId &&
+          projectTaskCategories.some(
+            (c) => c.id === defaultTaskCategoryId && c.projectId === resolvedProjectId
+          )
+            ? defaultTaskCategoryId
+            : '';
+        setTaskCategoryId(validDefaultCat);
       }
       setTitle('');
       setPriority('medium');
@@ -133,6 +155,8 @@ export const TaskModal: React.FC<TaskModalProps> = ({
     editingTask,
     defaultProjectId,
     defaultPlanDate,
+    defaultTaskCategoryId,
+    projectTaskCategories,
     groupedProjects,
     sortedMaintenanceProjects,
     autoSyncDefault,
@@ -184,10 +208,18 @@ export const TaskModal: React.FC<TaskModalProps> = ({
       return;
     }
 
+    const validTaskCategoryId =
+      !isMaintenanceSelected &&
+      taskCategoryId &&
+      availableTaskCategories.some((c) => c.id === taskCategoryId)
+        ? taskCategoryId
+        : undefined;
+
     onSave(
       {
         projectId: isMaintenanceSelected ? '' : projectSelection,
         maintenanceProjectId: isMaintenanceSelected ? maintenanceProjectId : undefined,
+        taskCategoryId: validTaskCategoryId,
         title: title.trim(),
         priority,
         status,
@@ -249,8 +281,17 @@ export const TaskModal: React.FC<TaskModalProps> = ({
               onChange={(e) => {
                 const val = e.target.value;
                 setProjectSelection(val);
-                if (val === MAINTENANCE_OPTION_VALUE && !maintenanceProjectId) {
-                  setMaintenanceProjectId(sortedMaintenanceProjects[0]?.id ?? '');
+                if (val === MAINTENANCE_OPTION_VALUE) {
+                  if (!maintenanceProjectId) {
+                    setMaintenanceProjectId(sortedMaintenanceProjects[0]?.id ?? '');
+                  }
+                  setTaskCategoryId('');
+                } else {
+                  setTaskCategoryId((prev) =>
+                    projectTaskCategories.some((c) => c.id === prev && c.projectId === val)
+                      ? prev
+                      : ''
+                  );
                 }
               }}
               className="mt-1.5 w-full rounded-md border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
@@ -271,6 +312,29 @@ export const TaskModal: React.FC<TaskModalProps> = ({
               ))}
             </select>
           </label>
+
+          {!isMaintenanceSelected && projectSelection && (
+            <label className="block text-xs font-medium text-slate-700">
+              Task Category <span className="font-normal text-slate-400">(Optional)</span>
+              <select
+                value={taskCategoryId}
+                onChange={(e) => setTaskCategoryId(e.target.value)}
+                disabled={availableTaskCategories.length === 0}
+                className="mt-1.5 w-full rounded-md border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none disabled:bg-slate-50 disabled:text-slate-400"
+              >
+                <option value="">
+                  {availableTaskCategories.length === 0
+                    ? 'No task categories in this project yet'
+                    : 'Uncategorized'}
+                </option>
+                {availableTaskCategories.map((cat) => (
+                  <option key={cat.id} value={cat.id}>
+                    {cat.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
 
           {isMaintenanceSelected && (
             <div className="rounded-lg border border-amber-200 bg-amber-50/50 p-3 space-y-2">

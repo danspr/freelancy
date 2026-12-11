@@ -1,9 +1,11 @@
 import React from 'react';
 import {
+  ArrowLeft,
   Bell,
   Calendar,
   CheckCircle2,
   CheckSquare,
+  Clock,
   FolderKanban,
   LayoutDashboard,
   ListTodo,
@@ -15,12 +17,33 @@ import {
   Wallet,
   X,
 } from 'lucide-react';
-import { LocalUser, WorkspaceSection } from '../types';
+import {
+  LocalUser,
+  Project,
+  ProjectDetailSection,
+  WorkspaceSection,
+} from '../types';
+import { projectStatusLabel } from '../utils/format';
 import { PWAInstallButton } from './PWAInstallButton';
+
+export interface SidebarProjectDetailContext {
+  project: Project;
+  categoryLabel: string;
+  activeDetailSection: ProjectDetailSection;
+  counts: {
+    tasks: number;
+    expenses: number;
+    visits: number;
+    workLogs: number;
+  };
+  onSelectDetailSection: (section: ProjectDetailSection) => void;
+  onBackToProjects: () => void;
+}
 
 interface SidebarProps {
   activeSection: WorkspaceSection;
   onSelectSection: (section: WorkspaceSection) => void;
+  projectDetailContext?: SidebarProjectDetailContext | null;
   currentUser: LocalUser;
   onLogout: () => void;
   alertCount: number;
@@ -55,6 +78,7 @@ const NAV_ITEMS: Array<{
 export const Sidebar: React.FC<SidebarProps> = ({
   activeSection,
   onSelectSection,
+  projectDetailContext = null,
   currentUser,
   onLogout,
   alertCount,
@@ -82,6 +106,41 @@ export const Sidebar: React.FC<SidebarProps> = ({
     onCloseMobile();
   };
 
+  const projectDetailItems: Array<{
+    id: ProjectDetailSection;
+    label: string;
+    count?: number;
+    icon: React.FC<{ className?: string }>;
+  }> = projectDetailContext
+    ? [
+        { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
+        {
+          id: 'task',
+          label: 'Task',
+          count: projectDetailContext.counts.tasks,
+          icon: ListTodo,
+        },
+        {
+          id: 'budget',
+          label: 'Budget',
+          count: projectDetailContext.counts.expenses,
+          icon: Wallet,
+        },
+        {
+          id: 'visit',
+          label: 'Visit',
+          count: projectDetailContext.counts.visits,
+          icon: MapPin,
+        },
+        {
+          id: 'work_log',
+          label: 'Work Log',
+          count: projectDetailContext.counts.workLogs,
+          icon: Clock,
+        },
+      ]
+    : [];
+
   return (
     <>
       {mobileOpen && (
@@ -102,6 +161,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
             type="button"
             onClick={() => {
               const home = visibleNavItems[0]?.id ?? 'dashboard';
+              if (projectDetailContext) {
+                projectDetailContext.onBackToProjects();
+              }
               handleNav(home);
             }}
             className="inline-flex items-center gap-2.5 font-display text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 rounded"
@@ -124,30 +186,110 @@ export const Sidebar: React.FC<SidebarProps> = ({
           </button>
         </div>
 
-        <nav className="min-h-0 flex-1 space-y-1 px-3 py-4 overflow-y-auto overscroll-contain" aria-label="Workspace Navigation">
-          {visibleNavItems.map((item) => {
-            const Icon = item.icon;
-            const isActive = activeSection === item.id;
-            return (
+        <nav
+          className="min-h-0 flex-1 space-y-1 px-3 py-4 overflow-y-auto overscroll-contain"
+          aria-label={
+            projectDetailContext ? 'Project Detail Navigation' : 'Workspace Navigation'
+          }
+        >
+          {projectDetailContext ? (
+            <>
               <button
-                key={item.id}
                 type="button"
-                onClick={() => handleNav(item.id)}
-                className={`flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 ${
-                  isActive
-                    ? 'bg-blue-50 text-blue-700'
-                    : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
-                }`}
+                onClick={() => {
+                  projectDetailContext.onBackToProjects();
+                  onCloseMobile();
+                }}
+                className="mb-3 flex w-full items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 hover:text-slate-900 transition-colors whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600"
               >
-                <Icon
-                  className={`h-4 w-4 shrink-0 ${
-                    isActive ? 'text-blue-600' : 'text-slate-400'
-                  }`}
-                />
-                <span className="truncate">{item.label}</span>
+                <ArrowLeft className="h-3.5 w-3.5 shrink-0 text-slate-500" />
+                <span>Back to Projects</span>
               </button>
-            );
-          })}
+
+              <div className="mb-3 border-b border-slate-200 px-2 pb-3">
+                <div className="flex items-center gap-2 text-[11px] text-slate-500">
+                  <span
+                    className="h-2.5 w-2.5 rounded-sm shrink-0"
+                    style={{ backgroundColor: projectDetailContext.project.accentColor }}
+                    aria-hidden="true"
+                  />
+                  <span className="font-mono font-semibold text-slate-700 truncate">
+                    {projectDetailContext.project.code}
+                  </span>
+                </div>
+                <div className="mt-1 font-display text-sm font-bold text-slate-900 break-words leading-snug">
+                  {projectDetailContext.project.name}
+                </div>
+                <div className="mt-0.5 text-[11px] text-slate-500 truncate">
+                  {projectDetailContext.categoryLabel} ·{' '}
+                  {projectStatusLabel(projectDetailContext.project.status)}
+                </div>
+              </div>
+
+              {projectDetailItems.map((item) => {
+                const Icon = item.icon;
+                const isActive =
+                  projectDetailContext.activeDetailSection === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => {
+                      projectDetailContext.onSelectDetailSection(item.id);
+                      onCloseMobile();
+                    }}
+                    className={`flex w-full items-center justify-between gap-2 rounded-lg px-3 py-2.5 text-sm font-medium transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 ${
+                      isActive
+                        ? 'bg-blue-50 text-blue-700'
+                        : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                    }`}
+                  >
+                    <span className="flex items-center gap-3 min-w-0">
+                      <Icon
+                        className={`h-4 w-4 shrink-0 ${
+                          isActive ? 'text-blue-600' : 'text-slate-400'
+                        }`}
+                      />
+                      <span className="truncate">{item.label}</span>
+                    </span>
+                    {typeof item.count === 'number' && (
+                      <span
+                        className={`font-mono text-xs tabular-nums shrink-0 ${
+                          isActive ? 'text-blue-600' : 'text-slate-400'
+                        }`}
+                      >
+                        {item.count}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </>
+          ) : (
+            visibleNavItems.map((item) => {
+              const Icon = item.icon;
+              const isActive = activeSection === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => handleNav(item.id)}
+                  className={`flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 ${
+                    isActive
+                      ? 'bg-blue-50 text-blue-700'
+                      : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                  }`}
+                >
+                  <Icon
+                    className={`h-4 w-4 shrink-0 ${
+                      isActive ? 'text-blue-600' : 'text-slate-400'
+                    }`}
+                  />
+                  <span className="truncate">{item.label}</span>
+                </button>
+              );
+            })
+          )}
         </nav>
 
         <div className="shrink-0 border-t border-slate-200 bg-white p-4 space-y-3">

@@ -8,6 +8,27 @@ export interface ProjectCategory {
   createdAt: string;
 }
 
+export interface ProjectTaskCategory {
+  id: string;
+  projectId: string;
+  name: string;
+  color: string;
+  createdAt: string;
+}
+
+export interface TaskCategoryTemplateItem {
+  name: string;
+  color: string;
+}
+
+export interface TaskCategoryTemplate {
+  id: string;
+  name: string;
+  description: string;
+  categories: TaskCategoryTemplateItem[];
+  createdAt: string;
+}
+
 export type ProjectStatus = 'active' | 'on_hold' | 'completed' | 'archived';
 
 export type PriorityLevel = 'low' | 'medium' | 'high' | 'urgent';
@@ -63,6 +84,7 @@ export interface Task {
   id: string;
   projectId: string;
   maintenanceProjectId?: string;
+  taskCategoryId?: string;
   title: string;
   notes: string;
   priority: PriorityLevel;
@@ -252,6 +274,8 @@ export type WorkspaceSection =
   | 'logs'
   | 'settings'
   | 'users';
+
+export type ProjectDetailSection = 'dashboard' | 'task' | 'budget' | 'visit' | 'work_log';
 
 export type LocalUserRole = 'admin' | 'member' | 'viewer';
 export type LocalUserStatus = 'active' | 'disabled';

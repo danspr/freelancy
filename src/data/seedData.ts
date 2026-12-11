@@ -7,13 +7,17 @@ import {
   NotificationSettings,
   Project,
   ProjectCategory,
+  ProjectTaskCategory,
   Task,
+  TaskCategoryTemplate,
   WorkLog,
 } from '../types';
 import { addDaysISO, getTodayISO } from '../utils/format';
 
 export interface WorkspaceState {
   projectCategories: ProjectCategory[];
+  projectTaskCategories: ProjectTaskCategory[];
+  taskCategoryTemplates: TaskCategoryTemplate[];
   projects: Project[];
   maintenanceProjects: MaintenanceProject[];
   tasks: Task[];
@@ -55,9 +59,72 @@ export function createDefaultProjectCategories(): ProjectCategory[] {
   ];
 }
 
+export function createDefaultTaskCategoryTemplates(): TaskCategoryTemplate[] {
+  const now = new Date().toISOString();
+  return [
+    {
+      id: 'tpl_standard_delivery',
+      name: 'Standard Software Delivery',
+      description: 'Core engineering phases from documentation to release.',
+      categories: [
+        { name: 'Documentation', color: '#2563eb' },
+        { name: 'Implementation', color: '#059669' },
+        { name: 'Testing & QA', color: '#d97706' },
+        { name: 'Deployment', color: '#7c3aed' },
+      ],
+      createdAt: now,
+    },
+    {
+      id: 'tpl_client_project',
+      name: 'Client Delivery & Handover',
+      description: 'Discovery, build, UAT review, and client handover.',
+      categories: [
+        { name: 'Discovery & Specs', color: '#0891b2' },
+        { name: 'Implementation', color: '#059669' },
+        { name: 'Documentation', color: '#2563eb' },
+        { name: 'Client UAT & Sign-off', color: '#e11d48' },
+      ],
+      createdAt: now,
+    },
+  ];
+}
+
 export function createInitialWorkspaceState(): WorkspaceState {
   const today = getTodayISO();
   const projectCategories = createDefaultProjectCategories();
+  const taskCategoryTemplates = createDefaultTaskCategoryTemplates();
+  const nowISO = new Date().toISOString();
+
+  const projectTaskCategories: ProjectTaskCategory[] = [
+    {
+      id: 'tcat_ft_impl',
+      projectId: 'proj_ft_platform',
+      name: 'Implementation',
+      color: '#059669',
+      createdAt: nowISO,
+    },
+    {
+      id: 'tcat_ft_docs',
+      projectId: 'proj_ft_platform',
+      name: 'Documentation',
+      color: '#2563eb',
+      createdAt: nowISO,
+    },
+    {
+      id: 'tcat_fl_impl',
+      projectId: 'proj_fl_fintech',
+      name: 'Implementation',
+      color: '#059669',
+      createdAt: nowISO,
+    },
+    {
+      id: 'tcat_fl_uat',
+      projectId: 'proj_fl_fintech',
+      name: 'Client UAT & Sign-off',
+      color: '#e11d48',
+      createdAt: nowISO,
+    },
+  ];
 
   const projects: Project[] = [
     {
@@ -136,6 +203,7 @@ export function createInitialWorkspaceState(): WorkspaceState {
     {
       id: 'task_1',
       projectId: 'proj_ft_platform',
+      taskCategoryId: 'tcat_ft_impl',
       title: 'Finalize webhook idempotency tests',
       notes: 'Verify retry backoff and duplicate invoice prevention across staging environments.',
       priority: 'urgent',
@@ -147,6 +215,7 @@ export function createInitialWorkspaceState(): WorkspaceState {
     {
       id: 'task_2',
       projectId: 'proj_ft_platform',
+      taskCategoryId: 'tcat_ft_docs',
       title: 'Production rollout checklist & runbook',
       notes: 'Prepare rollback triggers and coordinate release window with ops.',
       priority: 'high',
@@ -158,6 +227,7 @@ export function createInitialWorkspaceState(): WorkspaceState {
     {
       id: 'task_3',
       projectId: 'proj_fl_fintech',
+      taskCategoryId: 'tcat_fl_impl',
       title: 'Deliver interactive asset allocation view',
       notes: 'Complete mobile breakpoints and export CSV button for client review.',
       priority: 'high',
@@ -169,6 +239,7 @@ export function createInitialWorkspaceState(): WorkspaceState {
     {
       id: 'task_4',
       projectId: 'proj_fl_fintech',
+      taskCategoryId: 'tcat_fl_uat',
       title: 'Client UAT feedback pass & sign-off',
       notes: 'Walk through staging deployment with Kestrel stakeholders.',
       priority: 'medium',
@@ -191,6 +262,7 @@ export function createInitialWorkspaceState(): WorkspaceState {
     {
       id: 'task_6',
       projectId: 'proj_ft_platform',
+      taskCategoryId: 'tcat_ft_impl',
       title: 'Archive legacy tax calculation scripts',
       notes: 'Completed during sprint kickoff.',
       priority: 'low',
@@ -392,6 +464,8 @@ export function createInitialWorkspaceState(): WorkspaceState {
 
   return {
     projectCategories,
+    projectTaskCategories,
+    taskCategoryTemplates,
     projects,
     maintenanceProjects,
     tasks,
@@ -452,6 +526,12 @@ export function loadLegacyLocalWorkspace(): WorkspaceState | null {
       : fallback.projects;
     return {
       projectCategories: loadedCategories,
+      projectTaskCategories: Array.isArray(parsed.projectTaskCategories)
+        ? parsed.projectTaskCategories
+        : fallback.projectTaskCategories,
+      taskCategoryTemplates: Array.isArray(parsed.taskCategoryTemplates)
+        ? parsed.taskCategoryTemplates
+        : fallback.taskCategoryTemplates,
       projects: loadedProjects,
       maintenanceProjects: Array.isArray(parsed.maintenanceProjects)
         ? parsed.maintenanceProjects

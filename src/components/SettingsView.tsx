@@ -8,6 +8,7 @@ import {
   Edit2,
   FolderKanban,
   KeyRound,
+  Layers,
   LogOut,
   Plus,
   RefreshCw,
@@ -25,6 +26,8 @@ import {
   OutlookUser,
   Project,
   ProjectCategory,
+  TaskCategoryTemplate,
+  TaskCategoryTemplateItem,
   WorkspaceSection,
 } from '../types';
 import { changeOwnPassword } from '../services/localAuth';
@@ -64,6 +67,15 @@ interface SettingsViewProps {
     data: Omit<ProjectCategory, 'id' | 'createdAt'>
   ) => void;
   onDeleteProjectCategory: (category: ProjectCategory) => void;
+  taskCategoryTemplates: TaskCategoryTemplate[];
+  onAddTaskCategoryTemplate: (
+    data: Omit<TaskCategoryTemplate, 'id' | 'createdAt'>
+  ) => void;
+  onUpdateTaskCategoryTemplate: (
+    id: string,
+    data: Omit<TaskCategoryTemplate, 'id' | 'createdAt'>
+  ) => void;
+  onDeleteTaskCategoryTemplate: (template: TaskCategoryTemplate) => void;
   maintenanceProjects: MaintenanceProject[];
   onAddMaintenanceProject: (
     data: Omit<MaintenanceProject, 'id' | 'createdAt'>
@@ -102,6 +114,7 @@ const CATEGORY_SWATCHES = [
 
 type MobileDetailItem =
   | { type: 'category'; id: string }
+  | { type: 'task_template'; id: string }
   | { type: 'maintenance'; id: string }
   | null;
 
@@ -130,6 +143,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onAddProjectCategory,
   onUpdateProjectCategory,
   onDeleteProjectCategory,
+  taskCategoryTemplates,
+  onAddTaskCategoryTemplate,
+  onUpdateTaskCategoryTemplate,
+  onDeleteTaskCategoryTemplate,
   maintenanceProjects,
   onAddMaintenanceProject,
   onUpdateMaintenanceProject,
@@ -178,6 +195,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [catColor, setCatColor] = useState('#2563eb');
   const [catError, setCatError] = useState('');
 
+  // Task Category Template modal state
+  const [tplModalOpen, setTplModalOpen] = useState(false);
+  const [editingTplId, setEditingTplId] = useState<string | null>(null);
+  const [tplName, setTplName] = useState('');
+  const [tplDescription, setTplDescription] = useState('');
+  const [tplItems, setTplItems] = useState<TaskCategoryTemplateItem[]>([]);
+  const [tplError, setTplError] = useState('');
+
   // Maintenance Project modal state
   const [mntFormOpen, setMntFormOpen] = useState(false);
   const [editingMntId, setEditingMntId] = useState<string | null>(null);
@@ -194,7 +219,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [mobileDetail, setMobileDetail] = useState<MobileDetailItem>(null);
 
   useBodyScrollLock(
-    catModalOpen || mntFormOpen || defaultsModalOpen || rulesModalOpen || passwordModalOpen
+    catModalOpen ||
+      tplModalOpen ||
+      mntFormOpen ||
+      defaultsModalOpen ||
+      rulesModalOpen ||
+      passwordModalOpen
   );
 
   useEffect(() => {
@@ -286,6 +316,97 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       onAddProjectCategory(payload);
     }
     closeCategoryModal();
+  };
+
+  const openNewTemplateModal = () => {
+    if (isViewer) return;
+    setEditingTplId(null);
+    setTplName('');
+    setTplDescription('');
+    setTplItems([
+      { name: 'Documentation', color: CATEGORY_SWATCHES[0] },
+      { name: 'Implementation', color: CATEGORY_SWATCHES[1] },
+    ]);
+    setTplError('');
+    setTplModalOpen(true);
+  };
+
+  const openEditTemplateModal = (tpl: TaskCategoryTemplate) => {
+    if (isViewer) return;
+    setEditingTplId(tpl.id);
+    setTplName(tpl.name);
+    setTplDescription(tpl.description);
+    setTplItems(
+      tpl.categories.length > 0
+        ? tpl.categories.map((c) => ({ ...c }))
+        : [{ name: '', color: CATEGORY_SWATCHES[0] }]
+    );
+    setTplError('');
+    setTplModalOpen(true);
+  };
+
+  const closeTemplateModal = () => {
+    setTplModalOpen(false);
+    setEditingTplId(null);
+    setTplError('');
+  };
+
+  const handleAddTemplateRow = () => {
+    const nextColor =
+      CATEGORY_SWATCHES[tplItems.length % CATEGORY_SWATCHES.length] || '#2563eb';
+    setTplItems((prev) => [...prev, { name: '', color: nextColor }]);
+  };
+
+  const handleUpdateTemplateRow = (
+    index: number,
+    patch: Partial<TaskCategoryTemplateItem>
+  ) => {
+    setTplItems((prev) =>
+      prev.map((item, idx) => (idx === index ? { ...item, ...patch } : item))
+    );
+  };
+
+  const handleRemoveTemplateRow = (index: number) => {
+    setTplItems((prev) => prev.filter((_, idx) => idx !== index));
+  };
+
+  const handleTemplateSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (isViewer) return;
+    const cleanName = tplName.trim();
+    if (!cleanName) {
+      setTplError('Template name is required.');
+      return;
+    }
+    const seenNames = new Set<string>();
+    const cleanCategories: TaskCategoryTemplateItem[] = [];
+    for (const item of tplItems) {
+      const catName = item.name.trim().slice(0, 60);
+      if (!catName) continue;
+      const lower = catName.toLowerCase();
+      if (seenNames.has(lower)) continue;
+      seenNames.add(lower);
+      cleanCategories.push({
+        name: catName,
+        color: /^#[0-9a-fA-F]{6}$/.test(item.color) ? item.color : '#2563eb',
+      });
+    }
+    if (cleanCategories.length === 0) {
+      setTplError('Add at least one task category to this template.');
+      return;
+    }
+
+    const payload = {
+      name: cleanName.slice(0, 80),
+      description: tplDescription.trim().slice(0, 300),
+      categories: cleanCategories,
+    };
+    if (editingTplId) {
+      onUpdateTaskCategoryTemplate(editingTplId, payload);
+    } else {
+      onAddTaskCategoryTemplate(payload);
+    }
+    closeTemplateModal();
   };
 
   const openNewMaintenanceForm = () => {
@@ -419,12 +540,19 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       ? projectCategories.find((c) => c.id === mobileDetail.id) ?? null
       : null;
 
+  const selectedMobileTaskTemplate =
+    mobileDetail?.type === 'task_template'
+      ? taskCategoryTemplates.find((t) => t.id === mobileDetail.id) ?? null
+      : null;
+
   const selectedMobileMaintenance =
     mobileDetail?.type === 'maintenance'
       ? maintenanceProjects.find((m) => m.id === mobileDetail.id) ?? null
       : null;
 
-  const isMobileDetailActive = Boolean(selectedMobileCategory || selectedMobileMaintenance);
+  const isMobileDetailActive = Boolean(
+    selectedMobileCategory || selectedMobileTaskTemplate || selectedMobileMaintenance
+  );
 
   return (
     <div className="space-y-6">
@@ -490,6 +618,67 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                       setMobileDetail(null);
                     }}
                     className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-md border border-red-200 bg-white px-3 py-2 text-xs font-semibold text-red-700 hover:bg-red-50 disabled:opacity-40"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    <span>Delete</span>
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+
+          {selectedMobileTaskTemplate && (
+            <div className="rounded-lg border border-slate-200 bg-white p-4 space-y-4">
+              <div>
+                <div className="font-mono text-xs font-semibold text-slate-500">
+                  {selectedMobileTaskTemplate.categories.length}{' '}
+                  {selectedMobileTaskTemplate.categories.length === 1
+                    ? 'task category'
+                    : 'task categories'}
+                </div>
+                <h2 className="mt-0.5 font-display text-lg font-bold text-slate-900 break-words">
+                  {selectedMobileTaskTemplate.name}
+                </h2>
+                {selectedMobileTaskTemplate.description && (
+                  <p className="mt-1 text-xs text-slate-600 leading-relaxed">
+                    {selectedMobileTaskTemplate.description}
+                  </p>
+                )}
+              </div>
+
+              <div className="rounded-md border border-slate-200 bg-slate-50 divide-y divide-slate-200">
+                {selectedMobileTaskTemplate.categories.map((item, idx) => (
+                  <div
+                    key={`${item.name}-${idx}`}
+                    className="px-3 py-2.5 flex items-center gap-2.5 text-xs"
+                  >
+                    <span
+                      className="h-3 w-3 rounded-sm shrink-0"
+                      style={{ backgroundColor: item.color }}
+                      aria-hidden="true"
+                    />
+                    <span className="font-medium text-slate-900">{item.name}</span>
+                  </div>
+                ))}
+              </div>
+
+              {!isViewer && (
+                <div className="grid grid-cols-2 gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => openEditTemplateModal(selectedMobileTaskTemplate)}
+                    className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-md border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                  >
+                    <Edit2 className="h-3.5 w-3.5" />
+                    <span>Edit</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onDeleteTaskCategoryTemplate(selectedMobileTaskTemplate);
+                      setMobileDetail(null);
+                    }}
+                    className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-md border border-red-200 bg-white px-3 py-2 text-xs font-semibold text-red-700 hover:bg-red-50"
                   >
                     <Trash2 className="h-3.5 w-3.5" />
                     <span>Delete</span>
@@ -696,6 +885,130 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               );
             })}
           </div>
+        </section>
+
+        {/* Task Category Templates Management */}
+        <section
+          id="task-category-templates"
+          className="rounded-lg border border-slate-200 bg-white"
+        >
+          <div className="border-b border-slate-200 px-4 py-4 sm:px-6 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex items-start sm:items-center gap-2.5">
+              <Layers className="h-4 w-4 text-emerald-600 shrink-0 mt-0.5 sm:mt-0" />
+              <div>
+                <h2 className="font-display text-base font-semibold text-slate-900">
+                  Task Category Templates ({taskCategoryTemplates.length})
+                </h2>
+                <p className="text-xs text-slate-500">
+                  Create reusable task category presets (e.g. Documentation, Implementation, QA) to apply inside any project&apos;s Task menu.
+                </p>
+              </div>
+            </div>
+
+            {!isViewer && (
+              <button
+                type="button"
+                onClick={openNewTemplateModal}
+                className="inline-flex min-h-[38px] sm:min-h-0 items-center justify-center gap-1.5 self-start sm:self-auto rounded-md bg-blue-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-blue-700 whitespace-nowrap shrink-0"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                <span>New Template</span>
+              </button>
+            )}
+          </div>
+
+          {taskCategoryTemplates.length === 0 ? (
+            <div className="px-6 py-6 text-center text-xs text-slate-500">
+              No task category templates yet. Create a template to quickly populate standard task categories across projects.
+            </div>
+          ) : (
+            <div className="divide-y divide-slate-200">
+              {taskCategoryTemplates.map((tpl) => (
+                <div key={tpl.id}>
+                  {/* Mobile list row */}
+                  <button
+                    type="button"
+                    onClick={() => setMobileDetail({ type: 'task_template', id: tpl.id })}
+                    className="md:hidden w-full px-4 py-3.5 text-left flex items-center justify-between gap-3 hover:bg-slate-50"
+                  >
+                    <div className="min-w-0 space-y-0.5">
+                      <div className="flex items-center gap-2">
+                        <span className="text-sm font-semibold text-slate-900 truncate">
+                          {tpl.name}
+                        </span>
+                        <span className="font-mono text-[11px] font-medium text-slate-500 shrink-0 tabular-nums">
+                          {tpl.categories.length}
+                        </span>
+                      </div>
+                      <div className="text-xs text-slate-500 truncate">
+                        {tpl.categories.map((c) => c.name).join(' · ')}
+                      </div>
+                    </div>
+                    <ChevronRight className="h-4 w-4 text-slate-400 shrink-0" />
+                  </button>
+
+                  {/* Desktop row */}
+                  <div className="hidden md:flex px-6 py-3.5 items-center justify-between gap-4">
+                    <div className="min-w-0 space-y-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-sm font-semibold text-slate-900">
+                          {tpl.name}
+                        </span>
+                        <span className="font-mono text-[11px] text-slate-500 tabular-nums">
+                          ({tpl.categories.length}{' '}
+                          {tpl.categories.length === 1 ? 'category' : 'categories'})
+                        </span>
+                      </div>
+                      {tpl.description && (
+                        <p className="text-xs text-slate-500">{tpl.description}</p>
+                      )}
+                      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-slate-700">
+                        {tpl.categories.map((cat, idx) => (
+                          <span
+                            key={`${cat.name}-${idx}`}
+                            className="inline-flex items-center gap-1.5"
+                          >
+                            {idx > 0 && (
+                              <span className="text-slate-300" aria-hidden="true">
+                                ·
+                              </span>
+                            )}
+                            <span
+                              className="h-2 w-2 rounded-xs shrink-0"
+                              style={{ backgroundColor: cat.color }}
+                              aria-hidden="true"
+                            />
+                            <span>{cat.name}</span>
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+
+                    {!isViewer && (
+                      <div className="flex items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => openEditTemplateModal(tpl)}
+                          className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                        >
+                          <Edit2 className="h-3 w-3" />
+                          <span>Edit</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onDeleteTaskCategoryTemplate(tpl)}
+                          className="inline-flex items-center gap-1 rounded-md border border-red-200 bg-white px-2.5 py-1.5 text-xs font-medium text-red-700 hover:bg-red-50"
+                        >
+                          <Trash2 className="h-3 w-3" />
+                          <span>Delete</span>
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
         </section>
 
         {/* Calendar & Email Account Connections */}
@@ -1721,6 +2034,142 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   className="min-h-[42px] sm:min-h-0 rounded-md bg-blue-600 px-5 py-2 text-xs font-semibold text-white hover:bg-blue-700"
                 >
                   {editingCatId ? 'Save Changes' : 'Create Category'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Fullscreen-on-Mobile Task Category Template Modal */}
+      {tplModalOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-stretch sm:items-center justify-center bg-slate-900/45 p-0 sm:p-4 overflow-hidden"
+          role="dialog"
+          aria-modal="true"
+          aria-label={
+            editingTplId ? 'Edit Task Category Template' : 'New Task Category Template'
+          }
+        >
+          <div className="flex h-full w-full max-w-none flex-col overflow-hidden bg-white sm:h-auto sm:max-h-[90dvh] sm:max-w-lg sm:rounded-xl sm:border sm:border-slate-200 sm:shadow-xl">
+            <div className="flex shrink-0 items-center justify-between border-b border-slate-200 px-4 py-3.5 sm:px-6 sm:py-4">
+              <h2 className="font-display text-lg font-bold text-slate-900">
+                {editingTplId ? 'Edit Task Category Template' : 'New Task Category Template'}
+              </h2>
+              <button
+                type="button"
+                onClick={closeTemplateModal}
+                className="inline-flex h-10 w-10 items-center justify-center rounded-md text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+                aria-label="Close template modal"
+              >
+                <X className="h-5 w-5 sm:h-4 sm:w-4" />
+              </button>
+            </div>
+
+            <form
+              onSubmit={handleTemplateSubmit}
+              className="flex min-h-0 flex-1 flex-col"
+            >
+              <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-4 sm:p-6 space-y-4">
+                {tplError && (
+                  <div className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-red-700">
+                    {tplError}
+                  </div>
+                )}
+
+                <label className="block text-xs font-medium text-slate-700">
+                  Template Name
+                  <input
+                    type="text"
+                    maxLength={80}
+                    value={tplName}
+                    onChange={(e) => setTplName(e.target.value)}
+                    placeholder="e.g. Standard Software Delivery"
+                    required
+                    className="mt-1.5 w-full rounded-md border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+                  />
+                </label>
+
+                <label className="block text-xs font-medium text-slate-700">
+                  Description <span className="font-normal text-slate-400">(Optional)</span>
+                  <input
+                    type="text"
+                    maxLength={300}
+                    value={tplDescription}
+                    onChange={(e) => setTplDescription(e.target.value)}
+                    placeholder="e.g. Documentation, implementation, testing, and deployment phases"
+                    className="mt-1.5 w-full rounded-md border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+                  />
+                </label>
+
+                <div className="space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-medium text-slate-700">
+                      Categories in Template ({tplItems.length})
+                    </span>
+                    <button
+                      type="button"
+                      onClick={handleAddTemplateRow}
+                      className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100"
+                    >
+                      <Plus className="h-3 w-3" />
+                      <span>Add Row</span>
+                    </button>
+                  </div>
+
+                  <div className="space-y-2">
+                    {tplItems.map((item, idx) => (
+                      <div
+                        key={idx}
+                        className="flex items-center gap-2 rounded-md border border-slate-200 bg-slate-50/70 p-2"
+                      >
+                        <input
+                          type="color"
+                          value={item.color}
+                          onChange={(e) =>
+                            handleUpdateTemplateRow(idx, { color: e.target.value })
+                          }
+                          aria-label={`Category ${idx + 1} color`}
+                          className="h-8 w-8 shrink-0 cursor-pointer rounded border border-slate-200 bg-white p-0.5"
+                        />
+                        <input
+                          type="text"
+                          maxLength={60}
+                          value={item.name}
+                          onChange={(e) =>
+                            handleUpdateTemplateRow(idx, { name: e.target.value })
+                          }
+                          placeholder={`Category ${idx + 1} (e.g. Documentation)`}
+                          className="min-w-0 flex-1 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+                        />
+                        <button
+                          type="button"
+                          disabled={tplItems.length <= 1}
+                          onClick={() => handleRemoveTemplateRow(idx)}
+                          className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded text-slate-400 hover:bg-red-50 hover:text-red-600 disabled:opacity-30"
+                          aria-label={`Remove category row ${idx + 1}`}
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex shrink-0 flex-col-reverse sm:flex-row sm:items-center sm:justify-end gap-2.5 border-t border-slate-200 bg-white px-4 py-3.5 sm:px-6 sm:py-4">
+                <button
+                  type="button"
+                  onClick={closeTemplateModal}
+                  className="min-h-[42px] sm:min-h-0 rounded-md border border-slate-200 bg-white px-4 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="min-h-[42px] sm:min-h-0 rounded-md bg-blue-600 px-5 py-2 text-xs font-semibold text-white hover:bg-blue-700"
+                >
+                  {editingTplId ? 'Save Template' : 'Create Template'}
                 </button>
               </div>
             </form>

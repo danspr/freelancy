@@ -18,6 +18,7 @@ import {
   PriorityLevel,
   Project,
   ProjectCategory,
+  ProjectTaskCategory,
   Task,
   TaskStatus,
   WorkTrack,
@@ -46,6 +47,7 @@ import { useBodyScrollLock } from '../utils/useBodyScrollLock';
 interface TasksViewProps {
   projects: Project[];
   projectCategories?: ProjectCategory[];
+  projectTaskCategories?: ProjectTaskCategory[];
   maintenanceProjects?: MaintenanceProject[];
   tasks: Task[];
   deadlineLeadDays: number;
@@ -76,6 +78,7 @@ const PRIORITY_RANK: Record<PriorityLevel, number> = {
 export const TasksView: React.FC<TasksViewProps> = ({
   projects,
   projectCategories,
+  projectTaskCategories = [],
   maintenanceProjects = [],
   tasks,
   deadlineLeadDays,
@@ -101,6 +104,10 @@ export const TasksView: React.FC<TasksViewProps> = ({
   );
 
   const projectMap = useMemo(() => new Map(projects.map((p) => [p.id, p])), [projects]);
+  const taskCategoryMap = useMemo(
+    () => new Map(projectTaskCategories.map((c) => [c.id, c])),
+    [projectTaskCategories]
+  );
   const maintenanceMap = useMemo(
     () => new Map(maintenanceProjects.map((m) => [m.id, m])),
     [maintenanceProjects]
@@ -390,9 +397,13 @@ export const TasksView: React.FC<TasksViewProps> = ({
         const mnt = task.maintenanceProjectId
           ? maintenanceMap.get(task.maintenanceProjectId)
           : undefined;
+        const tcat = task.taskCategoryId
+          ? taskCategoryMap.get(task.taskCategoryId)
+          : undefined;
         const matches =
           task.title.toLowerCase().includes(q) ||
           task.notes.toLowerCase().includes(q) ||
+          (tcat?.name.toLowerCase().includes(q) ?? false) ||
           (proj?.code.toLowerCase().includes(q) ?? false) ||
           (proj?.name.toLowerCase().includes(q) ?? false) ||
           (proj?.clientOrDept.toLowerCase().includes(q) ?? false) ||
@@ -450,6 +461,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
     search,
     sortBy,
     projectMap,
+    taskCategoryMap,
     maintenanceMap,
     todayISO,
     deadlineLeadDays,
@@ -516,6 +528,9 @@ export const TasksView: React.FC<TasksViewProps> = ({
         const mnt = mobileSelectedTask.maintenanceProjectId
           ? maintenanceMap.get(mobileSelectedTask.maintenanceProjectId)
           : undefined;
+        const mobileTaskCat = mobileSelectedTask.taskCategoryId
+          ? taskCategoryMap.get(mobileSelectedTask.taskCategoryId)
+          : undefined;
         const isDone = mobileSelectedTask.status === 'done';
         const rel = formatRelativeDeadline(mobileSelectedTask.deadlineDate);
         const planDates = getTaskPlanDates(mobileSelectedTask);
@@ -571,6 +586,19 @@ export const TasksView: React.FC<TasksViewProps> = ({
                         : 'Unassigned'}
                   </span>
                 </div>
+                {mobileTaskCat && (
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-slate-500">Task Category</span>
+                    <span className="inline-flex items-center gap-1.5 font-medium text-slate-900">
+                      <span
+                        className="h-2 w-2 rounded-xs shrink-0"
+                        style={{ backgroundColor: mobileTaskCat.color }}
+                        aria-hidden="true"
+                      />
+                      <span>{mobileTaskCat.name}</span>
+                    </span>
+                  </div>
+                )}
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-slate-500">Plan Dates</span>
                   <span className="font-mono text-slate-900">
@@ -1348,6 +1376,9 @@ export const TasksView: React.FC<TasksViewProps> = ({
               const mnt = task.maintenanceProjectId
                 ? maintenanceMap.get(task.maintenanceProjectId)
                 : undefined;
+              const tcat = task.taskCategoryId
+                ? taskCategoryMap.get(task.taskCategoryId)
+                : undefined;
               const isDone = task.status === 'done';
               const rel = formatRelativeDeadline(task.deadlineDate);
 
@@ -1412,6 +1443,19 @@ export const TasksView: React.FC<TasksViewProps> = ({
                           {proj.code}
                         </span>
                         <span className="truncate">{proj.name}</span>
+                        {tcat && (
+                          <>
+                            <span className="text-slate-300 shrink-0" aria-hidden="true">·</span>
+                            <span
+                              className="h-1.5 w-1.5 rounded-xs shrink-0"
+                              style={{ backgroundColor: tcat.color }}
+                              aria-hidden="true"
+                            />
+                            <span className="shrink-0 font-medium text-slate-700">
+                              {tcat.name}
+                            </span>
+                          </>
+                        )}
                       </div>
                     ) : mnt ? (
                       <div className="mt-1 flex items-center gap-1.5 text-xs text-amber-800 min-w-0">
@@ -1488,6 +1532,9 @@ export const TasksView: React.FC<TasksViewProps> = ({
                   const mnt = task.maintenanceProjectId
                     ? maintenanceMap.get(task.maintenanceProjectId)
                     : undefined;
+                  const tcat = task.taskCategoryId
+                    ? taskCategoryMap.get(task.taskCategoryId)
+                    : undefined;
                   const isDone = task.status === 'done';
                   const rel = formatRelativeDeadline(task.deadlineDate);
 
@@ -1520,7 +1567,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
                           {task.title}
                         </div>
                         {proj ? (
-                          <div className="mt-1 flex items-center gap-1.5 text-[11px] text-slate-500">
+                          <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px] text-slate-500">
                             <span
                               className="h-2 w-2 rounded-xs shrink-0"
                               style={{ backgroundColor: proj.accentColor }}
@@ -1541,6 +1588,19 @@ export const TasksView: React.FC<TasksViewProps> = ({
                             </button>
                             <span aria-hidden="true">·</span>
                             <span className="shrink-0">{trackLabel(proj.track, categories)}</span>
+                            {tcat && (
+                              <>
+                                <span aria-hidden="true">·</span>
+                                <span className="inline-flex items-center gap-1 shrink-0 text-slate-700 font-medium">
+                                  <span
+                                    className="h-2 w-2 rounded-xs shrink-0"
+                                    style={{ backgroundColor: tcat.color }}
+                                    aria-hidden="true"
+                                  />
+                                  <span>{tcat.name}</span>
+                                </span>
+                              </>
+                            )}
                           </div>
                         ) : mnt ? (
                           <div className="mt-1 flex items-center gap-1.5 text-[11px] text-amber-800">

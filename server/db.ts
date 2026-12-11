@@ -163,10 +163,32 @@ export interface DbMaintenanceProject {
   createdAt: string;
 }
 
+export interface DbProjectTaskCategory {
+  id: string;
+  projectId: string;
+  name: string;
+  color: string;
+  createdAt: string;
+}
+
+export interface DbTaskCategoryTemplateItem {
+  name: string;
+  color: string;
+}
+
+export interface DbTaskCategoryTemplate {
+  id: string;
+  name: string;
+  description: string;
+  categories: DbTaskCategoryTemplateItem[];
+  createdAt: string;
+}
+
 export interface DbTask {
   id: string;
   projectId: string;
   maintenanceProjectId?: string;
+  taskCategoryId?: string;
   title: string;
   notes: string;
   priority: 'low' | 'medium' | 'high' | 'urgent';
@@ -288,6 +310,8 @@ export interface DbNotificationSettings {
 
 export interface DbWorkspaceState {
   projectCategories: DbProjectCategory[];
+  projectTaskCategories: DbProjectTaskCategory[];
+  taskCategoryTemplates: DbTaskCategoryTemplate[];
   projects: DbProject[];
   maintenanceProjects: DbMaintenanceProject[];
   tasks: DbTask[];
@@ -306,6 +330,36 @@ function getDefaultDbProjectCategories(): DbProjectCategory[] {
     { id: 'fulltime', name: 'Full-time', codePrefix: 'FT', color: '#2563eb', createdAt: now },
     { id: 'freelance', name: 'Freelance', codePrefix: 'FL', color: '#059669', createdAt: now },
     { id: 'maintenance', name: 'Maintenance', codePrefix: 'MNT', color: '#d97706', createdAt: now },
+  ];
+}
+
+function getDefaultDbTaskCategoryTemplates(): DbTaskCategoryTemplate[] {
+  const now = new Date().toISOString();
+  return [
+    {
+      id: 'tpl_standard_delivery',
+      name: 'Standard Software Delivery',
+      description: 'Core engineering phases from documentation to release.',
+      categories: [
+        { name: 'Documentation', color: '#2563eb' },
+        { name: 'Implementation', color: '#059669' },
+        { name: 'Testing & QA', color: '#d97706' },
+        { name: 'Deployment', color: '#7c3aed' },
+      ],
+      createdAt: now,
+    },
+    {
+      id: 'tpl_client_project',
+      name: 'Client Delivery & Handover',
+      description: 'Discovery, build, UAT review, and client handover.',
+      categories: [
+        { name: 'Discovery & Specs', color: '#0891b2' },
+        { name: 'Implementation', color: '#059669' },
+        { name: 'Documentation', color: '#2563eb' },
+        { name: 'Client UAT & Sign-off', color: '#e11d48' },
+      ],
+      createdAt: now,
+    },
   ];
 }
 
@@ -389,6 +443,22 @@ const EXPECTED_TABLE_COLUMNS: Record<string, ColumnSpec[]> = {
     { name: 'created_at', definition: "TEXT NOT NULL DEFAULT ''" },
     { name: 'sort_order', definition: 'INTEGER NOT NULL DEFAULT 0' },
   ],
+  project_task_categories: [
+    { name: 'id', definition: 'TEXT' },
+    { name: 'project_id', definition: "TEXT NOT NULL DEFAULT ''" },
+    { name: 'name', definition: "TEXT NOT NULL DEFAULT ''" },
+    { name: 'color', definition: "TEXT NOT NULL DEFAULT '#2563eb'" },
+    { name: 'created_at', definition: "TEXT NOT NULL DEFAULT ''" },
+    { name: 'sort_order', definition: 'INTEGER NOT NULL DEFAULT 0' },
+  ],
+  task_category_templates: [
+    { name: 'id', definition: 'TEXT' },
+    { name: 'name', definition: "TEXT NOT NULL DEFAULT ''" },
+    { name: 'description', definition: "TEXT NOT NULL DEFAULT ''" },
+    { name: 'categories_json', definition: "TEXT NOT NULL DEFAULT '[]'" },
+    { name: 'created_at', definition: "TEXT NOT NULL DEFAULT ''" },
+    { name: 'sort_order', definition: 'INTEGER NOT NULL DEFAULT 0' },
+  ],
   projects: [
     { name: 'id', definition: 'TEXT' },
     { name: 'code', definition: "VARCHAR(50) NOT NULL DEFAULT ''" },
@@ -420,6 +490,7 @@ const EXPECTED_TABLE_COLUMNS: Record<string, ColumnSpec[]> = {
     { name: 'id', definition: 'TEXT' },
     { name: 'project_id', definition: 'TEXT' },
     { name: 'maintenance_project_id', definition: 'TEXT' },
+    { name: 'task_category_id', definition: 'TEXT' },
     { name: 'title', definition: "TEXT NOT NULL DEFAULT ''" },
     { name: 'notes', definition: "TEXT NOT NULL DEFAULT ''" },
     { name: 'priority', definition: "TEXT NOT NULL DEFAULT 'medium'" },
@@ -625,10 +696,29 @@ function createBaseSchemaTables(database: Database.Database): void {
       sort_order INTEGER NOT NULL DEFAULT 0
     );
 
+    CREATE TABLE IF NOT EXISTS project_task_categories (
+      id TEXT PRIMARY KEY,
+      project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+      name TEXT NOT NULL DEFAULT '',
+      color TEXT NOT NULL DEFAULT '#2563eb',
+      created_at TEXT NOT NULL DEFAULT '',
+      sort_order INTEGER NOT NULL DEFAULT 0
+    );
+
+    CREATE TABLE IF NOT EXISTS task_category_templates (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL DEFAULT '',
+      description TEXT NOT NULL DEFAULT '',
+      categories_json TEXT NOT NULL DEFAULT '[]',
+      created_at TEXT NOT NULL DEFAULT '',
+      sort_order INTEGER NOT NULL DEFAULT 0
+    );
+
     CREATE TABLE IF NOT EXISTS tasks (
       id TEXT PRIMARY KEY,
       project_id TEXT REFERENCES projects(id) ON DELETE CASCADE,
       maintenance_project_id TEXT REFERENCES maintenance_projects(id) ON DELETE CASCADE,
+      task_category_id TEXT REFERENCES project_task_categories(id) ON DELETE SET NULL,
       title TEXT NOT NULL,
       notes TEXT NOT NULL DEFAULT '',
       priority TEXT NOT NULL,
@@ -1126,6 +1216,66 @@ const MIGRATIONS: MigrationSpec[] = [
           'ALTER TABLE "projects" ADD COLUMN "budget_labour" REAL NOT NULL DEFAULT 0'
         );
       }
+    },
+  },
+  {
+    version: 11,
+    name: '011_project_task_categories_and_templates',
+    up: (database) => {
+      database.exec(`
+        CREATE TABLE IF NOT EXISTS project_task_categories (
+          id TEXT PRIMARY KEY,
+          project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+          name TEXT NOT NULL DEFAULT '',
+          color TEXT NOT NULL DEFAULT '#2563eb',
+          created_at TEXT NOT NULL DEFAULT '',
+          sort_order INTEGER NOT NULL DEFAULT 0
+        );
+        CREATE INDEX IF NOT EXISTS idx_project_task_categories_project ON project_task_categories (project_id);
+
+        CREATE TABLE IF NOT EXISTS task_category_templates (
+          id TEXT PRIMARY KEY,
+          name TEXT NOT NULL DEFAULT '',
+          description TEXT NOT NULL DEFAULT '',
+          categories_json TEXT NOT NULL DEFAULT '[]',
+          created_at TEXT NOT NULL DEFAULT '',
+          sort_order INTEGER NOT NULL DEFAULT 0
+        );
+      `);
+
+      const tplCount = database
+        .prepare('SELECT COUNT(*) as cnt FROM task_category_templates')
+        .get() as { cnt: number };
+      if (tplCount.cnt === 0) {
+        const insertTpl = database.prepare(`
+          INSERT OR IGNORE INTO task_category_templates (id, name, description, categories_json, created_at, sort_order)
+          VALUES (?, ?, ?, ?, ?, ?)
+        `);
+        const defaults = getDefaultDbTaskCategoryTemplates();
+        defaults.forEach((tpl, idx) => {
+          insertTpl.run(
+            tpl.id,
+            tpl.name,
+            tpl.description,
+            JSON.stringify(tpl.categories),
+            tpl.createdAt,
+            idx
+          );
+        });
+      }
+
+      const taskCols = database
+        .prepare('PRAGMA table_info("tasks")')
+        .all() as Array<{ name: string }>;
+      const taskColNames = new Set(taskCols.map((c) => c.name));
+      if (!taskColNames.has('task_category_id')) {
+        database.exec(
+          'ALTER TABLE "tasks" ADD COLUMN "task_category_id" TEXT REFERENCES project_task_categories(id) ON DELETE SET NULL'
+        );
+      }
+      database.exec(`
+        CREATE INDEX IF NOT EXISTS idx_tasks_task_category ON tasks (task_category_id);
+      `);
     },
   },
 ];
@@ -1999,6 +2149,32 @@ export function readWorkspaceFromDb(): DbWorkspaceState {
         }))
       : getDefaultDbProjectCategories();
 
+  const projectTaskCategoryRows = db
+    .prepare(
+      `SELECT id, project_id, name, color, created_at
+       FROM project_task_categories ORDER BY sort_order ASC, created_at ASC`
+    )
+    .all() as Array<{
+    id: string;
+    project_id: string;
+    name: string;
+    color: string;
+    created_at: string;
+  }>;
+
+  const taskCategoryTemplateRows = db
+    .prepare(
+      `SELECT id, name, description, categories_json, created_at
+       FROM task_category_templates ORDER BY sort_order ASC, created_at ASC`
+    )
+    .all() as Array<{
+    id: string;
+    name: string;
+    description: string;
+    categories_json: string;
+    created_at: string;
+  }>;
+
   const projectRows = db
     .prepare(
       `SELECT id, code, name, client_or_dept, track, status, budget_limit, budget_transport, budget_labour, allocated_mandays, description,
@@ -2039,7 +2215,7 @@ export function readWorkspaceFromDb(): DbWorkspaceState {
 
   const taskRows = db
     .prepare(
-      `SELECT id, project_id, maintenance_project_id, title, notes, priority, status, plan_date, plan_dates, deadline_date,
+      `SELECT id, project_id, maintenance_project_id, task_category_id, title, notes, priority, status, plan_date, plan_dates, deadline_date,
               google_event_id, google_synced_at, outlook_event_id, outlook_synced_at,
               created_at, completed_at
        FROM tasks ORDER BY sort_order ASC, created_at ASC`
@@ -2048,6 +2224,7 @@ export function readWorkspaceFromDb(): DbWorkspaceState {
     id: string;
     project_id: string | null;
     maintenance_project_id: string | null;
+    task_category_id: string | null;
     title: string;
     notes: string;
     priority: string;
@@ -2219,8 +2396,49 @@ export function readWorkspaceFromDb(): DbWorkspaceState {
     }
   }
 
+  const projectTaskCategories: DbProjectTaskCategory[] = projectTaskCategoryRows.map((c) => ({
+    id: c.id,
+    projectId: c.project_id,
+    name: c.name,
+    color: c.color || '#2563eb',
+    createdAt: c.created_at,
+  }));
+
+  const taskCategoryTemplates: DbTaskCategoryTemplate[] = taskCategoryTemplateRows.map((t) => {
+    let parsedCategories: DbTaskCategoryTemplateItem[] = [];
+    try {
+      const rawArr = JSON.parse(t.categories_json || '[]');
+      if (Array.isArray(rawArr)) {
+        parsedCategories = rawArr
+          .filter(
+            (item): item is { name?: unknown; color?: unknown } =>
+              Boolean(item && typeof item === 'object')
+          )
+          .map((item) => ({
+            name: typeof item.name === 'string' ? item.name.trim() : '',
+            color:
+              typeof item.color === 'string' && /^#[0-9a-fA-F]{6}$/.test(item.color.trim())
+                ? item.color.trim()
+                : '#2563eb',
+          }))
+          .filter((item) => Boolean(item.name));
+      }
+    } catch {
+      parsedCategories = [];
+    }
+    return {
+      id: t.id,
+      name: t.name,
+      description: t.description || '',
+      categories: parsedCategories,
+      createdAt: t.created_at,
+    };
+  });
+
   return {
     projectCategories,
+    projectTaskCategories,
+    taskCategoryTemplates,
     projects: projectRows.map((r) => ({
       id: r.id,
       code: r.code,
@@ -2281,6 +2499,7 @@ export function readWorkspaceFromDb(): DbWorkspaceState {
         id: r.id,
         projectId: r.project_id ?? '',
         ...(r.maintenance_project_id ? { maintenanceProjectId: r.maintenance_project_id } : {}),
+        ...(r.task_category_id ? { taskCategoryId: r.task_category_id } : {}),
         title: r.title,
         notes: r.notes || '',
         priority:
@@ -2528,6 +2747,78 @@ export function sanitizeWorkspacePayload(raw: unknown): DbWorkspaceState {
     });
   }
 
+  const rawProjectTaskCategories = Array.isArray(obj.projectTaskCategories)
+    ? obj.projectTaskCategories
+    : [];
+  const projectTaskCategories: DbProjectTaskCategory[] = [];
+  const seenProjectTaskCategoryProjectMap = new Map<string, string>();
+
+  for (const item of rawProjectTaskCategories) {
+    if (!item || typeof item !== 'object') continue;
+    const c = item as Record<string, unknown>;
+    const id = str(c.id, '', 120).trim();
+    const projectId = str(c.projectId, '', 120).trim();
+    const name = str(c.name, '', 60).trim();
+    if (
+      !id ||
+      !projectId ||
+      !seenProjectIds.has(projectId) ||
+      !name ||
+      seenProjectTaskCategoryProjectMap.has(id)
+    ) {
+      continue;
+    }
+    seenProjectTaskCategoryProjectMap.set(id, projectId);
+    const color = /^#[0-9a-fA-F]{6}$/.test(str(c.color, '', 16).trim())
+      ? str(c.color, '', 16).trim()
+      : '#2563eb';
+    projectTaskCategories.push({
+      id,
+      projectId,
+      name,
+      color,
+      createdAt: str(c.createdAt, nowISO, 64),
+    });
+  }
+
+  const rawTaskCategoryTemplates = Array.isArray(obj.taskCategoryTemplates)
+    ? obj.taskCategoryTemplates
+    : [];
+  const taskCategoryTemplates: DbTaskCategoryTemplate[] = [];
+  const seenTemplateIds = new Set<string>();
+
+  for (const item of rawTaskCategoryTemplates) {
+    if (!item || typeof item !== 'object') continue;
+    const tpl = item as Record<string, unknown>;
+    const id = str(tpl.id, '', 120).trim();
+    const name = str(tpl.name, '', 80).trim();
+    if (!id || !name || seenTemplateIds.has(id)) continue;
+    seenTemplateIds.add(id);
+    const rawItems = Array.isArray(tpl.categories) ? tpl.categories : [];
+    const seenItemNames = new Set<string>();
+    const categories: DbTaskCategoryTemplateItem[] = [];
+    for (const rawCat of rawItems) {
+      if (!rawCat || typeof rawCat !== 'object') continue;
+      const rc = rawCat as Record<string, unknown>;
+      const catName = str(rc.name, '', 60).trim();
+      if (!catName) continue;
+      const lower = catName.toLowerCase();
+      if (seenItemNames.has(lower)) continue;
+      seenItemNames.add(lower);
+      const catColor = /^#[0-9a-fA-F]{6}$/.test(str(rc.color, '', 16).trim())
+        ? str(rc.color, '', 16).trim()
+        : '#2563eb';
+      categories.push({ name: catName, color: catColor });
+    }
+    taskCategoryTemplates.push({
+      id,
+      name,
+      description: str(tpl.description, '', 300).trim(),
+      categories,
+      createdAt: str(tpl.createdAt, nowISO, 64),
+    });
+  }
+
   const rawTasks = Array.isArray(obj.tasks) ? obj.tasks : [];
   const tasks: DbTask[] = [];
   const seenTaskIds = new Set<string>();
@@ -2547,6 +2838,13 @@ export function sanitizeWorkspacePayload(raw: unknown): DbWorkspaceState {
       continue;
     }
     seenTaskIds.add(id);
+    const rawTaskCategoryId = str(t.taskCategoryId, '', 120).trim();
+    const validTaskCategoryId =
+      hasRegularProject &&
+      rawTaskCategoryId &&
+      seenProjectTaskCategoryProjectMap.get(rawTaskCategoryId) === rawProjectId
+        ? rawTaskCategoryId
+        : undefined;
     const priority =
       t.priority === 'low' || t.priority === 'medium' || t.priority === 'high' || t.priority === 'urgent'
         ? t.priority
@@ -2574,6 +2872,7 @@ export function sanitizeWorkspacePayload(raw: unknown): DbWorkspaceState {
       id,
       projectId: hasRegularProject ? rawProjectId : '',
       ...(hasMaintenanceProject ? { maintenanceProjectId: rawMaintenanceId } : {}),
+      ...(validTaskCategoryId ? { taskCategoryId: validTaskCategoryId } : {}),
       title: str(t.title, 'Untitled Task', 240),
       notes: str(t.notes, '', 4000),
       priority,
@@ -2853,6 +3152,8 @@ export function sanitizeWorkspacePayload(raw: unknown): DbWorkspaceState {
 
   return {
     projectCategories,
+    projectTaskCategories,
+    taskCategoryTemplates,
     projects,
     maintenanceProjects,
     tasks,
@@ -2871,6 +3172,8 @@ const writeWorkspaceTransaction = db.transaction((state: DbWorkspaceState) => {
 
   db.prepare('DELETE FROM daily_tasks').run();
   db.prepare('DELETE FROM tasks').run();
+  db.prepare('DELETE FROM project_task_categories').run();
+  db.prepare('DELETE FROM task_category_templates').run();
   db.prepare('DELETE FROM expenses').run();
   db.prepare('DELETE FROM visits').run();
   db.prepare('DELETE FROM meetings').run();
@@ -2941,11 +3244,45 @@ const writeWorkspaceTransaction = db.transaction((state: DbWorkspaceState) => {
     );
   });
 
+  const insertProjectTaskCategory = db.prepare(`
+    INSERT INTO project_task_categories
+    (id, project_id, name, color, created_at, sort_order)
+    VALUES (?, ?, ?, ?, ?, ?)
+  `);
+
+  state.projectTaskCategories.forEach((tc, idx) => {
+    insertProjectTaskCategory.run(
+      tc.id,
+      tc.projectId,
+      tc.name,
+      tc.color,
+      tc.createdAt,
+      idx
+    );
+  });
+
+  const insertTaskCategoryTemplate = db.prepare(`
+    INSERT INTO task_category_templates
+    (id, name, description, categories_json, created_at, sort_order)
+    VALUES (?, ?, ?, ?, ?, ?)
+  `);
+
+  state.taskCategoryTemplates.forEach((tpl, idx) => {
+    insertTaskCategoryTemplate.run(
+      tpl.id,
+      tpl.name,
+      tpl.description,
+      JSON.stringify(tpl.categories),
+      tpl.createdAt,
+      idx
+    );
+  });
+
   const insertTask = db.prepare(`
     INSERT INTO tasks
-    (id, project_id, maintenance_project_id, title, notes, priority, status, plan_date, plan_dates, deadline_date,
+    (id, project_id, maintenance_project_id, task_category_id, title, notes, priority, status, plan_date, plan_dates, deadline_date,
      google_event_id, google_synced_at, outlook_event_id, outlook_synced_at, created_at, completed_at, sort_order)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
 
   state.tasks.forEach((t, idx) => {
@@ -2958,6 +3295,7 @@ const writeWorkspaceTransaction = db.transaction((state: DbWorkspaceState) => {
       t.id,
       t.projectId ? t.projectId : null,
       t.maintenanceProjectId ?? null,
+      t.taskCategoryId ?? null,
       t.title,
       t.notes,
       t.priority,

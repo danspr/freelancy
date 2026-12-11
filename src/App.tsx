@@ -21,7 +21,10 @@ import {
   OutlookUser,
   Project,
   ProjectCategory,
+  ProjectDetailSection,
+  ProjectTaskCategory,
   Task,
+  TaskCategoryTemplate,
   TaskStatus,
   VisitStatus,
   WorkLog,
@@ -83,9 +86,10 @@ import {
   formatDuration,
   getTodayISO,
   taskStatusLabel,
+  trackLabel,
 } from './utils/format';
 import { useNotifications } from './utils/notifications';
-import { Sidebar } from './components/Sidebar';
+import { Sidebar, SidebarProjectDetailContext } from './components/Sidebar';
 import { TopBar } from './components/TopBar';
 import { MobileBottomNav } from './components/MobileBottomNav';
 import { AuthGateView } from './components/AuthGateView';
@@ -126,6 +130,14 @@ const SECTION_TITLES: Record<WorkspaceSection, string> = {
   users: 'Access & Users',
 };
 
+const PROJECT_DETAIL_LABELS: Record<ProjectDetailSection, string> = {
+  dashboard: 'Dashboard',
+  task: 'Task',
+  budget: 'Budget',
+  visit: 'Visit',
+  work_log: 'Work Log',
+};
+
 export default function App() {
   const {
     notifySuccess,
@@ -143,7 +155,13 @@ export default function App() {
   const [workspaceDbError, setWorkspaceDbError] = useState<string | null>(null);
   const [activeSection, setActiveSection] = useState<WorkspaceSection>('dashboard');
   const [selectedProjectId, setSelectedProjectId] = useState<string | null>(null);
+  const [projectDetailSection, setProjectDetailSection] =
+    useState<ProjectDetailSection>('dashboard');
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
+
+  useEffect(() => {
+    setProjectDetailSection('dashboard');
+  }, [selectedProjectId]);
 
   // Local Workspace Authentication & Authorization (session persisted in HttpOnly cookie)
   const [authStatus, setAuthStatus] = useState<AuthStatusResponse | null>(null);
@@ -188,6 +206,9 @@ export default function App() {
     undefined
   );
   const [taskDefaultPlanDate, setTaskDefaultPlanDate] = useState<string | undefined>(
+    undefined
+  );
+  const [taskDefaultCategoryId, setTaskDefaultCategoryId] = useState<string | undefined>(
     undefined
   );
 
@@ -361,6 +382,12 @@ export default function App() {
             dailyTasks: Array.isArray(res.workspace.dailyTasks)
               ? res.workspace.dailyTasks
               : [],
+            projectTaskCategories: Array.isArray(res.workspace.projectTaskCategories)
+              ? res.workspace.projectTaskCategories
+              : [],
+            taskCategoryTemplates: Array.isArray(res.workspace.taskCategoryTemplates)
+              ? res.workspace.taskCategoryTemplates
+              : [],
             settings: {
               ...fallbackDefaults.settings,
               ...(res.workspace.settings || {}),
@@ -380,9 +407,7 @@ export default function App() {
         dbLoadedForUserIdRef.current = userObj.id;
         setWorkspace(nextWorkspace);
         setSelectedProjectId((prev) =>
-          prev && nextWorkspace.projects.some((p) => p.id === prev)
-            ? prev
-            : nextWorkspace.projects[0]?.id ?? null
+          prev && nextWorkspace.projects.some((p) => p.id === prev) ? prev : null
         );
       } catch (err: unknown) {
         const message =
@@ -824,6 +849,9 @@ export default function App() {
         setWorkspace((prev) => ({
           ...prev,
           projects: prev.projects.filter((p) => p.id !== project.id),
+          projectTaskCategories: prev.projectTaskCategories.filter(
+            (c) => c.projectId !== project.id
+          ),
           tasks: prev.tasks.filter((t) => t.projectId !== project.id),
           expenses: prev.expenses.filter((e) => e.projectId !== project.id),
           visits: prev.visits.filter((v) => v.projectId !== project.id),
@@ -945,6 +973,221 @@ export default function App() {
           ),
         }));
         notifySuccess('Project category deleted', cat.name);
+      },
+    });
+  };
+
+  // Project-Level Task Category CRUD & Templates
+  const handleAddProjectTaskCategory = (
+    projectId: string,
+    data: { name: string; color: string }
+  ) => {
+    const cleanName = data.name.trim();
+    if (!cleanName) return;
+    const duplicate = workspace.projectTaskCategories.some(
+      (c) =>
+        c.projectId === projectId &&
+        c.name.trim().toLowerCase() === cleanName.toLowerCase()
+    );
+    if (duplicate) {
+      notifyError(
+        'Duplicate task category',
+        `"${cleanName}" already exists in this project.`
+      );
+      return;
+    }
+    const newCat: ProjectTaskCategory = {
+      id: createId('tcat'),
+      projectId,
+      name: cleanName,
+      color: data.color || '#2563eb',
+      createdAt: new Date().toISOString(),
+    };
+    setWorkspace((prev) => ({
+      ...prev,
+      projectTaskCategories: [...prev.projectTaskCategories, newCat],
+    }));
+    notifySuccess('Task category added', cleanName);
+  };
+
+  const handleUpdateProjectTaskCategory = (
+    id: string,
+    data: { name: string; color: string }
+  ) => {
+    const cleanName = data.name.trim();
+    if (!cleanName) return;
+    const target = workspace.projectTaskCategories.find((c) => c.id === id);
+    if (!target) return;
+    const duplicate = workspace.projectTaskCategories.some(
+      (c) =>
+        c.id !== id &&
+        c.projectId === target.projectId &&
+        c.name.trim().toLowerCase() === cleanName.toLowerCase()
+    );
+    if (duplicate) {
+      notifyError(
+        'Duplicate task category',
+        `"${cleanName}" already exists in this project.`
+      );
+      return;
+    }
+    setWorkspace((prev) => ({
+      ...prev,
+      projectTaskCategories: prev.projectTaskCategories.map((c) =>
+        c.id === id
+          ? {
+              ...c,
+              name: cleanName,
+              color: data.color || c.color,
+            }
+          : c
+      ),
+    }));
+    notifySuccess('Task category updated', cleanName);
+  };
+
+  const handleDeleteProjectTaskCategory = (cat: ProjectTaskCategory) => {
+    const linkedTasks = workspace.tasks.filter(
+      (t) => t.taskCategoryId === cat.id
+    ).length;
+    setDeleteConfirmRequest({
+      title: 'Delete Task Category?',
+      itemName: cat.name,
+      description:
+        linkedTasks > 0
+          ? `${linkedTasks} task${linkedTasks === 1 ? '' : 's'} currently assigned to "${cat.name}" will become Uncategorized.`
+          : 'This will remove the task category from this project.',
+      confirmLabel: 'Delete Category',
+      onConfirm: () => {
+        setWorkspace((prev) => ({
+          ...prev,
+          projectTaskCategories: prev.projectTaskCategories.filter(
+            (c) => c.id !== cat.id
+          ),
+          tasks: prev.tasks.map((t) =>
+            t.taskCategoryId === cat.id ? { ...t, taskCategoryId: undefined } : t
+          ),
+        }));
+        notifySuccess('Task category deleted', cat.name);
+      },
+    });
+  };
+
+  const handleApplyTaskCategoryTemplate = (
+    projectId: string,
+    template: TaskCategoryTemplate
+  ) => {
+    const existingNames = new Set(
+      workspace.projectTaskCategories
+        .filter((c) => c.projectId === projectId)
+        .map((c) => c.name.trim().toLowerCase())
+    );
+    const now = new Date().toISOString();
+    const toAdd: ProjectTaskCategory[] = [];
+    for (const item of template.categories) {
+      const cleanName = item.name.trim();
+      if (!cleanName) continue;
+      const key = cleanName.toLowerCase();
+      if (existingNames.has(key)) continue;
+      existingNames.add(key);
+      toAdd.push({
+        id: createId('tcat'),
+        projectId,
+        name: cleanName,
+        color: item.color || '#2563eb',
+        createdAt: now,
+      });
+    }
+    if (toAdd.length === 0) {
+      notifyInfo(
+        'No new categories added',
+        `All categories from "${template.name}" already exist in this project.`
+      );
+      return;
+    }
+    setWorkspace((prev) => ({
+      ...prev,
+      projectTaskCategories: [...prev.projectTaskCategories, ...toAdd],
+    }));
+    notifySuccess(
+      'Template applied',
+      `Added ${toAdd.length} task categor${toAdd.length === 1 ? 'y' : 'ies'} from "${template.name}"`
+    );
+  };
+
+  const handleAddTaskCategoryTemplate = (
+    data: Omit<TaskCategoryTemplate, 'id' | 'createdAt'>
+  ) => {
+    const cleanName = data.name.trim();
+    if (!cleanName) return;
+    const cleanItems = data.categories
+      .map((item) => ({
+        name: item.name.trim(),
+        color: item.color || '#2563eb',
+      }))
+      .filter((item) => item.name.length > 0);
+    if (cleanItems.length === 0) return;
+    const newTpl: TaskCategoryTemplate = {
+      id: createId('tpl'),
+      name: cleanName,
+      description: data.description?.trim() ?? '',
+      categories: cleanItems,
+      createdAt: new Date().toISOString(),
+    };
+    setWorkspace((prev) => ({
+      ...prev,
+      taskCategoryTemplates: [...prev.taskCategoryTemplates, newTpl],
+    }));
+    notifySuccess(
+      'Task template created',
+      `${newTpl.name} (${newTpl.categories.length} categories)`
+    );
+  };
+
+  const handleUpdateTaskCategoryTemplate = (
+    id: string,
+    data: Omit<TaskCategoryTemplate, 'id' | 'createdAt'>
+  ) => {
+    const cleanName = data.name.trim();
+    if (!cleanName) return;
+    const cleanItems = data.categories
+      .map((item) => ({
+        name: item.name.trim(),
+        color: item.color || '#2563eb',
+      }))
+      .filter((item) => item.name.length > 0);
+    if (cleanItems.length === 0) return;
+    setWorkspace((prev) => ({
+      ...prev,
+      taskCategoryTemplates: prev.taskCategoryTemplates.map((tpl) =>
+        tpl.id === id
+          ? {
+              ...tpl,
+              name: cleanName,
+              description: data.description?.trim() ?? '',
+              categories: cleanItems,
+            }
+          : tpl
+      ),
+    }));
+    notifySuccess('Task template updated', cleanName);
+  };
+
+  const handleDeleteTaskCategoryTemplate = (tpl: TaskCategoryTemplate) => {
+    setDeleteConfirmRequest({
+      title: 'Delete Task Category Template?',
+      itemName: tpl.name,
+      description:
+        'Deleting this template removes it from Settings. Existing categories already applied to projects will remain intact.',
+      confirmLabel: 'Delete Template',
+      onConfirm: () => {
+        setWorkspace((prev) => ({
+          ...prev,
+          taskCategoryTemplates: prev.taskCategoryTemplates.filter(
+            (t) => t.id !== tpl.id
+          ),
+        }));
+        notifySuccess('Task template deleted', tpl.name);
       },
     });
   };
@@ -1470,7 +1713,12 @@ export default function App() {
 
   const handleQuickUpdateTask = (
     task: Task,
-    updates: Partial<Pick<Task, 'status' | 'priority' | 'planDate' | 'planDates' | 'deadlineDate'>>,
+    updates: Partial<
+      Pick<
+        Task,
+        'status' | 'priority' | 'planDate' | 'planDates' | 'deadlineDate' | 'taskCategoryId'
+      >
+    >,
     toastOptions?: { title?: string; detail?: string }
   ) => {
     if (isReadOnly) return;
@@ -3307,11 +3555,16 @@ export default function App() {
     setProjectModalOpen(true);
   };
 
-  const openNewTask = (projectId?: string, planDate?: string) => {
+  const openNewTask = (
+    projectId?: string,
+    planDate?: string,
+    taskCategoryId?: string
+  ) => {
     if (isReadOnly) return;
     setEditingTask(null);
     setTaskDefaultProjectId(projectId);
     setTaskDefaultPlanDate(planDate);
+    setTaskDefaultCategoryId(taskCategoryId);
     setTaskModalOpen(true);
   };
 
@@ -3320,6 +3573,7 @@ export default function App() {
     setEditingTask(task);
     setTaskDefaultProjectId(undefined);
     setTaskDefaultPlanDate(undefined);
+    setTaskDefaultCategoryId(undefined);
     setTaskModalOpen(true);
   };
 
@@ -3360,6 +3614,44 @@ export default function App() {
     setMeetingDefaultDate(undefined);
     setMeetingModalOpen(true);
   };
+
+  const activeDetailProject = useMemo(() => {
+    if (activeSection !== 'projects' || !selectedProjectId) return null;
+    return workspace.projects.find((p) => p.id === selectedProjectId) ?? null;
+  }, [activeSection, selectedProjectId, workspace.projects]);
+
+  const sidebarProjectDetailContext: SidebarProjectDetailContext | null = useMemo(() => {
+    if (!activeDetailProject) return null;
+    const pid = activeDetailProject.id;
+    return {
+      project: activeDetailProject,
+      categoryLabel: trackLabel(activeDetailProject.track, workspace.projectCategories),
+      activeDetailSection: projectDetailSection,
+      counts: {
+        tasks: workspace.tasks.filter((t) => t.projectId === pid).length,
+        expenses: workspace.expenses.filter((e) => e.projectId === pid).length,
+        visits: workspace.visits.filter((v) => v.projectId === pid).length,
+        workLogs: workspace.workLogs.filter((l) => l.projectId === pid).length,
+      },
+      onSelectDetailSection: (section) => {
+        pulseProgress(160);
+        setProjectDetailSection(section);
+      },
+      onBackToProjects: () => {
+        pulseProgress(180);
+        setSelectedProjectId(null);
+      },
+    };
+  }, [
+    activeDetailProject,
+    workspace.projectCategories,
+    workspace.tasks,
+    workspace.expenses,
+    workspace.visits,
+    workspace.workLogs,
+    projectDetailSection,
+    pulseProgress,
+  ]);
 
   if (!localUser) {
     if (isCheckingSession) {
@@ -3422,9 +3714,13 @@ export default function App() {
         onSelectSection={(section) => {
           if (canAccessSection(section)) {
             pulseProgress(200);
+            if (section === 'projects') {
+              setSelectedProjectId(null);
+            }
             setActiveSection(section);
           }
         }}
+        projectDetailContext={sidebarProjectDetailContext}
         currentUser={localUser}
         onLogout={() => void handleLocalLogout()}
         alertCount={visibleAlerts.length}
@@ -3443,7 +3739,11 @@ export default function App() {
 
       <div className="flex-1 flex flex-col min-w-0 min-h-0 overflow-hidden">
         <TopBar
-          breadcrumb={SECTION_TITLES[activeSection]}
+          breadcrumb={
+            activeDetailProject
+              ? `${SECTION_TITLES.projects} / ${activeDetailProject.code} · ${PROJECT_DETAIL_LABELS[projectDetailSection]}`
+              : SECTION_TITLES[activeSection]
+          }
           alertCount={visibleAlerts.length}
           onOpenAlerts={() => setAlertsDrawerOpen(true)}
           currentUser={localUser}
@@ -3523,13 +3823,22 @@ export default function App() {
             <ProjectsView
               projects={workspace.projects}
               projectCategories={workspace.projectCategories}
+              projectTaskCategories={workspace.projectTaskCategories}
+              taskCategoryTemplates={workspace.taskCategoryTemplates}
               tasks={workspace.tasks}
               expenses={workspace.expenses}
               visits={workspace.visits}
               workLogs={workspace.workLogs}
               hoursPerManday={workspace.settings.hoursPerManday ?? 8}
+              budgetWarningPercent={workspace.settings.budgetWarningPercent}
+              isReadOnly={isReadOnly}
               selectedProjectId={selectedProjectId}
               onSelectProject={setSelectedProjectId}
+              detailTab={projectDetailSection}
+              onChangeDetailTab={(tab) => {
+                pulseProgress(160);
+                setProjectDetailSection(tab);
+              }}
               onOpenNewProject={openNewProject}
               onEditProject={openEditProject}
               onDeleteProject={(p) => {
@@ -3538,7 +3847,7 @@ export default function App() {
               onToggleArchiveProject={(p) => {
                 if (!isReadOnly) handleToggleArchiveProject(p);
               }}
-              onOpenNewTask={(pid) => openNewTask(pid)}
+              onOpenNewTask={(pid, catId) => openNewTask(pid, undefined, catId)}
               onEditTask={openEditTask}
               onDeleteTask={(t) => {
                 if (!isReadOnly) handleDeleteTask(t);
@@ -3546,11 +3855,60 @@ export default function App() {
               onToggleTaskStatus={(t, next) => {
                 if (!isReadOnly) handleToggleTaskStatus(t, next);
               }}
+              onUpdateTaskCategory={(t, catId) => {
+                if (!isReadOnly) {
+                  handleQuickUpdateTask(
+                    t,
+                    { taskCategoryId: catId },
+                    { title: 'Task category updated', detail: t.title }
+                  );
+                }
+              }}
+              onAddProjectTaskCategory={(pid, data) => {
+                if (!isReadOnly) handleAddProjectTaskCategory(pid, data);
+              }}
+              onUpdateProjectTaskCategory={(id, data) => {
+                if (!isReadOnly) handleUpdateProjectTaskCategory(id, data);
+              }}
+              onDeleteProjectTaskCategory={(cat) => {
+                if (!isReadOnly) handleDeleteProjectTaskCategory(cat);
+              }}
+              onApplyTaskCategoryTemplate={(pid, tpl) => {
+                if (!isReadOnly) handleApplyTaskCategoryTemplate(pid, tpl);
+              }}
+              onOpenTemplateSettings={
+                canOpenSettings
+                  ? () => {
+                      setSelectedProjectId(null);
+                      setActiveSection('settings');
+                    }
+                  : undefined
+              }
               externalCalendarSyncEnabled={externalSyncEnabled}
               onSyncTaskCalendar={handleSyncDashboardTask}
               onOpenNewExpense={(pid) => openNewExpense(pid)}
+              onDeleteExpense={(id) => {
+                if (!isReadOnly) handleDeleteExpense(id);
+              }}
               onOpenNewVisit={(pid) => openNewVisit(pid)}
               onEditVisit={openEditVisit}
+              onDeleteVisit={(v) => {
+                if (!isReadOnly) handleDeleteVisit(v);
+              }}
+              onUpdateVisitStatus={(v, next) => {
+                if (!isReadOnly) handleUpdateVisitStatus(v, next);
+              }}
+              onOpenNewWorkLog={(pid) => {
+                if (isReadOnly) return;
+                setDailyEntryDraft({ projectId: pid });
+                setDailyEntryModalOpen(true);
+              }}
+              onToggleWorkLogStatus={(id) => {
+                if (!isReadOnly) handleToggleWorkLogStatus(id);
+              }}
+              onDeleteWorkLog={(id) => {
+                if (!isReadOnly) handleDeleteWorkLog(id);
+              }}
             />
           )}
 
@@ -3583,6 +3941,7 @@ export default function App() {
             <TasksView
               projects={workspace.projects}
               projectCategories={workspace.projectCategories}
+              projectTaskCategories={workspace.projectTaskCategories}
               maintenanceProjects={workspace.maintenanceProjects}
               tasks={workspace.tasks}
               deadlineLeadDays={workspace.settings.deadlineLeadDays}
@@ -3754,6 +4113,16 @@ export default function App() {
               onDeleteProjectCategory={(cat) => {
                 if (!isReadOnly) handleDeleteProjectCategory(cat);
               }}
+              taskCategoryTemplates={workspace.taskCategoryTemplates}
+              onAddTaskCategoryTemplate={(data) => {
+                if (!isReadOnly) handleAddTaskCategoryTemplate(data);
+              }}
+              onUpdateTaskCategoryTemplate={(id, data) => {
+                if (!isReadOnly) handleUpdateTaskCategoryTemplate(id, data);
+              }}
+              onDeleteTaskCategoryTemplate={(tpl) => {
+                if (!isReadOnly) handleDeleteTaskCategoryTemplate(tpl);
+              }}
               maintenanceProjects={workspace.maintenanceProjects}
               onAddMaintenanceProject={(data) => {
                 if (!isReadOnly) handleAddMaintenanceProject(data);
@@ -3787,6 +4156,9 @@ export default function App() {
         onSelectSection={(section) => {
           if (canAccessSection(section)) {
             pulseProgress(200);
+            if (section === 'projects') {
+              setSelectedProjectId(null);
+            }
             setActiveSection(section);
           }
         }}
@@ -3811,10 +4183,12 @@ export default function App() {
         open={taskModalOpen}
         projects={workspace.projects}
         projectCategories={workspace.projectCategories}
+        projectTaskCategories={workspace.projectTaskCategories}
         maintenanceProjects={workspace.maintenanceProjects}
         editingTask={editingTask}
         defaultProjectId={taskDefaultProjectId}
         defaultPlanDate={taskDefaultPlanDate}
+        defaultTaskCategoryId={taskDefaultCategoryId}
         externalCalendarSyncEnabled={externalSyncEnabled}
         googleConnected={googleConnected}
         autoSyncDefault={workspace.settings.autoSyncGoogleCalendar}
