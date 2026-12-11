@@ -180,6 +180,8 @@ export interface WorkLog {
   id: string;
   projectId?: string; // Optional so user can also add standalone custom tasks
   maintenanceProjectId?: string; // Optional link to a maintenance project
+  linkedTaskId?: string; // Optional link to a Project Task
+  taskCategoryId?: string; // Optional link to ProjectTaskCategory
   title: string;
   status: WorkLogStatus;
   date: string; // YYYY-MM-DD

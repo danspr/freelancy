@@ -450,6 +450,8 @@ export const DailyTasksView: React.FC<DailyTasksViewProps> = ({
                           projectId: task.projectId || undefined,
                           maintenanceProjectId:
                             task.maintenanceProjectId || undefined,
+                          linkedTaskId: task.id,
+                          taskCategoryId: task.taskCategoryId,
                           date: selectedDate,
                           notes: task.notes,
                         })
@@ -1083,6 +1085,8 @@ export const DailyTasksView: React.FC<DailyTasksViewProps> = ({
                                 projectId: task.projectId || undefined,
                                 maintenanceProjectId:
                                   task.maintenanceProjectId || undefined,
+                                linkedTaskId: task.id,
+                                taskCategoryId: task.taskCategoryId,
                                 date: selectedDate,
                                 notes: task.notes,
                               })

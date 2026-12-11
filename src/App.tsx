@@ -223,6 +223,7 @@ export default function App() {
 
   const [dailyEntryModalOpen, setDailyEntryModalOpen] = useState(false);
   const [dailyEntryDraft, setDailyEntryDraft] = useState<DailyEntryDraft | null>(null);
+  const [editingWorkLog, setEditingWorkLog] = useState<WorkLog | null>(null);
 
   const [visitModalOpen, setVisitModalOpen] = useState(false);
   const [editingVisit, setEditingVisit] = useState<CustomerVisit | null>(null);
@@ -1062,12 +1063,23 @@ export default function App() {
     const linkedTasks = workspace.tasks.filter(
       (t) => t.taskCategoryId === cat.id
     ).length;
+    const linkedLogs = workspace.workLogs.filter(
+      (l) => l.taskCategoryId === cat.id
+    ).length;
+    const affectedParts = [
+      linkedTasks > 0
+        ? `${linkedTasks} task${linkedTasks === 1 ? '' : 's'}`
+        : '',
+      linkedLogs > 0
+        ? `${linkedLogs} work log${linkedLogs === 1 ? '' : 's'}`
+        : '',
+    ].filter(Boolean);
     setDeleteConfirmRequest({
       title: 'Delete Task Category?',
       itemName: cat.name,
       description:
-        linkedTasks > 0
-          ? `${linkedTasks} task${linkedTasks === 1 ? '' : 's'} currently assigned to "${cat.name}" will become Uncategorized.`
+        affectedParts.length > 0
+          ? `${affectedParts.join(' and ')} currently assigned to "${cat.name}" will become Uncategorized.`
           : 'This will remove the task category from this project.',
       confirmLabel: 'Delete Category',
       onConfirm: () => {
@@ -1078,6 +1090,9 @@ export default function App() {
           ),
           tasks: prev.tasks.map((t) =>
             t.taskCategoryId === cat.id ? { ...t, taskCategoryId: undefined } : t
+          ),
+          workLogs: prev.workLogs.map((l) =>
+            l.taskCategoryId === cat.id ? { ...l, taskCategoryId: undefined } : l
           ),
         }));
         notifySuccess('Task category deleted', cat.name);
@@ -2417,7 +2432,7 @@ export default function App() {
       itemName: alloc.name,
       description:
         linkedExpenses > 0
-          ? `${linkedExpenses} expense${linkedExpenses === 1 ? '' : 's'} assigned to "${alloc.name}" will revert to Auto (from category) attribution.`
+          ? `${linkedExpenses} expense${linkedExpenses === 1 ? '' : 's'} assigned to "${alloc.name}" will be set to Unallocation.`
           : 'This will remove the custom budget allocation from this project.',
       confirmLabel: 'Delete Allocation',
       onConfirm: () => {
@@ -2432,7 +2447,12 @@ export default function App() {
               : e
           ),
         }));
-        notifySuccess('Budget allocation deleted', alloc.name);
+        notifySuccess(
+          'Budget allocation deleted',
+          linkedExpenses > 0
+            ? `${alloc.name} (${linkedExpenses} expense${linkedExpenses === 1 ? '' : 's'} set to Unallocation)`
+            : alloc.name
+        );
       },
     });
   };
@@ -2560,6 +2580,9 @@ export default function App() {
         const syncedExpense: Expense = {
           id: prevExistingExp?.id || targetExpenseId,
           projectId: data.projectId,
+          budgetAllocationId: prevExistingExp
+            ? prevExistingExp.budgetAllocationId
+            : '__transport__',
           title: `Customer Visit: ${data.customerName} (${
             data.vehicleType === 'car' ? 'Car' : 'Motorcycle'
           })`,
@@ -3591,6 +3614,22 @@ export default function App() {
     );
   };
 
+  const handleUpdateWorkLogCategory = (
+    log: WorkLog,
+    taskCategoryId: string | undefined
+  ) => {
+    setWorkspace((prev) => ({
+      ...prev,
+      workLogs: prev.workLogs.map((l) =>
+        l.id === log.id ? { ...l, taskCategoryId } : l
+      ),
+    }));
+    const catName = taskCategoryId
+      ? workspace.projectTaskCategories.find((c) => c.id === taskCategoryId)?.name
+      : 'Uncategorized';
+    notifySuccess('Work log category updated', `${log.title} → ${catName ?? 'Uncategorized'}`);
+  };
+
   const handleToggleWorkLogStatus = (logId: string) => {
     const existing = workspace.workLogs.find((l) => l.id === logId);
     const nextStatus = existing?.status === 'done' ? 'doing' : 'done';
@@ -3878,6 +3917,11 @@ export default function App() {
               ? `${SECTION_TITLES.projects} / ${activeDetailProject.code} · ${PROJECT_DETAIL_LABELS[projectDetailSection]}`
               : SECTION_TITLES[activeSection]
           }
+          mobileBreadcrumb={
+            activeDetailProject ? activeDetailProject.name : undefined
+          }
+          onBack={activeDetailProject ? () => setSelectedProjectId(null) : undefined}
+          backLabel="Projects"
           alertCount={visibleAlerts.length}
           onOpenAlerts={() => setAlertsDrawerOpen(true)}
           currentUser={localUser}
@@ -4045,10 +4089,20 @@ export default function App() {
               onUpdateVisitStatus={(v, next) => {
                 if (!isReadOnly) handleUpdateVisitStatus(v, next);
               }}
-              onOpenNewWorkLog={(pid) => {
+              onOpenNewWorkLog={(pid, taskCategoryId) => {
                 if (isReadOnly) return;
-                setDailyEntryDraft({ projectId: pid });
+                setEditingWorkLog(null);
+                setDailyEntryDraft({ projectId: pid, taskCategoryId });
                 setDailyEntryModalOpen(true);
+              }}
+              onEditWorkLog={(log) => {
+                if (isReadOnly) return;
+                setDailyEntryDraft(null);
+                setEditingWorkLog(log);
+                setDailyEntryModalOpen(true);
+              }}
+              onUpdateWorkLogCategory={(log, taskCategoryId) => {
+                if (!isReadOnly) handleUpdateWorkLogCategory(log, taskCategoryId);
               }}
               onToggleWorkLogStatus={(id) => {
                 if (!isReadOnly) handleToggleWorkLogStatus(id);
@@ -4078,6 +4132,7 @@ export default function App() {
               }}
               onLogActivity={(draft) => {
                 if (isReadOnly) return;
+                setEditingWorkLog(null);
                 setDailyEntryDraft(draft);
                 setDailyEntryModalOpen(true);
               }}
@@ -4188,7 +4243,20 @@ export default function App() {
               projectBudgetAllocations={workspace.projectBudgetAllocations}
               expenses={workspace.expenses}
               budgetWarningPercent={workspace.settings.budgetWarningPercent}
+              isReadOnly={isReadOnly}
               onOpenNewExpense={openNewExpense}
+              onUpdateExpenseAllocation={(exp, allocId) => {
+                if (!isReadOnly) handleUpdateExpenseAllocation(exp, allocId);
+              }}
+              onAddProjectBudgetAllocation={(pid, data) => {
+                if (!isReadOnly) handleAddProjectBudgetAllocation(pid, data);
+              }}
+              onUpdateProjectBudgetAllocation={(id, data) => {
+                if (!isReadOnly) handleUpdateProjectBudgetAllocation(id, data);
+              }}
+              onDeleteProjectBudgetAllocation={(alloc) => {
+                if (!isReadOnly) handleDeleteProjectBudgetAllocation(alloc);
+              }}
               onDeleteExpense={(id) => {
                 if (!isReadOnly) handleDeleteExpense(id);
               }}
@@ -4199,6 +4267,7 @@ export default function App() {
             <WorkLogReportsView
               projects={workspace.projects}
               projectCategories={workspace.projectCategories}
+              projectTaskCategories={workspace.projectTaskCategories}
               maintenanceProjects={workspace.maintenanceProjects}
               tasks={workspace.tasks}
               meetings={workspace.meetings}
@@ -4310,6 +4379,7 @@ export default function App() {
             setActiveSection(section);
           }
         }}
+        projectDetailContext={sidebarProjectDetailContext}
         currentUser={localUser}
         onOpenMore={() => setMobileNavOpen(true)}
         mobileMenuOpen={mobileNavOpen}
@@ -4367,9 +4437,11 @@ export default function App() {
 
       <DailyEntryModal
         open={dailyEntryModalOpen}
+        editingWorkLog={editingWorkLog}
         initialDraft={dailyEntryDraft}
         projects={workspace.projects}
         projectCategories={workspace.projectCategories}
+        projectTaskCategories={workspace.projectTaskCategories}
         maintenanceProjects={workspace.maintenanceProjects}
         tasks={workspace.tasks}
         meetings={workspace.meetings}
@@ -4378,8 +4450,15 @@ export default function App() {
         onClose={() => {
           setDailyEntryModalOpen(false);
           setDailyEntryDraft(null);
+          setEditingWorkLog(null);
         }}
-        onSave={handleAddWorkLog}
+        onSave={(entry) => {
+          if (editingWorkLog) {
+            handleUpdateWorkLog(editingWorkLog.id, entry);
+          } else {
+            handleAddWorkLog(entry);
+          }
+        }}
         onOpenMaintenanceSettings={
           canOpenSettings ? () => setActiveSection('settings') : undefined
         }

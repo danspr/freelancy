@@ -159,6 +159,11 @@ export function formatDuration(minutes: number): string {
   return `${hrs}h ${mins}m`;
 }
 
+export function formatMandays(value: number): string {
+  if (!Number.isFinite(value) || value <= 0) return '0';
+  return Number(value.toFixed(2)).toString();
+}
+
 export function formatRelativeDeadline(deadlineISO: string): {
   label: string;
   tone: 'overdue' | 'soon' | 'normal';
@@ -270,6 +275,7 @@ export interface ProjectBudgetBreakdown {
   labourSpent: number;
   customSpent: number;
   otherSpent: number;
+  unallocatedSpent: number;
   totalSpent: number;
   customItems: ProjectBudgetAllocationBreakdownItem[];
 }
@@ -277,9 +283,11 @@ export interface ProjectBudgetBreakdown {
 export function getExpenseAllocationInfo(
   expense: Pick<Expense, 'budgetAllocationId'>,
   allocations: ProjectBudgetAllocation[] = []
-): { id: string; label: string; color: string } | null {
+): { id: string; label: string; color: string } {
   const id = expense.budgetAllocationId;
-  if (!id) return null;
+  if (!id || id === '__unallocated__') {
+    return { id: '__unallocated__', label: 'Unallocation', color: '#94a3b8' };
+  }
   if (id === '__transport__') {
     return { id, label: 'Transport Budget', color: '#d97706' };
   }
@@ -290,7 +298,9 @@ export function getExpenseAllocationInfo(
     return { id, label: 'General / Operational', color: '#475569' };
   }
   const matched = allocations.find((a) => a.id === id);
-  if (!matched) return null;
+  if (!matched) {
+    return { id: '__unallocated__', label: 'Unallocation', color: '#94a3b8' };
+  }
   return { id: matched.id, label: matched.name, color: matched.color || '#2563eb' };
 }
 
@@ -321,6 +331,7 @@ export function getProjectBudgetBreakdown(
   let transportSpent = 0;
   let labourSpent = 0;
   let otherSpent = 0;
+  let unallocatedSpent = 0;
 
   for (const exp of expenses) {
     if (exp.projectId !== project.id) continue;
@@ -336,12 +347,8 @@ export function getProjectBudgetBreakdown(
       labourSpent += amt;
     } else if (exp.budgetAllocationId === '__other__') {
       otherSpent += amt;
-    } else if (exp.category === 'travel') {
-      transportSpent += amt;
-    } else if (exp.category === 'labour' || exp.category === 'contractor') {
-      labourSpent += amt;
     } else {
-      otherSpent += amt;
+      unallocatedSpent += amt;
     }
   }
 
@@ -368,7 +375,9 @@ export function getProjectBudgetBreakdown(
     labourSpent,
     customSpent,
     otherSpent,
-    totalSpent: transportSpent + labourSpent + customSpent + otherSpent,
+    unallocatedSpent,
+    totalSpent:
+      transportSpent + labourSpent + customSpent + otherSpent + unallocatedSpent,
     customItems,
   };
 }

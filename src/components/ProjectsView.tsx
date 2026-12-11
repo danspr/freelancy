@@ -2,7 +2,6 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Archive,
   ArchiveRestore,
-  ArrowLeft,
   Bike,
   Calendar,
   CalendarRange,
@@ -11,21 +10,16 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
-  Clock,
   Edit2,
   Filter,
   FolderPlus,
   Layers,
-  LayoutDashboard,
-  ListTodo,
-  MapPin,
   MoreHorizontal,
   Plus,
   Search,
   SlidersHorizontal,
   Tag,
   Trash2,
-  Wallet,
   X,
 } from 'lucide-react';
 import { createDefaultProjectCategories } from '../data/seedData';
@@ -133,7 +127,9 @@ interface ProjectsViewProps {
   onEditVisit: (visit: CustomerVisit) => void;
   onDeleteVisit?: (visit: CustomerVisit) => void;
   onUpdateVisitStatus?: (visit: CustomerVisit, nextStatus: VisitStatus) => void;
-  onOpenNewWorkLog?: (projectId: string) => void;
+  onOpenNewWorkLog?: (projectId: string, taskCategoryId?: string) => void;
+  onEditWorkLog?: (log: WorkLog) => void;
+  onUpdateWorkLogCategory?: (log: WorkLog, taskCategoryId: string | undefined) => void;
   onToggleWorkLogStatus?: (logId: string) => void;
   onDeleteWorkLog?: (logId: string) => void;
 }
@@ -199,6 +195,8 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
   onDeleteVisit,
   onUpdateVisitStatus,
   onOpenNewWorkLog,
+  onEditWorkLog,
+  onUpdateWorkLogCategory,
   onToggleWorkLogStatus,
   onDeleteWorkLog,
 }) => {
@@ -222,6 +220,19 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
   const [taskCategoryFilter, setTaskCategoryFilter] = useState<string>('all');
   const [taskViewMode, setTaskViewMode] = useState<'grouped' | 'list'>('grouped');
   const [budgetAllocationFilter, setBudgetAllocationFilter] = useState<string>('all');
+  const [workLogCategoryFilter, setWorkLogCategoryFilter] = useState<string>('all');
+  const [workLogViewMode, setWorkLogViewMode] = useState<'grouped' | 'list'>('grouped');
+  const [showUnloggedTasksInMandays, setShowUnloggedTasksInMandays] = useState(false);
+  const [mobileDashboardView, setMobileDashboardView] = useState<
+    'budget_split' | 'open_tasks' | 'recent_logs'
+  >('budget_split');
+  const [mobileBudgetLookup, setMobileBudgetLookup] = useState<'expenses' | 'allocations'>(
+    'expenses'
+  );
+  const [visitStatusFilter, setVisitStatusFilter] = useState<'all' | VisitStatus>('all');
+  const [mobileWorkLogLookup, setMobileWorkLogLookup] = useState<
+    'entries' | 'by_category' | 'by_task'
+  >('entries');
 
   // Project Task Category create/edit modal state
   const [taskCatModalOpen, setTaskCatModalOpen] = useState(false);
@@ -329,6 +340,12 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
         setTaskPriorityFilter('all');
         setTaskCategoryFilter('all');
         setBudgetAllocationFilter('all');
+        setWorkLogCategoryFilter('all');
+        setShowUnloggedTasksInMandays(false);
+        setMobileDashboardView('budget_split');
+        setMobileBudgetLookup('expenses');
+        setVisitStatusFilter('all');
+        setMobileWorkLogLookup('entries');
       }
     }
   }, [activeProject?.id, onChangeDetailTab]);
@@ -566,7 +583,11 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
     if (!activeProject) return [];
     return workLogs
       .filter((l) => l.projectId === activeProject.id)
-      .sort((a, b) => b.date.localeCompare(a.date));
+      .sort((a, b) => {
+        const byDate = b.date.localeCompare(a.date);
+        if (byDate !== 0) return byDate;
+        return (b.startTime ?? '').localeCompare(a.startTime ?? '');
+      });
   }, [workLogs, activeProject]);
 
   const projectVisits = useMemo(() => {
@@ -663,6 +684,205 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
   const activeMandayPct =
     activeAllocatedMandays > 0 ? Math.min(100, activeMandayRawPct) : 0;
 
+  const projectTaskMap = useMemo(
+    () => new Map(projectTasks.map((t) => [t.id, t])),
+    [projectTasks]
+  );
+
+  const projectTaskByTitleLower = useMemo(() => {
+    const map = new Map<string, Task>();
+    for (const t of projectTasks) {
+      const key = t.title.trim().toLowerCase();
+      if (key && !map.has(key)) {
+        map.set(key, t);
+      }
+    }
+    return map;
+  }, [projectTasks]);
+
+  const enrichedProjectLogs = useMemo(() => {
+    return projectLogs.map((log) => {
+      const linkedTask = log.linkedTaskId
+        ? projectTaskMap.get(log.linkedTaskId)
+        : projectTaskByTitleLower.get(log.title.trim().toLowerCase());
+      const resolvedCategoryId =
+        log.taskCategoryId && activeProjectTaskCategoryMap.has(log.taskCategoryId)
+          ? log.taskCategoryId
+          : linkedTask?.taskCategoryId &&
+              activeProjectTaskCategoryMap.has(linkedTask.taskCategoryId)
+            ? linkedTask.taskCategoryId
+            : undefined;
+      const taskCategory = resolvedCategoryId
+        ? activeProjectTaskCategoryMap.get(resolvedCategoryId)
+        : undefined;
+      return {
+        log,
+        linkedTask,
+        resolvedCategoryId,
+        taskCategory,
+      };
+    });
+  }, [
+    projectLogs,
+    projectTaskMap,
+    projectTaskByTitleLower,
+    activeProjectTaskCategoryMap,
+  ]);
+
+  const workLogCategoryBreakdown = useMemo(() => {
+    const bucketMap = new Map<string, { minutes: number; count: number }>();
+    let uncategorizedMinutes = 0;
+    let uncategorizedCount = 0;
+
+    for (const item of enrichedProjectLogs) {
+      const mins = item.log.durationMinutes || 0;
+      if (item.resolvedCategoryId) {
+        const prev = bucketMap.get(item.resolvedCategoryId) ?? {
+          minutes: 0,
+          count: 0,
+        };
+        bucketMap.set(item.resolvedCategoryId, {
+          minutes: prev.minutes + mins,
+          count: prev.count + 1,
+        });
+      } else {
+        uncategorizedMinutes += mins;
+        uncategorizedCount += 1;
+      }
+    }
+
+    const categoriesList = activeProjectTaskCategories.map((cat) => {
+      const stats = bucketMap.get(cat.id) ?? { minutes: 0, count: 0 };
+      const mandays = stats.minutes / 60 / safeHoursPerManday;
+      const sharePct =
+        activeLoggedMinutes > 0
+          ? Math.round((stats.minutes / activeLoggedMinutes) * 100)
+          : 0;
+      return {
+        id: cat.id,
+        name: cat.name,
+        color: cat.color || '#2563eb',
+        minutes: stats.minutes,
+        count: stats.count,
+        mandays,
+        sharePct,
+      };
+    });
+
+    const uncategorized = {
+      id: 'uncategorized',
+      name: 'Uncategorized',
+      color: '#94a3b8',
+      minutes: uncategorizedMinutes,
+      count: uncategorizedCount,
+      mandays: uncategorizedMinutes / 60 / safeHoursPerManday,
+      sharePct:
+        activeLoggedMinutes > 0
+          ? Math.round((uncategorizedMinutes / activeLoggedMinutes) * 100)
+          : 0,
+    };
+
+    return {
+      categoriesList,
+      uncategorized,
+    };
+  }, [
+    enrichedProjectLogs,
+    activeProjectTaskCategories,
+    safeHoursPerManday,
+    activeLoggedMinutes,
+  ]);
+
+  const workLogTaskBreakdown = useMemo(() => {
+    const byTaskId = new Map<string, { minutes: number; count: number }>();
+    let unlinkedMinutes = 0;
+    let unlinkedCount = 0;
+
+    for (const item of enrichedProjectLogs) {
+      const mins = item.log.durationMinutes || 0;
+      if (item.linkedTask) {
+        const prev = byTaskId.get(item.linkedTask.id) ?? {
+          minutes: 0,
+          count: 0,
+        };
+        byTaskId.set(item.linkedTask.id, {
+          minutes: prev.minutes + mins,
+          count: prev.count + 1,
+        });
+      } else {
+        unlinkedMinutes += mins;
+        unlinkedCount += 1;
+      }
+    }
+
+    const loggedTasks: Array<{
+      task: Task;
+      category?: ProjectTaskCategory;
+      minutes: number;
+      count: number;
+      mandays: number;
+      sharePct: number;
+    }> = [];
+    const unloggedTasks: Task[] = [];
+
+    for (const t of projectTasks) {
+      const stats = byTaskId.get(t.id);
+      const cat = t.taskCategoryId
+        ? activeProjectTaskCategoryMap.get(t.taskCategoryId)
+        : undefined;
+      if (stats && stats.count > 0) {
+        loggedTasks.push({
+          task: t,
+          category: cat,
+          minutes: stats.minutes,
+          count: stats.count,
+          mandays: stats.minutes / 60 / safeHoursPerManday,
+          sharePct:
+            activeLoggedMinutes > 0
+              ? Math.round((stats.minutes / activeLoggedMinutes) * 100)
+              : 0,
+        });
+      } else {
+        unloggedTasks.push(t);
+      }
+    }
+
+    loggedTasks.sort((a, b) => {
+      if (b.minutes !== a.minutes) return b.minutes - a.minutes;
+      return a.task.title.localeCompare(b.task.title);
+    });
+
+    return {
+      loggedTasks,
+      unloggedTasks,
+      unlinked: {
+        minutes: unlinkedMinutes,
+        count: unlinkedCount,
+        mandays: unlinkedMinutes / 60 / safeHoursPerManday,
+        sharePct:
+          activeLoggedMinutes > 0
+            ? Math.round((unlinkedMinutes / activeLoggedMinutes) * 100)
+            : 0,
+      },
+    };
+  }, [
+    enrichedProjectLogs,
+    projectTasks,
+    activeProjectTaskCategoryMap,
+    safeHoursPerManday,
+    activeLoggedMinutes,
+  ]);
+
+  const filteredProjectLogs = useMemo(() => {
+    return enrichedProjectLogs.filter((item) => {
+      if (workLogCategoryFilter === 'all') return true;
+      if (workLogCategoryFilter === 'uncategorized') {
+        return !item.resolvedCategoryId;
+      }
+      return item.resolvedCategoryId === workLogCategoryFilter;
+    });
+  }, [enrichedProjectLogs, workLogCategoryFilter]);
+
   const activeCompletedTasksCount = useMemo(
     () => projectTasks.filter((t) => t.status === 'done').length,
     [projectTasks]
@@ -678,6 +898,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
     let totalToll = 0;
     let scheduledCount = 0;
     let completedCount = 0;
+    let cancelledCount = 0;
     for (const v of projectVisits) {
       if (v.status !== 'cancelled') {
         totalCost += v.gasCost + v.tollCost;
@@ -686,6 +907,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
       }
       if (v.status === 'scheduled') scheduledCount += 1;
       if (v.status === 'completed') completedCount += 1;
+      if (v.status === 'cancelled') cancelledCount += 1;
     }
     return {
       totalCost,
@@ -693,27 +915,20 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
       totalToll,
       scheduledCount,
       completedCount,
+      cancelledCount,
     };
   }, [projectVisits]);
+
+  const filteredProjectVisits = useMemo(() => {
+    if (visitStatusFilter === 'all') return projectVisits;
+    return projectVisits.filter((v) => v.status === visitStatusFilter);
+  }, [projectVisits, visitStatusFilter]);
 
   const activeMobileFilterCount =
     (trackFilter !== 'all' ? 1 : 0) +
     (statusFilter !== 'all' ? 1 : 0) +
     (showArchived ? 1 : 0) +
     (search.trim() ? 1 : 0);
-
-  const detailMenuItems: Array<{
-    id: ProjectDetailSection;
-    label: string;
-    count?: number;
-    icon: React.FC<{ className?: string }>;
-  }> = [
-    { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
-    { id: 'task', label: 'Task', count: projectTasks.length, icon: ListTodo },
-    { id: 'budget', label: 'Budget', count: projectExpenses.length, icon: Wallet },
-    { id: 'visit', label: 'Visit', count: projectVisits.length, icon: MapPin },
-    { id: 'work_log', label: 'Work Log', count: projectLogs.length, icon: Clock },
-  ];
 
   const handleOpenProject = (projectId: string) => {
     pulseProgress(200);
@@ -1156,78 +1371,16 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
       ) : (
         /* ============================
            DEDICATED PROJECT DETAIL PAGE
-           (Detail sub-menu lives in the main left Sidebar; mobile/tablet keeps compact switcher)
+           (Detail sub-menu lives in the main left Sidebar & mobile Bottom Nav)
            ============================ */
-        <div className="space-y-6">
-          {/* Mobile & Tablet compact navigation strip (left sidebar is collapsed into drawer < lg) */}
-          <div className="lg:hidden rounded-lg border border-slate-200 bg-white overflow-hidden">
-            <div className="flex items-center justify-between gap-2 border-b border-slate-200 px-3 py-2">
-              <button
-                type="button"
-                onClick={() => onSelectProject(null)}
-                className="inline-flex min-h-[34px] items-center gap-1.5 rounded-md px-2 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-100 whitespace-nowrap shrink-0"
-              >
-                <ArrowLeft className="h-3.5 w-3.5" />
-                <span>Projects</span>
-              </button>
-
-              <div className="flex items-center gap-1.5 min-w-0 text-xs text-slate-500">
-                <span
-                  className="h-2 w-2 rounded-sm shrink-0"
-                  style={{ backgroundColor: activeProject.accentColor }}
-                  aria-hidden="true"
-                />
-                <span className="font-mono font-semibold text-slate-700 shrink-0">
-                  {activeProject.code}
-                </span>
-                <span className="truncate font-medium text-slate-900">
-                  {activeProject.name}
-                </span>
-              </div>
-            </div>
-
-            <nav
-              aria-label="Project detail sections"
-              className="flex items-center gap-1 overflow-x-auto bg-slate-50 p-1.5"
-            >
-              {detailMenuItems.map((item) => {
-                const Icon = item.icon;
-                const isActive = detailTab === item.id;
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => handleSelectDetailTab(item.id)}
-                    className={`inline-flex shrink-0 items-center gap-1.5 rounded-md px-3 py-2 text-xs font-semibold whitespace-nowrap transition-colors ${
-                      isActive
-                        ? 'bg-white text-blue-700 shadow-xs'
-                        : 'text-slate-600 hover:text-slate-900'
-                    }`}
-                  >
-                    <Icon
-                      className={`h-3.5 w-3.5 shrink-0 ${
-                        isActive ? 'text-blue-600' : 'text-slate-400'
-                      }`}
-                    />
-                    <span>{item.label}</span>
-                    {typeof item.count === 'number' && (
-                      <span className="font-mono text-[11px] text-slate-400 tabular-nums">
-                        ({item.count})
-                      </span>
-                    )}
-                  </button>
-                );
-              })}
-            </nav>
-          </div>
-
+        <div className="space-y-4 sm:space-y-6">
           {/* Active Detail Content Area */}
-          <div className="min-w-0 space-y-6">
+          <div className="min-w-0 space-y-4 sm:space-y-6">
             {/* 1. PROJECT DASHBOARD */}
             {detailTab === 'dashboard' && (
-              <div className="space-y-6">
-                <section className="relative z-20 rounded-lg border border-slate-200 bg-white p-5 sm:p-6">
-                  <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+              <div className="space-y-4 sm:space-y-6">
+                <section className="relative z-20 md:rounded-lg md:border md:border-slate-200 md:bg-white md:p-6">
+                  <div className="flex flex-col gap-3.5 sm:flex-row sm:items-start sm:justify-between">
                     <div className="min-w-0">
                       <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-500">
                         <span className="font-mono font-semibold text-slate-700">
@@ -1254,11 +1407,11 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                       </div>
                     </div>
 
-                    <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    <div className="grid grid-cols-2 gap-2 w-full sm:w-auto sm:flex sm:flex-wrap sm:items-center shrink-0">
                       <button
                         type="button"
                         onClick={() => setGanttProject(activeProject)}
-                        className="inline-flex min-h-[38px] sm:min-h-0 items-center gap-1.5 rounded-md border border-slate-200 bg-white px-3 py-1.5 sm:py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap"
+                        className="inline-flex min-h-[42px] sm:min-h-0 items-center justify-center gap-1.5 rounded-md border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap"
                       >
                         <CalendarRange className="h-3.5 w-3.5 text-blue-600" />
                         <span>Gantt Chart</span>
@@ -1272,7 +1425,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                             aria-haspopup="menu"
                             aria-expanded={projectActionsOpen}
                             aria-label="Project actions"
-                            className="inline-flex min-h-[38px] sm:min-h-0 items-center gap-1.5 rounded-md border border-slate-200 bg-white px-3 py-1.5 sm:py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap"
+                            className="inline-flex w-full sm:w-auto min-h-[42px] sm:min-h-0 items-center justify-center gap-1.5 rounded-md border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap"
                           >
                             <MoreHorizontal className="h-4 w-4 text-slate-500" />
                             <span>Actions</span>
@@ -1287,7 +1440,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                             <div
                               role="menu"
                               aria-label={`Actions for ${activeProject.name}`}
-                              className="absolute left-0 sm:left-auto sm:right-0 z-40 mt-1.5 w-48 rounded-lg border border-slate-200 bg-white py-1 shadow-lg"
+                              className="absolute right-0 z-40 mt-1.5 w-48 rounded-lg border border-slate-200 bg-white py-1 shadow-lg"
                             >
                               <button
                                 type="button"
@@ -1344,7 +1497,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                         <button
                           type="button"
                           onClick={() => onOpenNewTask(activeProject.id)}
-                          className="hidden sm:inline-flex items-center gap-1.5 rounded-md bg-blue-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-blue-700 whitespace-nowrap"
+                          className="col-span-2 sm:col-span-1 inline-flex min-h-[42px] sm:min-h-0 items-center justify-center gap-1.5 rounded-md bg-blue-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-blue-700 whitespace-nowrap"
                         >
                           <Plus className="h-3.5 w-3.5" />
                           <span>Add Task</span>
@@ -1354,44 +1507,48 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                   </div>
                 </section>
 
-                {/* 4-column KPI strip */}
+                {/* 4-column KPI strip (2x2 on mobile for comfortable scanning) */}
                 <section
                   aria-label="Project overview metrics"
                   className="rounded-lg border border-slate-200 bg-white overflow-hidden"
                 >
-                  <div className="grid grid-cols-1 divide-y divide-slate-200 sm:grid-cols-2 xl:grid-cols-4 xl:divide-y-0 sm:divide-x">
-                    <div className="p-4 sm:p-5 min-w-0">
-                      <div className="text-xs font-medium text-slate-500">Task Completion</div>
-                      <div className="mt-1.5 font-mono text-2xl font-bold text-slate-900 tabular-nums">
+                  <div className="grid grid-cols-2 xl:grid-cols-4 bg-slate-200 gap-px">
+                    <div className="bg-white p-3.5 sm:p-5 min-w-0">
+                      <div className="text-[11px] sm:text-xs font-medium text-slate-500 truncate">
+                        Task Completion
+                      </div>
+                      <div className="mt-1 sm:mt-1.5 font-mono text-xl sm:text-2xl font-bold text-slate-900 tabular-nums">
                         {activeTaskProgressPct}%
                       </div>
-                      <div className="mt-1 text-xs text-slate-500 font-mono tabular-nums">
+                      <div className="mt-0.5 sm:mt-1 text-[11px] sm:text-xs text-slate-500 font-mono tabular-nums truncate">
                         {activeCompletedTasksCount}/{projectTasks.length} tasks done
                       </div>
                     </div>
 
-                    <div className="p-4 sm:p-5 min-w-0">
-                      <div className="text-xs font-medium text-slate-500">Budget Spent</div>
+                    <div className="bg-white p-3.5 sm:p-5 min-w-0">
+                      <div className="text-[11px] sm:text-xs font-medium text-slate-500 truncate">
+                        Budget Spent
+                      </div>
                       <div
-                        className={`mt-1.5 font-mono text-2xl font-bold tabular-nums ${
+                        className={`mt-1 sm:mt-1.5 font-mono text-lg sm:text-2xl font-bold tabular-nums truncate ${
                           activeRemainingBudget < 0 ? 'text-red-600' : 'text-slate-900'
                         }`}
                       >
                         {formatCurrency(activeSpent)}
                       </div>
-                      <div className="mt-1 text-xs text-slate-500 font-mono tabular-nums truncate">
-                        {formatCurrency(activeRemainingBudget)} remaining ({activeBudgetPct}%)
+                      <div className="mt-0.5 sm:mt-1 text-[11px] sm:text-xs text-slate-500 font-mono tabular-nums truncate">
+                        {formatCurrency(activeRemainingBudget)} left ({activeBudgetPct}%)
                       </div>
                     </div>
 
-                    <div className="p-4 sm:p-5 min-w-0">
-                      <div className="text-xs font-medium text-slate-500">
-                        Mandays Usage ({safeHoursPerManday}h/md)
+                    <div className="bg-white p-3.5 sm:p-5 min-w-0">
+                      <div className="text-[11px] sm:text-xs font-medium text-slate-500 truncate">
+                        Mandays ({safeHoursPerManday}h/md)
                       </div>
-                      <div className="mt-1.5 font-mono text-2xl font-bold text-slate-900 tabular-nums">
+                      <div className="mt-1 sm:mt-1.5 font-mono text-xl sm:text-2xl font-bold text-slate-900 tabular-nums">
                         {formatMandays(activeLoggedMandays)} md
                       </div>
-                      <div className="mt-1 text-xs text-slate-500 font-mono tabular-nums">
+                      <div className="mt-0.5 sm:mt-1 text-[11px] sm:text-xs text-slate-500 font-mono tabular-nums truncate">
                         {activeLoggedHours}h logged
                         {activeAllocatedMandays > 0
                           ? ` / ${formatMandays(activeAllocatedMandays)} md (${activeMandayRawPct}%)`
@@ -1399,20 +1556,264 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                       </div>
                     </div>
 
-                    <div className="p-4 sm:p-5 min-w-0">
-                      <div className="text-xs font-medium text-slate-500">Customer Visits</div>
-                      <div className="mt-1.5 font-mono text-2xl font-bold text-slate-900 tabular-nums">
+                    <div className="bg-white p-3.5 sm:p-5 min-w-0">
+                      <div className="text-[11px] sm:text-xs font-medium text-slate-500 truncate">
+                        Customer Visits
+                      </div>
+                      <div className="mt-1 sm:mt-1.5 font-mono text-xl sm:text-2xl font-bold text-slate-900 tabular-nums">
                         {projectVisits.length}
                       </div>
-                      <div className="mt-1 text-xs text-slate-500 font-mono tabular-nums">
+                      <div className="mt-0.5 sm:mt-1 text-[11px] sm:text-xs text-slate-500 font-mono tabular-nums truncate">
                         {visitStats.scheduledCount} upcoming · {formatCurrency(visitStats.totalCost)}
                       </div>
                     </div>
                   </div>
                 </section>
 
-                {/* Budget Allocation & Mandays Usage */}
-                <section className="rounded-lg border border-slate-200 bg-white p-5 space-y-4">
+                {/* Mobile Single-Lookup Panel (avoids duplicate KPI numbers & long vertical scroll) */}
+                {(() => {
+                  const openDashboardTasks = projectTasks.filter((t) => t.status !== 'done');
+                  const budgetSplitItems = activeBudgetBreakdown
+                    ? [
+                        {
+                          key: '__transport__',
+                          label: 'Transport Budget',
+                          spent: activeBudgetBreakdown.transportSpent,
+                          allocated: activeBudgetBreakdown.transportAllocated,
+                          color: '#f59e0b',
+                        },
+                        {
+                          key: '__labour__',
+                          label: 'Labour Cost Budget',
+                          spent: activeBudgetBreakdown.labourSpent,
+                          allocated: activeBudgetBreakdown.labourAllocated,
+                          color: '#4f46e5',
+                        },
+                        ...activeBudgetBreakdown.customItems.map((ci) => ({
+                          key: ci.allocation.id,
+                          label: ci.allocation.name,
+                          spent: ci.spent,
+                          allocated: Math.max(0, Number(ci.allocation.allocatedAmount) || 0),
+                          color: ci.allocation.color || '#2563eb',
+                        })),
+                        {
+                          key: '__other__',
+                          label: 'Other / Operational',
+                          spent: activeBudgetBreakdown.otherSpent,
+                          allocated: activeBudgetBreakdown.otherAllocated,
+                          color: '#475569',
+                        },
+                        ...(activeBudgetBreakdown.unallocatedSpent > 0
+                          ? [
+                              {
+                                key: '__unallocated__',
+                                label: 'Unallocation',
+                                spent: activeBudgetBreakdown.unallocatedSpent,
+                                allocated: 0,
+                                color: '#94a3b8',
+                              },
+                            ]
+                          : []),
+                      ]
+                    : [];
+
+                  return (
+                    <section className="md:hidden rounded-lg border border-slate-200 bg-white overflow-hidden">
+                      <div className="flex items-center justify-between gap-2 border-b border-slate-200 px-3.5 py-2.5">
+                        <select
+                          value={mobileDashboardView}
+                          onChange={(e) =>
+                            setMobileDashboardView(
+                              e.target.value as 'budget_split' | 'open_tasks' | 'recent_logs'
+                            )
+                          }
+                          aria-label="Choose dashboard breakdown view"
+                          className="min-h-[38px] flex-1 rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-semibold text-slate-900 focus:border-blue-600 focus:bg-white focus:outline-none"
+                        >
+                          <option value="budget_split">Budget Allocation Split</option>
+                          <option value="open_tasks">
+                            Open Tasks ({openDashboardTasks.length})
+                          </option>
+                          <option value="recent_logs">
+                            Recent Work Logs ({projectLogs.length})
+                          </option>
+                        </select>
+
+                        <button
+                          type="button"
+                          onClick={() =>
+                            handleSelectDetailTab(
+                              mobileDashboardView === 'budget_split'
+                                ? 'budget'
+                                : mobileDashboardView === 'open_tasks'
+                                  ? 'task'
+                                  : 'work_log'
+                            )
+                          }
+                          className="shrink-0 px-1 py-1 text-xs font-semibold text-blue-600 hover:text-blue-800 whitespace-nowrap"
+                        >
+                          {mobileDashboardView === 'budget_split'
+                            ? 'Budget →'
+                            : mobileDashboardView === 'open_tasks'
+                              ? 'Tasks →'
+                              : 'Logs →'}
+                        </button>
+                      </div>
+
+                      {mobileDashboardView === 'budget_split' && (
+                        <div className="divide-y divide-slate-200 px-3.5">
+                          {budgetSplitItems.map((item) => {
+                            const itemPct =
+                              item.allocated > 0
+                                ? Math.round((item.spent / item.allocated) * 100)
+                                : item.spent > 0
+                                  ? 100
+                                  : 0;
+                            return (
+                              <div key={item.key} className="py-2.5 space-y-1.5">
+                                <div className="flex items-center justify-between gap-2 text-xs">
+                                  <span className="inline-flex items-center gap-1.5 font-medium text-slate-800 truncate">
+                                    <span
+                                      className="h-2 w-2 rounded-xs shrink-0"
+                                      style={{ backgroundColor: item.color }}
+                                      aria-hidden="true"
+                                    />
+                                    <span className="truncate">{item.label}</span>
+                                  </span>
+                                  <span className="font-mono text-xs font-semibold text-slate-900 tabular-nums shrink-0">
+                                    {formatCurrency(item.spent)}
+                                    <span className="font-normal text-slate-400">
+                                      {' '}
+                                      / {formatCurrency(item.allocated)}
+                                    </span>
+                                  </span>
+                                </div>
+                                <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
+                                  <div
+                                    className="h-full rounded-full"
+                                    style={{
+                                      width: `${
+                                        item.allocated > 0
+                                          ? Math.min(100, itemPct)
+                                          : item.spent > 0
+                                            ? 100
+                                            : 0
+                                      }%`,
+                                      backgroundColor:
+                                        item.allocated > 0 && itemPct >= 100
+                                          ? '#dc2626'
+                                          : item.color,
+                                    }}
+                                  />
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+
+                      {mobileDashboardView === 'open_tasks' && (
+                        <>
+                          {openDashboardTasks.length === 0 ? (
+                            <div className="px-3.5 py-6 text-center text-xs text-slate-500">
+                              No open tasks for this project.
+                            </div>
+                          ) : (
+                            <div className="divide-y divide-slate-200 px-3.5">
+                              {openDashboardTasks.slice(0, 5).map((task) => {
+                                const rel = formatRelativeDeadline(task.deadlineDate);
+                                const taskCat = task.taskCategoryId
+                                  ? activeProjectTaskCategoryMap.get(task.taskCategoryId)
+                                  : undefined;
+                                return (
+                                  <div
+                                    key={task.id}
+                                    className="py-2.5 flex items-center justify-between gap-2.5"
+                                  >
+                                    <div className="flex items-center gap-1.5 min-w-0">
+                                      <button
+                                        type="button"
+                                        disabled={isReadOnly}
+                                        onClick={() => onToggleTaskStatus(task, 'done')}
+                                        className="flex h-9 w-9 -ml-2 shrink-0 items-center justify-center rounded-md disabled:opacity-50"
+                                        aria-label="Complete task"
+                                      >
+                                        <span className="flex h-5 w-5 items-center justify-center rounded border border-slate-300 bg-white text-transparent">
+                                          <Check className="h-3.5 w-3.5" />
+                                        </span>
+                                      </button>
+                                      <div className="min-w-0">
+                                        <div className="text-xs font-medium text-slate-900 truncate">
+                                          {task.title}
+                                        </div>
+                                        <div className="text-[11px] text-slate-500 truncate">
+                                          {[
+                                            taskCat?.name,
+                                            priorityLabel(task.priority),
+                                            taskStatusLabel(task.status),
+                                          ]
+                                            .filter(Boolean)
+                                            .join(' · ')}
+                                        </div>
+                                      </div>
+                                    </div>
+                                    <span
+                                      className={`font-mono text-[11px] tabular-nums shrink-0 ${
+                                        rel.tone === 'overdue'
+                                          ? 'font-semibold text-red-600'
+                                          : rel.tone === 'soon'
+                                            ? 'font-semibold text-amber-700'
+                                            : 'text-slate-500'
+                                      }`}
+                                    >
+                                      {rel.label}
+                                    </span>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          )}
+                        </>
+                      )}
+
+                      {mobileDashboardView === 'recent_logs' && (
+                        <>
+                          {projectLogs.length === 0 ? (
+                            <div className="px-3.5 py-6 text-center text-xs text-slate-500">
+                              No work logs linked to this project yet.
+                            </div>
+                          ) : (
+                            <div className="divide-y divide-slate-200 px-3.5">
+                              {projectLogs.slice(0, 5).map((log) => (
+                                <div
+                                  key={log.id}
+                                  className="py-2.5 flex items-center justify-between gap-2.5"
+                                >
+                                  <div className="min-w-0">
+                                    <div className="text-xs font-medium text-slate-900 truncate">
+                                      {log.title}
+                                    </div>
+                                    <div className="text-[11px] text-slate-500">
+                                      {formatShortDate(log.date)} ·{' '}
+                                      {log.status === 'done' ? 'Completed' : 'In Progress'}
+                                    </div>
+                                  </div>
+                                  <span className="font-mono text-xs font-semibold text-slate-700 tabular-nums shrink-0">
+                                    {formatDuration(log.durationMinutes)}
+                                  </span>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                        </>
+                      )}
+                    </section>
+                  );
+                })()}
+
+                {/* Desktop Budget Allocation, Mandays Usage & Activity Preview */}
+                <div className="hidden md:block space-y-6">
+                <section className="rounded-lg border border-slate-200 bg-white p-4 sm:p-5 space-y-4">
                   <div>
                     <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-xs">
                       <span className="font-semibold text-slate-800">Budget Utilization</span>
@@ -1469,6 +1870,18 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                             tone: 'bg-slate-600',
                             color: '#475569',
                           },
+                          ...(activeBudgetBreakdown.unallocatedSpent > 0
+                            ? [
+                                {
+                                  key: '__unallocated__',
+                                  label: 'Unallocation',
+                                  spent: activeBudgetBreakdown.unallocatedSpent,
+                                  allocated: 0,
+                                  tone: 'bg-slate-400',
+                                  color: '#94a3b8',
+                                },
+                              ]
+                            : []),
                         ].map((item) => {
                           const itemPct =
                             item.allocated > 0
@@ -1588,18 +2001,18 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                 </section>
 
                 {/* Recent Tasks & Recent Activity Preview */}
-                <div className="grid grid-cols-1 gap-6 xl:grid-cols-2">
+                <div className="grid grid-cols-1 gap-4 sm:gap-6 xl:grid-cols-2">
                   <section className="rounded-lg border border-slate-200 bg-white">
-                    <div className="flex items-center justify-between gap-3 border-b border-slate-200 px-5 py-3.5">
+                    <div className="flex items-center justify-between gap-3 border-b border-slate-200 px-4 py-3 sm:px-5 sm:py-3.5">
                       <h2 className="font-display text-sm font-semibold text-slate-900">
                         Open Project Tasks ({projectTasks.filter((t) => t.status !== 'done').length})
                       </h2>
                       <button
                         type="button"
                         onClick={() => handleSelectDetailTab('task')}
-                        className="text-xs font-semibold text-blue-600 hover:text-blue-800 whitespace-nowrap"
+                        className="text-xs font-semibold text-blue-600 hover:text-blue-800 whitespace-nowrap py-1"
                       >
-                        Open Task Menu →
+                        Open Tasks →
                       </button>
                     </div>
                     {projectTasks.length === 0 ? (
@@ -1617,27 +2030,31 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                           return (
                             <div
                               key={task.id}
-                              className="px-5 py-3 flex items-center justify-between gap-3"
+                              className="px-4 py-3 sm:px-5 flex items-center justify-between gap-3"
                             >
-                              <div className="flex items-center gap-2.5 min-w-0">
+                              <div className="flex items-center gap-1.5 sm:gap-2.5 min-w-0">
                                 <button
                                   type="button"
                                   disabled={isReadOnly}
                                   onClick={() =>
                                     onToggleTaskStatus(task, isDone ? 'todo' : 'done')
                                   }
-                                  className={`flex h-5 w-5 shrink-0 items-center justify-center rounded border transition-colors disabled:opacity-50 ${
-                                    isDone
-                                      ? 'border-emerald-600 bg-emerald-600 text-white'
-                                      : 'border-slate-300 bg-white text-transparent hover:border-blue-600'
-                                  }`}
+                                  className="flex h-10 w-10 -ml-2 sm:m-0 sm:h-5 sm:w-5 shrink-0 items-center justify-center rounded-md sm:rounded transition-colors disabled:opacity-50"
                                   aria-label={isDone ? 'Reopen task' : 'Complete task'}
                                 >
-                                  <Check className="h-3.5 w-3.5" />
+                                  <span
+                                    className={`flex h-5 w-5 items-center justify-center rounded border transition-colors ${
+                                      isDone
+                                        ? 'border-emerald-600 bg-emerald-600 text-white'
+                                        : 'border-slate-300 bg-white text-transparent hover:border-blue-600'
+                                    }`}
+                                  >
+                                    <Check className="h-3.5 w-3.5" />
+                                  </span>
                                 </button>
                                 <div className="min-w-0">
                                   <div
-                                    className={`text-xs font-medium truncate ${
+                                    className={`text-xs sm:text-[13px] font-medium truncate ${
                                       isDone ? 'line-through text-slate-400' : 'text-slate-900'
                                     }`}
                                   >
@@ -1684,16 +2101,16 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                   </section>
 
                   <section className="rounded-lg border border-slate-200 bg-white">
-                    <div className="flex items-center justify-between gap-3 border-b border-slate-200 px-5 py-3.5">
+                    <div className="flex items-center justify-between gap-3 border-b border-slate-200 px-4 py-3 sm:px-5 sm:py-3.5">
                       <h2 className="font-display text-sm font-semibold text-slate-900">
                         Recent Work Logs ({projectLogs.length})
                       </h2>
                       <button
                         type="button"
                         onClick={() => handleSelectDetailTab('work_log')}
-                        className="text-xs font-semibold text-blue-600 hover:text-blue-800 whitespace-nowrap"
+                        className="text-xs font-semibold text-blue-600 hover:text-blue-800 whitespace-nowrap py-1"
                       >
-                        Open Work Log Menu →
+                        Open Work Logs →
                       </button>
                     </div>
                     {projectLogs.length === 0 ? (
@@ -1705,10 +2122,10 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                         {projectLogs.slice(0, 5).map((log) => (
                           <div
                             key={log.id}
-                            className="px-5 py-3 flex items-center justify-between gap-3"
+                            className="px-4 py-3 sm:px-5 flex items-center justify-between gap-3"
                           >
                             <div className="min-w-0">
-                              <div className="text-xs font-medium text-slate-900 truncate">
+                              <div className="text-xs sm:text-[13px] font-medium text-slate-900 truncate">
                                 {log.title}
                               </div>
                               <div className="text-[11px] text-slate-500">
@@ -1724,6 +2141,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                       </div>
                     )}
                   </section>
+                </div>
                 </div>
               </div>
             )}
@@ -1916,37 +2334,37 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
               };
 
               return (
-                <section className="rounded-lg border border-slate-200 bg-white">
-                  <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between border-b border-slate-200 p-4 sm:p-6">
+                <section className="space-y-4 md:space-y-0 md:rounded-lg md:border md:border-slate-200 md:bg-white">
+                  <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between md:border-b md:border-slate-200 md:p-6">
                     <div>
                       <h1 className="font-display text-lg font-bold text-slate-900">
                         Project Tasks ({projectTasks.length})
                       </h1>
                       <p className="mt-0.5 text-xs text-slate-500">
-                        Organize tasks into categories (e.g. Documentation, Implementation), apply templates, and track deadlines for{' '}
+                        Organize tasks into categories, apply templates, and track deadlines for{' '}
                         {activeProject.name}.
                       </p>
                     </div>
                     {!isReadOnly && (
-                      <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      <div className="grid grid-cols-2 gap-2 w-full sm:w-auto sm:flex sm:flex-wrap sm:items-center shrink-0">
                         {onAddProjectTaskCategory && (
                           <button
                             type="button"
                             onClick={openNewTaskCategoryModal}
-                            className="inline-flex min-h-[38px] sm:min-h-0 items-center justify-center gap-1.5 rounded-md border border-slate-200 bg-white px-3 py-1.5 sm:py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap"
+                            className="inline-flex min-h-[40px] sm:min-h-0 items-center justify-center gap-1.5 rounded-md border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap"
                           >
                             <Tag className="h-3.5 w-3.5 text-slate-500" />
-                            <span>+ Task Category</span>
+                            <span>+ Category</span>
                           </button>
                         )}
                         {onApplyTaskCategoryTemplate && (
                           <button
                             type="button"
                             onClick={openApplyTemplateModal}
-                            className="inline-flex min-h-[38px] sm:min-h-0 items-center justify-center gap-1.5 rounded-md border border-slate-200 bg-white px-3 py-1.5 sm:py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap"
+                            className="inline-flex min-h-[40px] sm:min-h-0 items-center justify-center gap-1.5 rounded-md border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap"
                           >
                             <Layers className="h-3.5 w-3.5 text-emerald-600" />
-                            <span>Apply Template</span>
+                            <span>Template</span>
                           </button>
                         )}
                         <button
@@ -1957,7 +2375,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                               selectedFilterCategory ? selectedFilterCategory.id : undefined
                             )
                           }
-                          className="inline-flex min-h-[38px] sm:min-h-0 items-center justify-center gap-1.5 rounded-md bg-blue-600 px-3.5 py-1.5 sm:py-2 text-xs font-semibold text-white hover:bg-blue-700 whitespace-nowrap"
+                          className="col-span-2 sm:col-span-1 inline-flex min-h-[42px] sm:min-h-0 items-center justify-center gap-1.5 rounded-md bg-blue-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-blue-700 whitespace-nowrap"
                         >
                           <Plus className="h-3.5 w-3.5" />
                           <span>Add Task</span>
@@ -1966,15 +2384,179 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                     )}
                   </div>
 
-                  <div className="p-4 sm:p-6 space-y-5">
+                  {/* Mobile Task Filters + Single Flat List (matches main menu density, no nested boxes) */}
+                  <div className="md:hidden space-y-3">
+                    {(activeProjectTaskCategories.length > 0 || projectTasks.length > 0) && (
+                      <div className="space-y-2">
+                        <div className="grid grid-cols-2 gap-2">
+                          {activeProjectTaskCategories.length > 0 && (
+                            <select
+                              value={taskCategoryFilter}
+                              onChange={(e) => setTaskCategoryFilter(e.target.value)}
+                              aria-label="Filter project tasks by category"
+                              className="col-span-2 w-full min-h-[40px] rounded-md border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 focus:border-blue-600 focus:outline-none"
+                            >
+                              <option value="all">
+                                All Categories ({projectTasks.length})
+                              </option>
+                              {activeProjectTaskCategories.map((cat) => {
+                                const count = projectTasks.filter(
+                                  (t) => t.taskCategoryId === cat.id
+                                ).length;
+                                return (
+                                  <option key={cat.id} value={cat.id}>
+                                    {cat.name} ({count})
+                                  </option>
+                                );
+                              })}
+                              {allUncategorizedCount > 0 && (
+                                <option value="uncategorized">
+                                  Uncategorized ({allUncategorizedCount})
+                                </option>
+                              )}
+                            </select>
+                          )}
+
+                          <select
+                            value={taskStatusFilter}
+                            onChange={(e) =>
+                              setTaskStatusFilter(e.target.value as 'all' | TaskStatus)
+                            }
+                            aria-label="Filter project tasks by status"
+                            className="w-full min-h-[40px] rounded-md border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 focus:border-blue-600 focus:outline-none"
+                          >
+                            <option value="all">All Statuses</option>
+                            <option value="todo">To Do</option>
+                            <option value="in_progress">In Progress</option>
+                            <option value="done">Done</option>
+                          </select>
+
+                          <select
+                            value={taskPriorityFilter}
+                            onChange={(e) =>
+                              setTaskPriorityFilter(e.target.value as 'all' | PriorityLevel)
+                            }
+                            aria-label="Filter project tasks by priority"
+                            className="w-full min-h-[40px] rounded-md border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 focus:border-blue-600 focus:outline-none"
+                          >
+                            <option value="all">All Priorities</option>
+                            <option value="urgent">Urgent</option>
+                            <option value="high">High</option>
+                            <option value="medium">Medium</option>
+                            <option value="low">Low</option>
+                          </select>
+                        </div>
+
+                        <div className="flex items-center justify-between gap-2 text-xs text-slate-500">
+                          <span className="font-mono text-[11px] tabular-nums">
+                            Showing {filteredProjectTasks.length} of {projectTasks.length} tasks
+                          </span>
+                          {hasActiveTaskFilters && (
+                            <button
+                              type="button"
+                              onClick={resetTaskFilters}
+                              className="inline-flex items-center gap-1 rounded border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-600 hover:bg-slate-100"
+                            >
+                              <X className="h-3 w-3" />
+                              <span>Reset</span>
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    )}
+
+                    {selectedFilterCategory && !isReadOnly && (
+                      <div className="flex items-center justify-between gap-2 rounded-lg border border-slate-200 bg-white px-3.5 py-2">
+                        <div className="flex items-center gap-2 text-xs min-w-0">
+                          <span
+                            className="h-2.5 w-2.5 rounded-xs shrink-0"
+                            style={{ backgroundColor: selectedFilterCategory.color }}
+                            aria-hidden="true"
+                          />
+                          <span className="font-semibold text-slate-900 truncate">
+                            {selectedFilterCategory.name}
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          {onUpdateProjectTaskCategory && (
+                            <button
+                              type="button"
+                              onClick={() => openEditTaskCategoryModal(selectedFilterCategory)}
+                              className="inline-flex min-h-[34px] items-center gap-1 rounded border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-700"
+                            >
+                              <Edit2 className="h-3 w-3" />
+                              <span>Edit</span>
+                            </button>
+                          )}
+                          {onDeleteProjectTaskCategory && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                onDeleteProjectTaskCategory(selectedFilterCategory);
+                                setTaskCategoryFilter('all');
+                              }}
+                              className="inline-flex min-h-[34px] items-center gap-1 rounded border border-red-200 bg-white px-2.5 py-1 text-xs font-medium text-red-700"
+                            >
+                              <Trash2 className="h-3 w-3" />
+                              <span>Delete</span>
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    )}
+
+                    <div className="rounded-lg border border-slate-200 bg-white">
+                      {projectTasks.length === 0 ? (
+                        <div className="px-4 py-8 text-center">
+                          <p className="text-sm font-medium text-slate-900">
+                            No tasks assigned to this project
+                          </p>
+                          <p className="mt-1 text-xs text-slate-500">
+                            Add a task or create categories above to start tracking deadlines.
+                          </p>
+                          {!isReadOnly && (
+                            <button
+                              type="button"
+                              onClick={() => onOpenNewTask(activeProject.id)}
+                              className="mt-4 inline-flex items-center gap-1.5 rounded-md bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-700"
+                            >
+                              <Plus className="h-3.5 w-3.5" />
+                              <span>Add First Task</span>
+                            </button>
+                          )}
+                        </div>
+                      ) : filteredProjectTasks.length === 0 ? (
+                        <div className="px-4 py-8 text-center">
+                          <p className="text-sm font-medium text-slate-900">
+                            No tasks match the selected filters
+                          </p>
+                          <button
+                            type="button"
+                            onClick={resetTaskFilters}
+                            className="mt-3 inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-white px-3.5 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                          >
+                            <X className="h-3.5 w-3.5" />
+                            <span>Reset Filters</span>
+                          </button>
+                        </div>
+                      ) : (
+                        <div className="divide-y divide-slate-200 px-3.5">
+                          {filteredProjectTasks.map((task) => renderTaskRow(task, true))}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Desktop Task Category Tabs, Filter Strip & Grouped List */}
+                  <div className="hidden md:block p-6 space-y-5">
                     {/* Task Category Tabs & View Switcher */}
                     {activeProjectTaskCategories.length > 0 && (
                       <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
-                        <div className="flex flex-wrap items-center gap-1 rounded-md bg-slate-100 p-1">
+                        <div className="flex flex-nowrap overflow-x-auto sm:flex-wrap items-center gap-1 rounded-md bg-slate-100 p-1 max-w-full">
                           <button
                             type="button"
                             onClick={() => setTaskCategoryFilter('all')}
-                            className={`inline-flex items-center gap-1.5 rounded px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap ${
+                            className={`inline-flex min-h-[34px] sm:min-h-0 shrink-0 items-center gap-1.5 rounded px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap ${
                               taskCategoryFilter === 'all'
                                 ? 'bg-white text-slate-900 shadow-xs'
                                 : 'text-slate-600 hover:text-slate-900'
@@ -1994,7 +2576,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                                 key={cat.id}
                                 type="button"
                                 onClick={() => setTaskCategoryFilter(cat.id)}
-                                className={`inline-flex items-center gap-1.5 rounded px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap ${
+                                className={`inline-flex min-h-[34px] sm:min-h-0 shrink-0 items-center gap-1.5 rounded px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap ${
                                   taskCategoryFilter === cat.id
                                     ? 'bg-white text-slate-900 shadow-xs'
                                     : 'text-slate-600 hover:text-slate-900'
@@ -2016,7 +2598,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                             <button
                               type="button"
                               onClick={() => setTaskCategoryFilter('uncategorized')}
-                              className={`inline-flex items-center gap-1.5 rounded px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap ${
+                              className={`inline-flex min-h-[34px] sm:min-h-0 shrink-0 items-center gap-1.5 rounded px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap ${
                                 taskCategoryFilter === 'uncategorized'
                                   ? 'bg-white text-slate-900 shadow-xs'
                                   : 'text-slate-600 hover:text-slate-900'
@@ -2031,11 +2613,11 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                         </div>
 
                         {taskCategoryFilter === 'all' && (
-                          <div className="inline-flex self-start sm:self-auto items-center gap-1 rounded-md bg-slate-100 p-1 shrink-0">
+                          <div className="grid grid-cols-2 sm:inline-flex items-center gap-1 rounded-md bg-slate-100 p-1 shrink-0">
                             <button
                               type="button"
                               onClick={() => setTaskViewMode('grouped')}
-                              className={`rounded px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap ${
+                              className={`min-h-[34px] sm:min-h-0 rounded px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap ${
                                 taskViewMode === 'grouped'
                                   ? 'bg-white text-slate-900 shadow-xs'
                                   : 'text-slate-600 hover:text-slate-900'
@@ -2046,7 +2628,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                             <button
                               type="button"
                               onClick={() => setTaskViewMode('list')}
-                              className={`rounded px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap ${
+                              className={`min-h-[34px] sm:min-h-0 rounded px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap ${
                                 taskViewMode === 'list'
                                   ? 'bg-white text-slate-900 shadow-xs'
                                   : 'text-slate-600 hover:text-slate-900'
@@ -2079,7 +2661,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                               onClick={() =>
                                 openEditTaskCategoryModal(selectedFilterCategory)
                               }
-                              className="inline-flex items-center gap-1 rounded border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                              className="inline-flex min-h-[36px] sm:min-h-0 items-center gap-1 rounded border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50"
                             >
                               <Edit2 className="h-3 w-3" />
                               <span>Edit Category</span>
@@ -2092,7 +2674,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                                 onDeleteProjectTaskCategory(selectedFilterCategory);
                                 setTaskCategoryFilter('all');
                               }}
-                              className="inline-flex items-center gap-1 rounded border border-red-200 bg-white px-2.5 py-1 text-xs font-medium text-red-700 hover:bg-red-50"
+                              className="inline-flex min-h-[36px] sm:min-h-0 items-center gap-1 rounded border border-red-200 bg-white px-2.5 py-1 text-xs font-medium text-red-700 hover:bg-red-50"
                             >
                               <Trash2 className="h-3 w-3" />
                               <span>Delete</span>
@@ -2104,13 +2686,13 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
 
                     {/* Status & Priority Filter Strip */}
                     {projectTasks.length > 0 && (
-                      <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-md border border-slate-200 bg-slate-50/70 px-3 py-2">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className="inline-flex items-center gap-1 text-xs font-medium text-slate-600">
+                      <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-2.5 rounded-md border border-slate-200 bg-slate-50/70 p-2.5 sm:px-3 sm:py-2">
+                        <div className="flex flex-col sm:flex-row sm:items-center gap-2">
+                          <span className="hidden md:inline-flex items-center gap-1 text-xs font-medium text-slate-600">
                             <Filter className="h-3.5 w-3.5 text-slate-400" />
-                            <span className="sr-only sm:not-sr-only">Filter:</span>
+                            <span>Filter:</span>
                           </span>
-                          <div className="flex flex-wrap items-center gap-1 rounded-md bg-slate-200/70 p-0.5">
+                          <div className="grid grid-cols-4 sm:flex items-center gap-1 rounded-md bg-slate-200/70 p-0.5">
                             {(['all', 'todo', 'in_progress', 'done'] as const).map((st) => (
                               <button
                                 key={st}
@@ -2122,7 +2704,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                                     st === 'all' ? 'All statuses' : taskStatusLabel(st)
                                   );
                                 }}
-                                className={`rounded px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap ${
+                                className={`min-h-[34px] sm:min-h-0 rounded px-2 sm:px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap ${
                                   taskStatusFilter === st
                                     ? 'bg-white text-slate-900 shadow-xs'
                                     : 'text-slate-600 hover:text-slate-900'
@@ -2144,7 +2726,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                               );
                             }}
                             aria-label="Filter project tasks by priority"
-                            className="hidden md:inline-block rounded-md border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 focus:border-blue-600 focus:outline-none"
+                            className="w-full md:w-auto min-h-[40px] md:min-h-0 rounded-md border border-slate-200 bg-white px-3 md:px-2.5 py-1.5 md:py-1 text-xs font-medium text-slate-700 focus:border-blue-600 focus:outline-none"
                           >
                             <option value="all">All Priorities</option>
                             <option value="urgent">Urgent</option>
@@ -2154,7 +2736,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                           </select>
                         </div>
 
-                        <div className="flex items-center gap-2.5">
+                        <div className="flex items-center justify-between md:justify-end gap-2.5">
                           <span className="font-mono text-[11px] text-slate-500 tabular-nums whitespace-nowrap">
                             {filteredProjectTasks.length} of {projectTasks.length} tasks
                           </span>
@@ -2162,7 +2744,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                             <button
                               type="button"
                               onClick={resetTaskFilters}
-                              className="inline-flex items-center gap-1 rounded border border-slate-200 bg-white px-2 py-1 text-[11px] font-medium text-slate-600 hover:bg-slate-100 hover:text-slate-900 whitespace-nowrap"
+                              className="inline-flex min-h-[32px] sm:min-h-0 items-center gap-1 rounded border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-600 hover:bg-slate-100 hover:text-slate-900 whitespace-nowrap"
                             >
                               <X className="h-3 w-3" />
                               <span>Reset</span>
@@ -2206,7 +2788,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                                       onClick={() =>
                                         onOpenNewTask(activeProject.id, cat.id)
                                       }
-                                      className="inline-flex items-center gap-1 rounded border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100 whitespace-nowrap"
+                                      className="inline-flex min-h-[34px] sm:min-h-0 items-center gap-1 rounded border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100 whitespace-nowrap"
                                     >
                                       <Plus className="h-3 w-3" />
                                       <span>Add Task</span>
@@ -2215,22 +2797,22 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                                       <button
                                         type="button"
                                         onClick={() => openEditTaskCategoryModal(cat)}
-                                        className="inline-flex h-7 w-7 items-center justify-center rounded border border-slate-200 bg-white text-slate-500 hover:bg-slate-100 hover:text-slate-800"
+                                        className="inline-flex h-9 w-9 sm:h-7 sm:w-7 items-center justify-center rounded border border-slate-200 bg-white text-slate-500 hover:bg-slate-100 hover:text-slate-800"
                                         aria-label={`Edit category ${cat.name}`}
                                         title="Edit category"
                                       >
-                                        <Edit2 className="h-3 w-3" />
+                                        <Edit2 className="h-3.5 w-3.5 sm:h-3 sm:w-3" />
                                       </button>
                                     )}
                                     {onDeleteProjectTaskCategory && (
                                       <button
                                         type="button"
                                         onClick={() => onDeleteProjectTaskCategory(cat)}
-                                        className="inline-flex h-7 w-7 items-center justify-center rounded border border-slate-200 bg-white text-slate-500 hover:border-red-200 hover:bg-red-50 hover:text-red-600"
+                                        className="inline-flex h-9 w-9 sm:h-7 sm:w-7 items-center justify-center rounded border border-slate-200 bg-white text-slate-500 hover:border-red-200 hover:bg-red-50 hover:text-red-600"
                                         aria-label={`Delete category ${cat.name}`}
                                         title="Delete category"
                                       >
-                                        <Trash2 className="h-3 w-3" />
+                                        <Trash2 className="h-3.5 w-3.5 sm:h-3 sm:w-3" />
                                       </button>
                                     )}
                                   </div>
@@ -2273,7 +2855,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                                 <button
                                   type="button"
                                   onClick={() => onOpenNewTask(activeProject.id)}
-                                  className="inline-flex items-center gap-1 rounded border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100 whitespace-nowrap"
+                                  className="inline-flex min-h-[34px] sm:min-h-0 items-center gap-1 rounded border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100 whitespace-nowrap"
                                 >
                                   <Plus className="h-3 w-3" />
                                   <span>Add Task</span>
@@ -2350,25 +2932,23 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
               const filteredBudgetExpenses = projectExpenses.filter((exp) => {
                 if (budgetAllocationFilter === 'all') return true;
                 if (budgetAllocationFilter === '__transport__') {
-                  return (
-                    exp.budgetAllocationId === '__transport__' ||
-                    (!exp.budgetAllocationId && exp.category === 'travel')
-                  );
+                  return exp.budgetAllocationId === '__transport__';
                 }
                 if (budgetAllocationFilter === '__labour__') {
-                  return (
-                    exp.budgetAllocationId === '__labour__' ||
-                    (!exp.budgetAllocationId &&
-                      (exp.category === 'labour' || exp.category === 'contractor'))
-                  );
+                  return exp.budgetAllocationId === '__labour__';
                 }
                 if (budgetAllocationFilter === '__other__') {
+                  return exp.budgetAllocationId === '__other__';
+                }
+                if (budgetAllocationFilter === '__unallocated__') {
                   return (
-                    exp.budgetAllocationId === '__other__' ||
-                    (!exp.budgetAllocationId &&
-                      exp.category !== 'travel' &&
-                      exp.category !== 'labour' &&
-                      exp.category !== 'contractor')
+                    !exp.budgetAllocationId ||
+                    (exp.budgetAllocationId !== '__transport__' &&
+                      exp.budgetAllocationId !== '__labour__' &&
+                      exp.budgetAllocationId !== '__other__' &&
+                      !activeProjectBudgetAllocations.some(
+                        (a) => a.id === exp.budgetAllocationId
+                      ))
                   );
                 }
                 return exp.budgetAllocationId === budgetAllocationFilter;
@@ -2384,9 +2964,509 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                 totalExplicitAllocated - activeProject.budgetLimit
               );
 
+              const selectedMobileBudgetMeta = (() => {
+                if (!activeBudgetBreakdown || budgetAllocationFilter === 'all') return null;
+                if (budgetAllocationFilter === '__transport__') {
+                  return {
+                    id: '__transport__',
+                    label: 'Transport Budget',
+                    spent: activeBudgetBreakdown.transportSpent,
+                    allocated: activeBudgetBreakdown.transportAllocated,
+                    color: '#f59e0b',
+                  };
+                }
+                if (budgetAllocationFilter === '__labour__') {
+                  return {
+                    id: '__labour__',
+                    label: 'Labour Cost Budget',
+                    spent: activeBudgetBreakdown.labourSpent,
+                    allocated: activeBudgetBreakdown.labourAllocated,
+                    color: '#4f46e5',
+                  };
+                }
+                if (budgetAllocationFilter === '__other__') {
+                  return {
+                    id: '__other__',
+                    label: 'Other / Operational',
+                    spent: activeBudgetBreakdown.otherSpent,
+                    allocated: activeBudgetBreakdown.otherAllocated,
+                    color: '#475569',
+                  };
+                }
+                if (budgetAllocationFilter === '__unallocated__') {
+                  return {
+                    id: '__unallocated__',
+                    label: 'Unallocation',
+                    spent: activeBudgetBreakdown.unallocatedSpent,
+                    allocated: 0,
+                    color: '#94a3b8',
+                  };
+                }
+                const custom = activeBudgetBreakdown.customItems.find(
+                  (c) => c.allocation.id === budgetAllocationFilter
+                );
+                if (!custom) return null;
+                return {
+                  id: custom.allocation.id,
+                  label: custom.allocation.name,
+                  spent: custom.spent,
+                  allocated: Math.max(0, Number(custom.allocation.allocatedAmount) || 0),
+                  color: custom.allocation.color || '#2563eb',
+                };
+              })();
+
               return (
-              <div className="space-y-6">
-                <section className="rounded-lg border border-slate-200 bg-white p-4 sm:p-6 space-y-4">
+              <div className="space-y-4 sm:space-y-6">
+                {/* Mobile Budget & Expenses View (no extra nested padding, selector-driven lookup) */}
+                <div className="md:hidden space-y-4">
+                  <div className="flex flex-col gap-3">
+                    <div>
+                      <h1 className="font-display text-lg font-bold text-slate-900">
+                        Project Budget &amp; Expenses ({projectExpenses.length})
+                      </h1>
+                      <p className="mt-0.5 text-xs text-slate-500">
+                        Manage allocations and expenses for {activeProject.name}.
+                      </p>
+                    </div>
+                    {!isReadOnly && (
+                      <div className="grid grid-cols-2 gap-2">
+                        {onAddProjectBudgetAllocation && (
+                          <button
+                            type="button"
+                            onClick={openNewBudgetAllocationModal}
+                            className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-md border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap"
+                          >
+                            <FolderPlus className="h-3.5 w-3.5 text-slate-500" />
+                            <span>Add Allocation</span>
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => onOpenNewExpense(activeProject.id)}
+                          className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-md bg-blue-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-blue-700 whitespace-nowrap"
+                        >
+                          <Plus className="h-3.5 w-3.5" />
+                          <span>Log Expense</span>
+                        </button>
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="rounded-lg border border-slate-200 bg-white px-3.5 py-3 space-y-2">
+                    <div className="flex items-center justify-between gap-2 text-xs">
+                      <span className="font-semibold text-slate-700">Total Budget</span>
+                      <span
+                        className={`font-mono text-xs font-semibold tabular-nums ${
+                          activeRemainingBudget < 0 ? 'text-red-600' : 'text-emerald-700'
+                        }`}
+                      >
+                        {formatCurrency(activeRemainingBudget)} left
+                      </span>
+                    </div>
+                    <div className="h-2 w-full overflow-hidden rounded-full bg-slate-100">
+                      <div
+                        className={`h-full rounded-full ${
+                          activeBudgetPct >= 100
+                            ? 'bg-red-600'
+                            : activeBudgetPct >= budgetWarningPercent
+                              ? 'bg-amber-600'
+                              : 'bg-blue-600'
+                        }`}
+                        style={{ width: `${Math.min(100, activeBudgetPct)}%` }}
+                      />
+                    </div>
+                    <div className="flex items-center justify-between text-[11px] font-mono text-slate-500 tabular-nums">
+                      <span>
+                        <strong className="text-slate-900">{formatCurrency(activeSpent)}</strong> spent
+                        of {formatCurrency(activeProject.budgetLimit)}
+                      </span>
+                      <span>{activeBudgetPct}%</span>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-1 rounded-md bg-slate-200/70 p-0.5">
+                    <button
+                      type="button"
+                      onClick={() => setMobileBudgetLookup('expenses')}
+                      className={`min-h-[36px] rounded px-2.5 py-1 text-xs font-semibold transition-colors ${
+                        mobileBudgetLookup === 'expenses'
+                          ? 'bg-white text-slate-900 shadow-xs'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      Expenses ({filteredBudgetExpenses.length})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setMobileBudgetLookup('allocations')}
+                      className={`min-h-[36px] rounded px-2.5 py-1 text-xs font-semibold transition-colors ${
+                        mobileBudgetLookup === 'allocations'
+                          ? 'bg-white text-slate-900 shadow-xs'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      Allocations ({3 + activeProjectBudgetAllocations.length})
+                    </button>
+                  </div>
+
+                  {mobileBudgetLookup === 'expenses' ? (
+                    <div className="space-y-3">
+                      {projectExpenses.length > 0 && (
+                        <select
+                          value={budgetAllocationFilter}
+                          onChange={(e) => setBudgetAllocationFilter(e.target.value)}
+                          aria-label="Filter expenses by budget allocation"
+                          className="w-full min-h-[40px] rounded-md border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 focus:border-blue-600 focus:outline-none"
+                        >
+                          <option value="all">
+                            All Allocations ({projectExpenses.length})
+                          </option>
+                          <option value="__transport__">Transport Budget</option>
+                          <option value="__labour__">Labour Cost Budget</option>
+                          {activeProjectBudgetAllocations.map((a) => (
+                            <option key={a.id} value={a.id}>
+                              {a.name}
+                            </option>
+                          ))}
+                          <option value="__other__">Other / Operational</option>
+                          <option value="__unallocated__">Unallocation</option>
+                        </select>
+                      )}
+
+                      {selectedMobileBudgetMeta && (
+                        <div className="flex items-center justify-between gap-2 rounded-lg border border-slate-200 bg-white px-3.5 py-2.5 text-xs">
+                          <div className="min-w-0">
+                            <span className="inline-flex items-center gap-1.5 font-semibold text-slate-900">
+                              <span
+                                className="h-2 w-2 rounded-xs shrink-0"
+                                style={{ backgroundColor: selectedMobileBudgetMeta.color }}
+                                aria-hidden="true"
+                              />
+                              <span className="truncate">{selectedMobileBudgetMeta.label}</span>
+                            </span>
+                            <div className="mt-0.5 font-mono text-[11px] text-slate-500 tabular-nums">
+                              {formatCurrency(selectedMobileBudgetMeta.spent)}
+                              {selectedMobileBudgetMeta.allocated > 0
+                                ? ` / ${formatCurrency(selectedMobileBudgetMeta.allocated)}`
+                                : ' spent'}
+                            </div>
+                          </div>
+                          {!isReadOnly && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onOpenNewExpense(
+                                  activeProject.id,
+                                  selectedMobileBudgetMeta.id === '__unallocated__'
+                                    ? undefined
+                                    : selectedMobileBudgetMeta.id
+                                )
+                              }
+                              className="inline-flex min-h-[34px] shrink-0 items-center gap-1 rounded border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-semibold text-blue-600"
+                            >
+                              <Plus className="h-3 w-3" />
+                              <span>Add</span>
+                            </button>
+                          )}
+                        </div>
+                      )}
+
+                      <div className="rounded-lg border border-slate-200 bg-white">
+                        {projectExpenses.length === 0 ? (
+                          <div className="px-4 py-8 text-center">
+                            <p className="text-sm font-medium text-slate-900">
+                              No expenses logged for this project
+                            </p>
+                            <p className="mt-1 text-xs text-slate-500">
+                              Log transport, labour, software, or operational expenses above.
+                            </p>
+                          </div>
+                        ) : filteredBudgetExpenses.length === 0 ? (
+                          <div className="px-4 py-8 text-center">
+                            <p className="text-sm font-medium text-slate-900">
+                              No expenses in this budget allocation
+                            </p>
+                            <button
+                              type="button"
+                              onClick={() => setBudgetAllocationFilter('all')}
+                              className="mt-3 inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                            >
+                              Show All Expenses
+                            </button>
+                          </div>
+                        ) : (
+                          <div className="divide-y divide-slate-200 px-3.5">
+                            {filteredBudgetExpenses.map((exp) => {
+                              const allocInfo = getExpenseAllocationInfo(
+                                exp,
+                                activeProjectBudgetAllocations
+                              );
+                              const mobileSelectValue =
+                                exp.budgetAllocationId &&
+                                (exp.budgetAllocationId === '__transport__' ||
+                                  exp.budgetAllocationId === '__labour__' ||
+                                  exp.budgetAllocationId === '__other__' ||
+                                  activeProjectBudgetAllocations.some(
+                                    (a) => a.id === exp.budgetAllocationId
+                                  ))
+                                  ? exp.budgetAllocationId
+                                  : '';
+                              return (
+                                <div key={exp.id} className="py-3 space-y-2">
+                                  <div className="flex items-start justify-between gap-3">
+                                    <div className="min-w-0">
+                                      <div className="text-sm font-medium text-slate-900 break-words">
+                                        {exp.title}
+                                      </div>
+                                      <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-500">
+                                        <span className="font-mono tabular-nums">
+                                          {formatShortDate(exp.date)}
+                                        </span>
+                                        <span aria-hidden="true">·</span>
+                                        <span>{expenseCategoryLabel(exp.category)}</span>
+                                        <span aria-hidden="true">·</span>
+                                        <span className="inline-flex items-center gap-1 font-medium text-slate-700">
+                                          <span
+                                            className="h-1.5 w-1.5 rounded-xs shrink-0"
+                                            style={{ backgroundColor: allocInfo.color }}
+                                            aria-hidden="true"
+                                          />
+                                          <span>{allocInfo.label}</span>
+                                        </span>
+                                      </div>
+                                    </div>
+                                    <div className="flex items-center gap-2 shrink-0">
+                                      <div className="font-mono text-xs font-semibold text-slate-900 tabular-nums">
+                                        {formatCurrency(exp.amount)}
+                                      </div>
+                                      {!isReadOnly && onDeleteExpense && (
+                                        <button
+                                          type="button"
+                                          onClick={() => onDeleteExpense(exp.id)}
+                                          className="inline-flex h-9 w-9 items-center justify-center rounded text-slate-400 hover:bg-red-50 hover:text-red-600"
+                                          aria-label={`Delete expense ${exp.title}`}
+                                        >
+                                          <Trash2 className="h-4 w-4" />
+                                        </button>
+                                      )}
+                                    </div>
+                                  </div>
+                                  {!isReadOnly && onUpdateExpenseAllocation && (
+                                    <select
+                                      value={mobileSelectValue}
+                                      onChange={(e) =>
+                                        onUpdateExpenseAllocation(
+                                          exp,
+                                          e.target.value ? e.target.value : undefined
+                                        )
+                                      }
+                                      aria-label={`Budget allocation for ${exp.title}`}
+                                      className="w-full min-h-[40px] rounded-md border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs text-slate-700 focus:border-blue-600 focus:bg-white focus:outline-none"
+                                    >
+                                      <option value="">Unallocation</option>
+                                      <option value="__transport__">Transport Budget</option>
+                                      <option value="__labour__">Labour Cost Budget</option>
+                                      {activeProjectBudgetAllocations.map((alloc) => (
+                                        <option key={alloc.id} value={alloc.id}>
+                                          {alloc.name}
+                                        </option>
+                                      ))}
+                                      <option value="__other__">Other / Operational</option>
+                                    </select>
+                                  )}
+                                </div>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  ) : (
+                    activeBudgetBreakdown && (
+                      <div className="space-y-2.5">
+                        <div className="flex items-center justify-between text-[11px] font-mono text-slate-500 tabular-nums">
+                          <span>Allocated: {formatCurrency(totalExplicitAllocated)}</span>
+                          <span>
+                            {overCapAllocated > 0
+                              ? `Over cap by ${formatCurrency(overCapAllocated)}`
+                              : `General: ${formatCurrency(activeBudgetBreakdown.otherAllocated)}`}
+                          </span>
+                        </div>
+                        <div className="rounded-lg border border-slate-200 bg-white divide-y divide-slate-200 px-3.5">
+                          {[
+                            {
+                              id: '__transport__',
+                              label: 'Transport Budget',
+                              spent: activeBudgetBreakdown.transportSpent,
+                              alloc: activeBudgetBreakdown.transportAllocated,
+                              color: '#f59e0b',
+                              customAlloc: null as ProjectBudgetAllocation | null,
+                            },
+                            {
+                              id: '__labour__',
+                              label: 'Labour Cost Budget',
+                              spent: activeBudgetBreakdown.labourSpent,
+                              alloc: activeBudgetBreakdown.labourAllocated,
+                              color: '#4f46e5',
+                              customAlloc: null as ProjectBudgetAllocation | null,
+                            },
+                            ...activeBudgetBreakdown.customItems.map((ci) => ({
+                              id: ci.allocation.id,
+                              label: ci.allocation.name,
+                              spent: ci.spent,
+                              alloc: Math.max(0, Number(ci.allocation.allocatedAmount) || 0),
+                              color: ci.allocation.color || '#2563eb',
+                              customAlloc: ci.allocation,
+                            })),
+                            {
+                              id: '__other__',
+                              label: 'Other / Operational',
+                              spent: activeBudgetBreakdown.otherSpent,
+                              alloc: activeBudgetBreakdown.otherAllocated,
+                              color: '#475569',
+                              customAlloc: null as ProjectBudgetAllocation | null,
+                            },
+                          ].map((row) => {
+                            const pct =
+                              row.alloc > 0
+                                ? Math.round((row.spent / row.alloc) * 100)
+                                : row.spent > 0
+                                  ? 100
+                                  : 0;
+                            return (
+                              <div key={row.id} className="py-3 space-y-2">
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-800 truncate">
+                                    <span
+                                      className="h-2 w-2 rounded-xs shrink-0"
+                                      style={{ backgroundColor: row.color }}
+                                      aria-hidden="true"
+                                    />
+                                    <span className="truncate">{row.label}</span>
+                                  </span>
+                                  <span className="font-mono text-xs font-semibold text-slate-900 tabular-nums shrink-0">
+                                    {formatCurrency(row.spent)}
+                                    <span className="font-normal text-slate-400">
+                                      {' '}
+                                      / {formatCurrency(row.alloc)}
+                                    </span>
+                                  </span>
+                                </div>
+                                <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
+                                  <div
+                                    className="h-full rounded-full"
+                                    style={{
+                                      width: `${
+                                        row.alloc > 0
+                                          ? Math.min(100, pct)
+                                          : row.spent > 0
+                                            ? 100
+                                            : 0
+                                      }%`,
+                                      backgroundColor:
+                                        row.alloc > 0 && pct >= 100 ? '#dc2626' : row.color,
+                                    }}
+                                  />
+                                </div>
+                                <div className="flex items-center justify-between gap-2 text-[11px]">
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setBudgetAllocationFilter(row.id);
+                                      setMobileBudgetLookup('expenses');
+                                    }}
+                                    className="font-medium text-slate-600 hover:text-slate-900"
+                                  >
+                                    Filter expenses →
+                                  </button>
+                                  {!isReadOnly && (
+                                    <div className="flex items-center gap-2">
+                                      <button
+                                        type="button"
+                                        onClick={() => onOpenNewExpense(activeProject.id, row.id)}
+                                        className="inline-flex items-center gap-1 font-semibold text-blue-600"
+                                      >
+                                        <Plus className="h-3 w-3" />
+                                        <span>Expense</span>
+                                      </button>
+                                      {row.customAlloc && onUpdateProjectBudgetAllocation && (
+                                        <button
+                                          type="button"
+                                          onClick={() =>
+                                            openEditBudgetAllocationModal(row.customAlloc!)
+                                          }
+                                          className="inline-flex h-8 w-8 items-center justify-center rounded text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+                                          aria-label={`Edit allocation ${row.label}`}
+                                        >
+                                          <Edit2 className="h-3.5 w-3.5" />
+                                        </button>
+                                      )}
+                                      {row.customAlloc && onDeleteProjectBudgetAllocation && (
+                                        <button
+                                          type="button"
+                                          onClick={() =>
+                                            onDeleteProjectBudgetAllocation(row.customAlloc!)
+                                          }
+                                          className="inline-flex h-8 w-8 items-center justify-center rounded text-slate-400 hover:bg-red-50 hover:text-red-600"
+                                          aria-label={`Delete allocation ${row.label}`}
+                                        >
+                                          <Trash2 className="h-3.5 w-3.5" />
+                                        </button>
+                                      )}
+                                    </div>
+                                  )}
+                                </div>
+                              </div>
+                            );
+                          })}
+
+                          {activeBudgetBreakdown.unallocatedSpent > 0 && (
+                            <div className="py-3 space-y-1.5">
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700">
+                                  <span
+                                    className="h-2 w-2 rounded-xs bg-slate-400 shrink-0"
+                                    aria-hidden="true"
+                                  />
+                                  <span>Unallocation</span>
+                                </span>
+                                <span className="font-mono text-xs font-semibold text-slate-900 tabular-nums">
+                                  {formatCurrency(activeBudgetBreakdown.unallocatedSpent)} spent
+                                </span>
+                              </div>
+                              <div className="flex items-center justify-between text-[11px]">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setBudgetAllocationFilter('__unallocated__');
+                                    setMobileBudgetLookup('expenses');
+                                  }}
+                                  className="font-medium text-slate-600 hover:text-slate-900"
+                                >
+                                  View unallocated expenses →
+                                </button>
+                                {!isReadOnly && (
+                                  <button
+                                    type="button"
+                                    onClick={() => onOpenNewExpense(activeProject.id)}
+                                    className="inline-flex items-center gap-1 font-semibold text-blue-600"
+                                  >
+                                    <Plus className="h-3 w-3" />
+                                    <span>Expense</span>
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    )
+                  )}
+                </div>
+
+                {/* Desktop Budget & Expenses Layout */}
+                <div className="hidden md:block space-y-6">
+                <section className="rounded-lg border border-slate-200 bg-white p-6 space-y-4">
                   <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                     <div>
                       <h1 className="font-display text-lg font-bold text-slate-900">
@@ -2398,12 +3478,12 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                       </p>
                     </div>
                     {!isReadOnly && (
-                      <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      <div className="grid grid-cols-2 gap-2 w-full sm:w-auto sm:flex sm:flex-wrap sm:items-center shrink-0">
                         {onAddProjectBudgetAllocation && (
                           <button
                             type="button"
                             onClick={openNewBudgetAllocationModal}
-                            className="inline-flex min-h-[40px] sm:min-h-0 items-center justify-center gap-1.5 rounded-md border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap"
+                            className="inline-flex min-h-[42px] sm:min-h-0 items-center justify-center gap-1.5 rounded-md border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 whitespace-nowrap"
                           >
                             <FolderPlus className="h-3.5 w-3.5 text-slate-500" />
                             <span>Add Allocation</span>
@@ -2412,7 +3492,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                         <button
                           type="button"
                           onClick={() => onOpenNewExpense(activeProject.id)}
-                          className="inline-flex min-h-[40px] sm:min-h-0 items-center justify-center gap-1.5 rounded-md bg-blue-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-blue-700 whitespace-nowrap"
+                          className="inline-flex min-h-[42px] sm:min-h-0 items-center justify-center gap-1.5 rounded-md bg-blue-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-blue-700 whitespace-nowrap"
                         >
                           <Plus className="h-3.5 w-3.5" />
                           <span>Log Expense</span>
@@ -2668,7 +3748,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                                       onClick={() =>
                                         onOpenNewExpense(activeProject.id, ci.allocation.id)
                                       }
-                                      className="inline-flex items-center gap-1 font-medium text-blue-600 hover:text-blue-800"
+                                      className="inline-flex min-h-[34px] sm:min-h-0 items-center gap-1 rounded px-2 -ml-2 sm:m-0 sm:px-0 font-medium text-blue-600 hover:text-blue-800"
                                     >
                                       <Plus className="h-3 w-3" />
                                       <span>Expense</span>
@@ -2680,11 +3760,11 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                                           onClick={() =>
                                             openEditBudgetAllocationModal(ci.allocation)
                                           }
-                                          className="rounded p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+                                          className="inline-flex h-9 w-9 sm:h-auto sm:w-auto items-center justify-center rounded sm:p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
                                           aria-label={`Edit allocation ${ci.allocation.name}`}
                                           title="Edit allocation"
                                         >
-                                          <Edit2 className="h-3 w-3" />
+                                          <Edit2 className="h-3.5 w-3.5 sm:h-3 sm:w-3" />
                                         </button>
                                       )}
                                       {onDeleteProjectBudgetAllocation && (
@@ -2693,11 +3773,11 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                                           onClick={() =>
                                             onDeleteProjectBudgetAllocation(ci.allocation)
                                           }
-                                          className="rounded p-1 text-slate-400 hover:bg-red-50 hover:text-red-600"
+                                          className="inline-flex h-9 w-9 sm:h-auto sm:w-auto items-center justify-center rounded sm:p-1 text-slate-400 hover:bg-red-50 hover:text-red-600"
                                           aria-label={`Delete allocation ${ci.allocation.name}`}
                                           title="Delete allocation"
                                         >
-                                          <Trash2 className="h-3 w-3" />
+                                          <Trash2 className="h-3.5 w-3.5 sm:h-3 sm:w-3" />
                                         </button>
                                       )}
                                     </div>
@@ -2775,6 +3855,52 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                               </div>
                             );
                           })()}
+                          {/* Unallocation */}
+                          {activeBudgetBreakdown.unallocatedSpent > 0 && (
+                            <div className="rounded-md border border-dashed border-slate-300 bg-white px-3 py-2.5 space-y-2">
+                              <div className="flex items-center justify-between gap-1.5 text-[11px]">
+                                <span className="inline-flex items-center gap-1.5 font-medium text-slate-700 truncate">
+                                  <span
+                                    className="h-2 w-2 rounded-xs bg-slate-400 shrink-0"
+                                    aria-hidden="true"
+                                  />
+                                  <span className="truncate">Unallocation</span>
+                                </span>
+                                <span className="font-mono text-slate-500 shrink-0">
+                                  Unassigned
+                                </span>
+                              </div>
+                              <div className="font-mono text-xs font-semibold text-slate-900 tabular-nums truncate">
+                                {formatCurrency(activeBudgetBreakdown.unallocatedSpent)}{' '}
+                                <span className="font-normal text-slate-400">spent</span>
+                              </div>
+                              <div className="h-1 w-full overflow-hidden rounded-full bg-slate-100">
+                                <div
+                                  className="h-full rounded-full bg-slate-400"
+                                  style={{ width: '100%' }}
+                                />
+                              </div>
+                              <div className="flex items-center justify-between gap-2 pt-0.5 text-[11px]">
+                                <button
+                                  type="button"
+                                  onClick={() => setBudgetAllocationFilter('__unallocated__')}
+                                  className="font-medium text-slate-600 hover:text-slate-900"
+                                >
+                                  View expenses
+                                </button>
+                                {!isReadOnly && (
+                                  <button
+                                    type="button"
+                                    onClick={() => onOpenNewExpense(activeProject.id)}
+                                    className="inline-flex items-center gap-1 font-medium text-blue-600 hover:text-blue-800"
+                                  >
+                                    <Plus className="h-3 w-3" />
+                                    <span>Expense</span>
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                          )}
                         </div>
                       </>
                     )}
@@ -2788,7 +3914,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                     </h2>
 
                     {projectExpenses.length > 0 && (
-                      <div className="flex flex-wrap items-center gap-1 rounded-md bg-slate-100 p-1 overflow-x-auto max-w-full">
+                      <div className="flex flex-nowrap overflow-x-auto sm:flex-wrap items-center gap-1 rounded-md bg-slate-100 p-1 max-w-full">
                         {[
                           { id: 'all', label: 'All', color: '' },
                           { id: '__transport__', label: 'Transport', color: '#f59e0b' },
@@ -2799,12 +3925,13 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                             color: a.color || '#2563eb',
                           })),
                           { id: '__other__', label: 'Operational', color: '#475569' },
+                          { id: '__unallocated__', label: 'Unallocation', color: '#94a3b8' },
                         ].map((tab) => (
                           <button
                             key={tab.id}
                             type="button"
                             onClick={() => setBudgetAllocationFilter(tab.id)}
-                            className={`inline-flex items-center gap-1.5 rounded px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap ${
+                            className={`inline-flex min-h-[34px] sm:min-h-0 shrink-0 items-center gap-1.5 rounded px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap ${
                               budgetAllocationFilter === tab.id
                                 ? 'bg-white text-slate-900 shadow-xs'
                                 : 'text-slate-600 hover:text-slate-900'
@@ -2855,51 +3982,84 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                             exp,
                             activeProjectBudgetAllocations
                           );
+                          const mobileSelectValue =
+                            exp.budgetAllocationId &&
+                            (exp.budgetAllocationId === '__transport__' ||
+                              exp.budgetAllocationId === '__labour__' ||
+                              exp.budgetAllocationId === '__other__' ||
+                              activeProjectBudgetAllocations.some(
+                                (a) => a.id === exp.budgetAllocationId
+                              ))
+                              ? exp.budgetAllocationId
+                              : '';
                           return (
                             <div
                               key={exp.id}
-                              className="py-3 flex items-start justify-between gap-3"
+                              className="py-3 space-y-2"
                             >
-                              <div className="min-w-0">
-                                <div className="text-sm font-medium text-slate-900 break-words">
-                                  {exp.title}
+                              <div className="flex items-start justify-between gap-3">
+                                <div className="min-w-0">
+                                  <div className="text-sm font-medium text-slate-900 break-words">
+                                    {exp.title}
+                                  </div>
+                                  <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-500">
+                                    <span className="font-mono tabular-nums">
+                                      {formatShortDate(exp.date)}
+                                    </span>
+                                    <span aria-hidden="true">·</span>
+                                    <span>{expenseCategoryLabel(exp.category)}</span>
+                                    <span aria-hidden="true">·</span>
+                                    <span className="inline-flex items-center gap-1 font-medium text-slate-700">
+                                      <span
+                                        className="h-1.5 w-1.5 rounded-xs shrink-0"
+                                        style={{ backgroundColor: allocInfo.color }}
+                                        aria-hidden="true"
+                                      />
+                                      <span>{allocInfo.label}</span>
+                                    </span>
+                                  </div>
                                 </div>
-                                <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-500">
-                                  <span className="font-mono tabular-nums">
-                                    {formatShortDate(exp.date)}
-                                  </span>
-                                  <span aria-hidden="true">·</span>
-                                  <span>{expenseCategoryLabel(exp.category)}</span>
-                                  {allocInfo && (
-                                    <>
-                                      <span aria-hidden="true">·</span>
-                                      <span className="inline-flex items-center gap-1 font-medium text-slate-700">
-                                        <span
-                                          className="h-1.5 w-1.5 rounded-xs shrink-0"
-                                          style={{ backgroundColor: allocInfo.color }}
-                                          aria-hidden="true"
-                                        />
-                                        <span>{allocInfo.label}</span>
-                                      </span>
-                                    </>
+                                <div className="flex items-center gap-2 shrink-0">
+                                  <div className="font-mono text-xs font-semibold text-slate-900 tabular-nums">
+                                    {formatCurrency(exp.amount)}
+                                  </div>
+                                  {!isReadOnly && onDeleteExpense && (
+                                    <button
+                                      type="button"
+                                      onClick={() => onDeleteExpense(exp.id)}
+                                      className="inline-flex h-9 w-9 items-center justify-center rounded text-slate-400 hover:bg-red-50 hover:text-red-600"
+                                      aria-label={`Delete expense ${exp.title}`}
+                                    >
+                                      <Trash2 className="h-4 w-4" />
+                                    </button>
                                   )}
                                 </div>
                               </div>
-                              <div className="flex items-center gap-2 shrink-0">
-                                <div className="font-mono text-xs font-semibold text-slate-900 tabular-nums">
-                                  {formatCurrency(exp.amount)}
-                                </div>
-                                {!isReadOnly && onDeleteExpense && (
-                                  <button
-                                    type="button"
-                                    onClick={() => onDeleteExpense(exp.id)}
-                                    className="inline-flex h-8 w-8 items-center justify-center rounded text-slate-400 hover:bg-red-50 hover:text-red-600"
-                                    aria-label={`Delete expense ${exp.title}`}
-                                  >
-                                    <Trash2 className="h-3.5 w-3.5" />
-                                  </button>
-                                )}
-                              </div>
+                              {!isReadOnly && onUpdateExpenseAllocation && (
+                                <select
+                                  value={mobileSelectValue}
+                                  onChange={(e) =>
+                                    onUpdateExpenseAllocation(
+                                      exp,
+                                      e.target.value ? e.target.value : undefined
+                                    )
+                                  }
+                                  aria-label={`Budget allocation for ${exp.title}`}
+                                  className="w-full min-h-[40px] rounded-md border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs text-slate-700 focus:border-blue-600 focus:bg-white focus:outline-none"
+                                >
+                                  <option value="">Unallocation</option>
+                                  <option value="__transport__">Transport Budget</option>
+                                  <option value="__labour__">Labour Cost Budget</option>
+                                  {activeProjectBudgetAllocations.map((alloc) => (
+                                    <option key={alloc.id} value={alloc.id}>
+                                      {alloc.name}
+                                    </option>
+                                  ))}
+                                  <option value="__other__">
+                                    Other / Operational
+                                  </option>
+                                </select>
+                              )}
                             </div>
                           );
                         })}
@@ -2961,7 +4121,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                                         aria-label={`Budget allocation for ${exp.title}`}
                                         className="max-w-[190px] rounded border border-slate-200 bg-white px-2 py-1 text-xs text-slate-700 focus:border-blue-600 focus:outline-none"
                                       >
-                                        <option value="">Auto (from category)</option>
+                                        <option value="">Unallocation</option>
                                         <option value="__transport__">Transport Budget</option>
                                         <option value="__labour__">Labour Cost Budget</option>
                                         {activeProjectBudgetAllocations.map((alloc) => (
@@ -2973,7 +4133,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                                           Other / Operational
                                         </option>
                                       </select>
-                                    ) : allocInfo ? (
+                                    ) : (
                                       <span className="inline-flex items-center gap-1.5 font-medium text-slate-700 whitespace-nowrap">
                                         <span
                                           className="h-2 w-2 rounded-xs shrink-0"
@@ -2982,8 +4142,6 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                                         />
                                         <span>{allocInfo.label}</span>
                                       </span>
-                                    ) : (
-                                      <span className="text-slate-400">Auto</span>
                                     )}
                                   </td>
                                   <td className="text-right font-mono font-medium text-slate-900 tabular-nums whitespace-nowrap">
@@ -3010,29 +4168,29 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                     </>
                   )}
                 </section>
+                </div>
               </div>
               );
             })()}
 
             {/* 4. PROJECT VISITS */}
             {detailTab === 'visit' && (
-              <div className="space-y-6">
-                <section className="rounded-lg border border-slate-200 bg-white p-4 sm:p-6 space-y-4">
+              <div className="space-y-4 sm:space-y-6">
+                <section className="md:rounded-lg md:border md:border-slate-200 md:bg-white md:p-6 space-y-4">
                   <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                     <div>
                       <h1 className="font-display text-lg font-bold text-slate-900">
                         Customer Visits ({projectVisits.length})
                       </h1>
                       <p className="mt-0.5 text-xs text-slate-500">
-                        Scheduled site visits and synced car/motorcycle travel expenses for{' '}
-                        {activeProject.name}.
+                        Scheduled site visits and synced travel expenses for {activeProject.name}.
                       </p>
                     </div>
                     {!isReadOnly && (
                       <button
                         type="button"
                         onClick={() => onOpenNewVisit(activeProject.id)}
-                        className="inline-flex min-h-[40px] sm:min-h-0 items-center justify-center gap-1.5 rounded-md bg-blue-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-blue-700 whitespace-nowrap shrink-0"
+                        className="inline-flex w-full sm:w-auto min-h-[42px] sm:min-h-0 items-center justify-center gap-1.5 rounded-md bg-blue-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-blue-700 whitespace-nowrap shrink-0"
                       >
                         <Plus className="h-3.5 w-3.5" />
                         <span>Schedule Visit</span>
@@ -3040,7 +4198,30 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                     )}
                   </div>
 
-                  <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                  {/* Mobile 3-cell stat bar (drops duplicate Total Visits already in heading) */}
+                  <div className="md:hidden grid grid-cols-3 divide-x divide-slate-200 rounded-lg border border-slate-200 bg-white overflow-hidden">
+                    <div className="px-3 py-2.5">
+                      <div className="text-[11px] font-medium text-slate-500">Upcoming</div>
+                      <div className="mt-0.5 font-mono text-base font-bold text-blue-700 tabular-nums">
+                        {visitStats.scheduledCount}
+                      </div>
+                    </div>
+                    <div className="px-3 py-2.5">
+                      <div className="text-[11px] font-medium text-slate-500">Completed</div>
+                      <div className="mt-0.5 font-mono text-base font-bold text-emerald-700 tabular-nums">
+                        {visitStats.completedCount}
+                      </div>
+                    </div>
+                    <div className="px-3 py-2.5">
+                      <div className="text-[11px] font-medium text-slate-500">Travel Cost</div>
+                      <div className="mt-0.5 font-mono text-sm font-bold text-slate-900 tabular-nums truncate">
+                        {formatCurrency(visitStats.totalCost)}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Desktop 4-stat grid */}
+                  <div className="hidden md:grid grid-cols-4 gap-3">
                     <div className="rounded-md border border-slate-200 bg-slate-50 p-3">
                       <div className="text-[11px] font-medium text-slate-500">Total Visits</div>
                       <div className="mt-1 font-mono text-lg font-bold text-slate-900 tabular-nums">
@@ -3068,7 +4249,62 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                   </div>
                 </section>
 
-                <section className="rounded-lg border border-slate-200 bg-white p-4 sm:p-6">
+                {/* Mobile Status Filter */}
+                {projectVisits.length > 0 && (
+                  <div className="md:hidden">
+                    <select
+                      value={visitStatusFilter}
+                      onChange={(e) =>
+                        setVisitStatusFilter(e.target.value as 'all' | VisitStatus)
+                      }
+                      aria-label="Filter visits by status"
+                      className="w-full min-h-[40px] rounded-md border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 focus:border-blue-600 focus:outline-none"
+                    >
+                      <option value="all">All Visits ({projectVisits.length})</option>
+                      <option value="scheduled">
+                        Upcoming / Scheduled ({visitStats.scheduledCount})
+                      </option>
+                      <option value="completed">
+                        Completed ({visitStats.completedCount})
+                      </option>
+                      <option value="cancelled">
+                        Cancelled ({visitStats.cancelledCount})
+                      </option>
+                    </select>
+                  </div>
+                )}
+
+                <section className="rounded-lg border border-slate-200 bg-white px-3.5 md:p-6 md:space-y-4">
+                  {projectVisits.length > 0 && (
+                    <div className="hidden md:flex items-center justify-between gap-3">
+                      <h2 className="font-display text-sm font-semibold text-slate-900">
+                        Visits List ({filteredProjectVisits.length})
+                      </h2>
+                      <div className="inline-flex items-center gap-1 rounded-md bg-slate-100 p-1">
+                        {(['all', 'scheduled', 'completed', 'cancelled'] as const).map((st) => (
+                          <button
+                            key={st}
+                            type="button"
+                            onClick={() => setVisitStatusFilter(st)}
+                            className={`rounded px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap ${
+                              visitStatusFilter === st
+                                ? 'bg-white text-slate-900 shadow-xs'
+                                : 'text-slate-600 hover:text-slate-900'
+                            }`}
+                          >
+                            {st === 'all'
+                              ? 'All'
+                              : st === 'scheduled'
+                                ? 'Upcoming'
+                                : st === 'completed'
+                                  ? 'Completed'
+                                  : 'Cancelled'}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
                   {projectVisits.length === 0 ? (
                     <div className="py-8 text-center">
                       <p className="text-sm font-medium text-slate-900">
@@ -3088,14 +4324,27 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                         </button>
                       )}
                     </div>
+                  ) : filteredProjectVisits.length === 0 ? (
+                    <div className="py-8 text-center">
+                      <p className="text-sm font-medium text-slate-900">
+                        No {visitStatusFilter} visits found
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => setVisitStatusFilter('all')}
+                        className="mt-3 inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-3.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                      >
+                        Show All Visits
+                      </button>
+                    </div>
                   ) : (
                     <div className="divide-y divide-slate-200">
-                      {projectVisits.map((v) => (
+                      {filteredProjectVisits.map((v) => (
                         <div
                           key={v.id}
                           className="py-3.5 flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between"
                         >
-                          <div className="flex items-start gap-2.5 min-w-0">
+                          <div className="flex items-start gap-2 sm:gap-2.5 min-w-0">
                             {onUpdateVisitStatus && (
                               <button
                                 type="button"
@@ -3106,14 +4355,18 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                                     v.status === 'completed' ? 'scheduled' : 'completed'
                                   )
                                 }
-                                className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded border transition-colors disabled:opacity-50 ${
-                                  v.status === 'completed'
-                                    ? 'border-emerald-600 bg-emerald-600 text-white'
-                                    : 'border-slate-300 bg-white text-transparent hover:border-blue-600'
-                                }`}
+                                className="flex h-10 w-10 -ml-2 -mt-2 sm:m-0 sm:mt-0.5 sm:h-5 sm:w-5 shrink-0 items-center justify-center rounded-md sm:rounded transition-colors disabled:opacity-50"
                                 aria-label={`Toggle visit status for ${v.customerName}`}
                               >
-                                <Check className="h-3.5 w-3.5" />
+                                <span
+                                  className={`flex h-5 w-5 items-center justify-center rounded border transition-colors ${
+                                    v.status === 'completed'
+                                      ? 'border-emerald-600 bg-emerald-600 text-white'
+                                      : 'border-slate-300 bg-white text-transparent hover:border-blue-600'
+                                  }`}
+                                >
+                                  <Check className="h-3.5 w-3.5" />
+                                </span>
                               </button>
                             )}
                             <div className="min-w-0">
@@ -3144,7 +4397,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                             </div>
                           </div>
 
-                          <div className="flex items-center justify-between sm:justify-end gap-3 pl-7 sm:pl-0 shrink-0">
+                          <div className="flex items-center justify-between sm:justify-end gap-3 pl-8 sm:pl-0 shrink-0">
                             <div className="sm:text-right font-mono text-xs tabular-nums">
                               <div className="font-semibold text-slate-900">
                                 {formatCurrency(v.gasCost + v.tollCost)}
@@ -3158,19 +4411,19 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                                 <button
                                   type="button"
                                   onClick={() => onEditVisit(v)}
-                                  className="inline-flex h-8 w-8 items-center justify-center rounded text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+                                  className="inline-flex h-9 w-9 sm:h-8 sm:w-8 items-center justify-center rounded text-slate-400 hover:bg-slate-100 hover:text-slate-700"
                                   aria-label={`Edit visit to ${v.customerName}`}
                                 >
-                                  <Edit2 className="h-3.5 w-3.5" />
+                                  <Edit2 className="h-4 w-4 sm:h-3.5 sm:w-3.5" />
                                 </button>
                                 {onDeleteVisit && (
                                   <button
                                     type="button"
                                     onClick={() => onDeleteVisit(v)}
-                                    className="inline-flex h-8 w-8 items-center justify-center rounded text-slate-400 hover:bg-red-50 hover:text-red-600"
+                                    className="inline-flex h-9 w-9 sm:h-8 sm:w-8 items-center justify-center rounded text-slate-400 hover:bg-red-50 hover:text-red-600"
                                     aria-label={`Delete visit to ${v.customerName}`}
                                   >
-                                    <Trash2 className="h-3.5 w-3.5" />
+                                    <Trash2 className="h-4 w-4 sm:h-3.5 sm:w-3.5" />
                                   </button>
                                 )}
                               </div>
@@ -3185,153 +4438,1165 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
             )}
 
             {/* 5. PROJECT WORK LOG */}
-            {detailTab === 'work_log' && (
-              <div className="space-y-6">
-                <section className="rounded-lg border border-slate-200 bg-white p-4 sm:p-6 space-y-4">
-                  <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                    <div>
-                      <h1 className="font-display text-lg font-bold text-slate-900">
-                        Project Work Logs ({projectLogs.length})
-                      </h1>
-                      <p className="mt-0.5 text-xs text-slate-500">
-                        Recorded daily time entries and mandays consumption for{' '}
-                        {activeProject.name}.
-                      </p>
-                    </div>
-                    {!isReadOnly && onOpenNewWorkLog && (
-                      <button
-                        type="button"
-                        onClick={() => onOpenNewWorkLog(activeProject.id)}
-                        className="inline-flex min-h-[40px] sm:min-h-0 items-center justify-center gap-1.5 rounded-md bg-blue-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-blue-700 whitespace-nowrap shrink-0"
-                      >
-                        <Plus className="h-3.5 w-3.5" />
-                        <span>Log Work</span>
-                      </button>
-                    )}
-                  </div>
+            {detailTab === 'work_log' && (() => {
+              const selectedWorkLogCat =
+                workLogCategoryFilter !== 'all' &&
+                workLogCategoryFilter !== 'uncategorized'
+                  ? activeProjectTaskCategoryMap.get(workLogCategoryFilter) ?? null
+                  : null;
+              const uncatLogCount = workLogCategoryBreakdown.uncategorized.count;
+              const uncatTaskLogs = filteredProjectLogs.filter(
+                (item) => !item.resolvedCategoryId
+              );
+              const useGroupedLogs =
+                workLogViewMode === 'grouped' &&
+                workLogCategoryFilter === 'all' &&
+                activeProjectTaskCategories.length > 0;
 
-                  <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
-                    <div className="rounded-md border border-slate-200 bg-slate-50 p-3">
-                      <div className="text-[11px] font-medium text-slate-500">Total Logged</div>
-                      <div className="mt-1 font-mono text-lg font-bold text-slate-900 tabular-nums">
-                        {formatDuration(activeLoggedMinutes)}
+              const renderWorkLogRow = (item: (typeof enrichedProjectLogs)[number]) => {
+                const { log, linkedTask, resolvedCategoryId, taskCategory } = item;
+                const timeRange = formatTimeRange(
+                  log.startTime,
+                  log.durationMinutes,
+                  log.endTime
+                );
+                const logMandays = (log.durationMinutes || 0) / 60 / safeHoursPerManday;
+
+                return (
+                  <div
+                    key={log.id}
+                    className="py-3.5 flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between"
+                  >
+                    <div className="flex items-start gap-2 sm:gap-2.5 min-w-0">
+                      {onToggleWorkLogStatus && (
+                        <button
+                          type="button"
+                          disabled={isReadOnly}
+                          onClick={() => onToggleWorkLogStatus(log.id)}
+                          className="flex h-10 w-10 -ml-2 -mt-2 sm:m-0 sm:mt-0.5 sm:h-5 sm:w-5 shrink-0 items-center justify-center rounded-md sm:rounded transition-colors disabled:opacity-50"
+                          aria-label={`Toggle status for ${log.title}`}
+                        >
+                          <span
+                            className={`flex h-5 w-5 items-center justify-center rounded border transition-colors ${
+                              log.status === 'done'
+                                ? 'border-emerald-600 bg-emerald-600 text-white'
+                                : 'border-slate-300 bg-white text-transparent hover:border-blue-600'
+                            }`}
+                          >
+                            <Check className="h-3.5 w-3.5" />
+                          </span>
+                        </button>
+                      )}
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                          <span className="text-sm font-medium text-slate-900 break-words">
+                            {log.title}
+                          </span>
+                          {taskCategory && (
+                            <span className="inline-flex items-center gap-1 rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[11px] font-medium text-slate-700">
+                              <span
+                                className="h-2 w-2 rounded-xs shrink-0"
+                                style={{ backgroundColor: taskCategory.color }}
+                                aria-hidden="true"
+                              />
+                              <span>{taskCategory.name}</span>
+                            </span>
+                          )}
+                        </div>
+                        <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-slate-500">
+                          <span>{formatFullDate(log.date)}</span>
+                          {timeRange && (
+                            <>
+                              <span aria-hidden="true">·</span>
+                              <span className="font-mono tabular-nums">{timeRange}</span>
+                            </>
+                          )}
+                          <span aria-hidden="true">·</span>
+                          <span>{log.status === 'done' ? 'Completed' : 'In Progress'}</span>
+                          {linkedTask && (
+                            <>
+                              <span aria-hidden="true">·</span>
+                              <span className="text-blue-700 font-medium truncate max-w-[220px]">
+                                Task: {linkedTask.title}
+                              </span>
+                            </>
+                          )}
+                        </div>
+                        {log.notes && (
+                          <div className="mt-0.5 text-xs text-slate-500 break-words">
+                            {log.notes}
+                          </div>
+                        )}
                       </div>
                     </div>
-                    <div className="rounded-md border border-slate-200 bg-slate-50 p-3">
-                      <div className="text-[11px] font-medium text-slate-500">
-                        Mandays ({safeHoursPerManday}h/md)
-                      </div>
-                      <div className="mt-1 font-mono text-lg font-bold text-slate-900 tabular-nums">
-                        {formatMandays(activeLoggedMandays)}
-                        {activeAllocatedMandays > 0
-                          ? ` / ${formatMandays(activeAllocatedMandays)} md`
-                          : ' md'}
-                      </div>
-                    </div>
-                    <div className="col-span-2 sm:col-span-1 rounded-md border border-slate-200 bg-slate-50 p-3">
-                      <div className="text-[11px] font-medium text-slate-500">Entries Status</div>
-                      <div className="mt-1 font-mono text-lg font-bold text-slate-900 tabular-nums">
-                        {projectLogs.filter((l) => l.status === 'done').length} done ·{' '}
-                        {projectLogs.filter((l) => l.status === 'doing').length} doing
+
+                    <div className="flex flex-wrap items-center justify-between sm:justify-end gap-2 pl-8 sm:pl-0 shrink-0">
+                      {!isReadOnly &&
+                        onUpdateWorkLogCategory &&
+                        activeProjectTaskCategories.length > 0 && (
+                          <select
+                            value={resolvedCategoryId ?? ''}
+                            onChange={(e) =>
+                              onUpdateWorkLogCategory(
+                                log,
+                                e.target.value ? e.target.value : undefined
+                              )
+                            }
+                            aria-label={`Task category for ${log.title}`}
+                            className="flex-1 min-w-[130px] min-h-[40px] sm:min-h-0 sm:flex-initial sm:max-w-[160px] rounded-md border border-slate-200 bg-white px-2.5 sm:px-2 py-1.5 sm:py-1 text-[11px] font-medium text-slate-700 focus:border-blue-600 focus:outline-none"
+                          >
+                            <option value="">Uncategorized</option>
+                            {activeProjectTaskCategories.map((c) => (
+                              <option key={c.id} value={c.id}>
+                                {c.name}
+                              </option>
+                            ))}
+                          </select>
+                        )}
+                      <div className="flex items-center gap-2 shrink-0">
+                        <div className="text-right font-mono tabular-nums">
+                          <div className="text-xs font-semibold text-slate-800">
+                            {formatDuration(log.durationMinutes)}
+                          </div>
+                          <div className="text-[11px] text-slate-500">
+                            {formatMandays(logMandays)} md
+                          </div>
+                        </div>
+                        {!isReadOnly && (
+                          <div className="flex items-center gap-1">
+                            {onEditWorkLog && (
+                              <button
+                                type="button"
+                                onClick={() => onEditWorkLog(log)}
+                                className="inline-flex h-9 w-9 sm:h-8 sm:w-8 items-center justify-center rounded text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+                                aria-label={`Edit work log ${log.title}`}
+                                title="Edit entry"
+                              >
+                                <Edit2 className="h-4 w-4 sm:h-3.5 sm:w-3.5" />
+                              </button>
+                            )}
+                            {onDeleteWorkLog && (
+                              <button
+                                type="button"
+                                onClick={() => onDeleteWorkLog(log.id)}
+                                className="inline-flex h-9 w-9 sm:h-8 sm:w-8 items-center justify-center rounded text-slate-400 hover:bg-red-50 hover:text-red-600"
+                                aria-label={`Delete work log ${log.title}`}
+                                title="Delete entry"
+                              >
+                                <Trash2 className="h-4 w-4 sm:h-3.5 sm:w-3.5" />
+                              </button>
+                            )}
+                          </div>
+                        )}
                       </div>
                     </div>
                   </div>
-                </section>
+                );
+              };
 
-                <section className="rounded-lg border border-slate-200 bg-white p-4 sm:p-6">
-                  {projectLogs.length === 0 ? (
-                    <div className="py-8 text-center">
-                      <p className="text-sm font-medium text-slate-900">
-                        No daily work logs linked to this project yet
-                      </p>
-                      <p className="mt-1 text-xs text-slate-500">
-                        Log daily work entries for this project to track hours and mandays usage.
-                      </p>
+              const selectedMobileLogCategoryStats =
+                workLogCategoryFilter === 'all'
+                  ? null
+                  : workLogCategoryFilter === 'uncategorized'
+                    ? workLogCategoryBreakdown.uncategorized
+                    : workLogCategoryBreakdown.categoriesList.find(
+                        (c) => c.id === workLogCategoryFilter
+                      ) ?? null;
+
+              return (
+                <div className="space-y-4 sm:space-y-6">
+                  {/* Mobile Work Log View (compact, no duplicate mandays totals, selector-driven) */}
+                  <div className="md:hidden space-y-4">
+                    <div className="flex flex-col gap-3">
+                      <div>
+                        <h1 className="font-display text-lg font-bold text-slate-900">
+                          Project Work Logs ({projectLogs.length})
+                        </h1>
+                        <p className="mt-0.5 text-xs text-slate-500">
+                          Work entries and mandays breakdown for {activeProject.name}.
+                        </p>
+                      </div>
                       {!isReadOnly && onOpenNewWorkLog && (
                         <button
                           type="button"
-                          onClick={() => onOpenNewWorkLog(activeProject.id)}
-                          className="mt-4 inline-flex items-center gap-1.5 rounded-md bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-700"
+                          onClick={() =>
+                            onOpenNewWorkLog(
+                              activeProject.id,
+                              selectedWorkLogCat ? selectedWorkLogCat.id : undefined
+                            )
+                          }
+                          className="inline-flex w-full min-h-[42px] items-center justify-center gap-1.5 rounded-md bg-blue-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-blue-700 whitespace-nowrap"
                         >
                           <Plus className="h-3.5 w-3.5" />
-                          <span>Log First Work Entry</span>
+                          <span>Log Work</span>
                         </button>
                       )}
                     </div>
-                  ) : (
-                    <div className="divide-y divide-slate-200">
-                      {projectLogs.map((log) => {
-                        const timeRange = formatTimeRange(
-                          log.startTime,
-                          log.durationMinutes,
-                          log.endTime
-                        );
-                        return (
-                          <div
-                            key={log.id}
-                            className="py-3.5 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between"
-                          >
-                            <div className="flex items-start gap-2.5 min-w-0">
-                              {onToggleWorkLogStatus && (
-                                <button
-                                  type="button"
-                                  disabled={isReadOnly}
-                                  onClick={() => onToggleWorkLogStatus(log.id)}
-                                  className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded border transition-colors disabled:opacity-50 ${
-                                    log.status === 'done'
-                                      ? 'border-emerald-600 bg-emerald-600 text-white'
-                                      : 'border-slate-300 bg-white text-transparent hover:border-blue-600'
-                                  }`}
-                                  aria-label={`Toggle status for ${log.title}`}
-                                >
-                                  <Check className="h-3.5 w-3.5" />
-                                </button>
-                              )}
-                              <div className="min-w-0">
-                                <div className="text-sm font-medium text-slate-900 break-words">
-                                  {log.title}
-                                </div>
-                                <div className="mt-0.5 text-xs text-slate-500">
-                                  {formatFullDate(log.date)}
-                                  {timeRange ? (
-                                    <>
-                                      {' '}
-                                      · <span className="font-mono tabular-nums">{timeRange}</span>
-                                    </>
-                                  ) : null}{' '}
-                                  · {log.status === 'done' ? 'Completed' : 'In Progress'}
-                                </div>
-                                {log.notes && (
-                                  <div className="mt-0.5 text-xs text-slate-500 break-words">
-                                    {log.notes}
-                                  </div>
-                                )}
-                              </div>
-                            </div>
 
-                            <div className="flex items-center justify-between sm:justify-end gap-2 pl-7 sm:pl-0 shrink-0">
-                              <span className="font-mono text-xs font-semibold text-slate-800 tabular-nums">
-                                {formatDuration(log.durationMinutes)}
-                              </span>
-                              {!isReadOnly && onDeleteWorkLog && (
-                                <button
-                                  type="button"
-                                  onClick={() => onDeleteWorkLog(log.id)}
-                                  className="inline-flex h-8 w-8 items-center justify-center rounded text-slate-400 hover:bg-red-50 hover:text-red-600"
-                                  aria-label={`Delete work log ${log.title}`}
+                    <div className="grid grid-cols-2 divide-x divide-slate-200 rounded-lg border border-slate-200 bg-white overflow-hidden">
+                      <div className="px-3.5 py-2.5">
+                        <div className="text-[11px] font-medium text-slate-500">Total Logged</div>
+                        <div className="mt-0.5 font-mono text-base font-bold text-slate-900 tabular-nums">
+                          {formatDuration(activeLoggedMinutes)}
+                        </div>
+                        <div className="font-mono text-[11px] text-slate-500 tabular-nums">
+                          {activeLoggedHours}h total
+                        </div>
+                      </div>
+                      <div className="px-3.5 py-2.5">
+                        <div className="text-[11px] font-medium text-slate-500">
+                          Mandays ({safeHoursPerManday}h/md)
+                        </div>
+                        <div className="mt-0.5 font-mono text-base font-bold text-slate-900 tabular-nums">
+                          {formatMandays(activeLoggedMandays)}
+                          {activeAllocatedMandays > 0
+                            ? ` / ${formatMandays(activeAllocatedMandays)} md`
+                            : ' md'}
+                        </div>
+                        <div className="font-mono text-[11px] text-slate-500 tabular-nums">
+                          {activeAllocatedMandays > 0
+                            ? `${activeMandayRawPct}% used`
+                            : `${projectLogs.filter((l) => l.status === 'done').length} done · ${projectLogs.filter((l) => l.status === 'doing').length} doing`}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-3 gap-1 rounded-md bg-slate-200/70 p-0.5">
+                      <button
+                        type="button"
+                        onClick={() => setMobileWorkLogLookup('entries')}
+                        className={`min-h-[36px] rounded px-2 py-1 text-xs font-semibold transition-colors whitespace-nowrap ${
+                          mobileWorkLogLookup === 'entries'
+                            ? 'bg-white text-slate-900 shadow-xs'
+                            : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        Entries ({filteredProjectLogs.length})
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setMobileWorkLogLookup('by_category')}
+                        className={`min-h-[36px] rounded px-2 py-1 text-xs font-semibold transition-colors whitespace-nowrap ${
+                          mobileWorkLogLookup === 'by_category'
+                            ? 'bg-white text-slate-900 shadow-xs'
+                            : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        By Category
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setMobileWorkLogLookup('by_task')}
+                        className={`min-h-[36px] rounded px-2 py-1 text-xs font-semibold transition-colors whitespace-nowrap ${
+                          mobileWorkLogLookup === 'by_task'
+                            ? 'bg-white text-slate-900 shadow-xs'
+                            : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        By Task
+                      </button>
+                    </div>
+
+                    {mobileWorkLogLookup === 'entries' && (
+                      <div className="space-y-3">
+                        {(activeProjectTaskCategories.length > 0 || projectLogs.length > 0) && (
+                          <select
+                            value={workLogCategoryFilter}
+                            onChange={(e) => setWorkLogCategoryFilter(e.target.value)}
+                            aria-label="Filter work logs by task category"
+                            className="w-full min-h-[40px] rounded-md border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 focus:border-blue-600 focus:outline-none"
+                          >
+                            <option value="all">All Categories ({projectLogs.length})</option>
+                            {workLogCategoryBreakdown.categoriesList.map((cat) => (
+                              <option key={cat.id} value={cat.id}>
+                                {cat.name} ({cat.count})
+                              </option>
+                            ))}
+                            {uncatLogCount > 0 && (
+                              <option value="uncategorized">
+                                Uncategorized ({uncatLogCount})
+                              </option>
+                            )}
+                          </select>
+                        )}
+
+                        {selectedMobileLogCategoryStats && (
+                          <div className="flex items-center justify-between gap-2 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs">
+                            <span className="font-semibold text-slate-800 truncate">
+                              {selectedMobileLogCategoryStats.name} (
+                              {selectedMobileLogCategoryStats.count})
+                            </span>
+                            <span className="font-mono font-semibold text-slate-900 tabular-nums shrink-0">
+                              {formatDuration(selectedMobileLogCategoryStats.minutes)} ·{' '}
+                              {formatMandays(selectedMobileLogCategoryStats.mandays)} md
+                            </span>
+                          </div>
+                        )}
+
+                        <div className="rounded-lg border border-slate-200 bg-white">
+                          {projectLogs.length === 0 ? (
+                            <div className="px-4 py-8 text-center">
+                              <p className="text-sm font-medium text-slate-900">
+                                No daily work logs linked to this project yet
+                              </p>
+                              <p className="mt-1 text-xs text-slate-500">
+                                Log daily work entries to track hours and mandays usage.
+                              </p>
+                            </div>
+                          ) : filteredProjectLogs.length === 0 ? (
+                            <div className="px-4 py-8 text-center">
+                              <p className="text-sm font-medium text-slate-900">
+                                No work logs in this category yet
+                              </p>
+                              <button
+                                type="button"
+                                onClick={() => setWorkLogCategoryFilter('all')}
+                                className="mt-3 rounded-md border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                              >
+                                Show All Categories
+                              </button>
+                            </div>
+                          ) : (
+                            <div className="divide-y divide-slate-200 px-3.5">
+                              {filteredProjectLogs.map(renderWorkLogRow)}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    )}
+
+                    {mobileWorkLogLookup === 'by_category' && (
+                      <div className="rounded-lg border border-slate-200 bg-white">
+                        {workLogCategoryBreakdown.categoriesList.length === 0 &&
+                        workLogCategoryBreakdown.uncategorized.count === 0 ? (
+                          <div className="px-4 py-8 text-center text-xs text-slate-500">
+                            No task categories or work logs recorded yet.
+                          </div>
+                        ) : (
+                          <div className="divide-y divide-slate-200 px-3.5">
+                            {workLogCategoryBreakdown.categoriesList.map((row) => (
+                              <button
+                                key={row.id}
+                                type="button"
+                                onClick={() => {
+                                  setWorkLogCategoryFilter(row.id);
+                                  setMobileWorkLogLookup('entries');
+                                }}
+                                className="w-full py-3 text-left"
+                              >
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className="inline-flex items-center gap-2 min-w-0">
+                                    <span
+                                      className="h-2.5 w-2.5 rounded-xs shrink-0"
+                                      style={{ backgroundColor: row.color }}
+                                      aria-hidden="true"
+                                    />
+                                    <span className="text-xs font-semibold text-slate-900 truncate">
+                                      {row.name}
+                                    </span>
+                                    <span className="font-mono text-[11px] text-slate-400 tabular-nums">
+                                      ({row.count})
+                                    </span>
+                                  </span>
+                                  <span className="font-mono text-xs font-semibold text-slate-900 tabular-nums shrink-0">
+                                    {formatMandays(row.mandays)} md
+                                    <span className="ml-1 text-[11px] font-normal text-slate-500">
+                                      ({formatDuration(row.minutes)})
+                                    </span>
+                                  </span>
+                                </div>
+                                <div className="mt-1.5 flex items-center gap-2">
+                                  <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-slate-100">
+                                    <div
+                                      className="h-full rounded-full"
+                                      style={{
+                                        width: `${row.minutes > 0 ? Math.max(4, row.sharePct) : 0}%`,
+                                        backgroundColor: row.color,
+                                      }}
+                                    />
+                                  </div>
+                                  <span className="w-9 text-right font-mono text-[11px] text-slate-500 tabular-nums">
+                                    {row.sharePct}%
+                                  </span>
+                                </div>
+                              </button>
+                            ))}
+
+                            {workLogCategoryBreakdown.uncategorized.count > 0 && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setWorkLogCategoryFilter('uncategorized');
+                                  setMobileWorkLogLookup('entries');
+                                }}
+                                className="w-full py-3 text-left"
+                              >
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className="inline-flex items-center gap-2 min-w-0">
+                                    <span
+                                      className="h-2.5 w-2.5 rounded-xs bg-slate-400 shrink-0"
+                                      aria-hidden="true"
+                                    />
+                                    <span className="text-xs font-semibold text-slate-700 truncate">
+                                      Uncategorized
+                                    </span>
+                                    <span className="font-mono text-[11px] text-slate-400 tabular-nums">
+                                      ({workLogCategoryBreakdown.uncategorized.count})
+                                    </span>
+                                  </span>
+                                  <span className="font-mono text-xs font-semibold text-slate-900 tabular-nums shrink-0">
+                                    {formatMandays(workLogCategoryBreakdown.uncategorized.mandays)} md
+                                    <span className="ml-1 text-[11px] font-normal text-slate-500">
+                                      ({formatDuration(workLogCategoryBreakdown.uncategorized.minutes)})
+                                    </span>
+                                  </span>
+                                </div>
+                                <div className="mt-1.5 flex items-center gap-2">
+                                  <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-slate-100">
+                                    <div
+                                      className="h-full rounded-full bg-slate-400"
+                                      style={{
+                                        width: `${
+                                          workLogCategoryBreakdown.uncategorized.minutes > 0
+                                            ? Math.max(
+                                                4,
+                                                workLogCategoryBreakdown.uncategorized.sharePct
+                                              )
+                                            : 0
+                                        }%`,
+                                      }}
+                                    />
+                                  </div>
+                                  <span className="w-9 text-right font-mono text-[11px] text-slate-500 tabular-nums">
+                                    {workLogCategoryBreakdown.uncategorized.sharePct}%
+                                  </span>
+                                </div>
+                              </button>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    {mobileWorkLogLookup === 'by_task' && (
+                      <div className="space-y-2.5">
+                        {workLogTaskBreakdown.unloggedTasks.length > 0 && (
+                          <div className="flex items-center justify-between text-xs">
+                            <span className="text-slate-500">
+                              Effort per task ({safeHoursPerManday}h = 1 md)
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setShowUnloggedTasksInMandays((prev) => !prev)
+                              }
+                              className="font-medium text-blue-600"
+                            >
+                              {showUnloggedTasksInMandays
+                                ? 'Hide 0h tasks'
+                                : `+${workLogTaskBreakdown.unloggedTasks.length} unlogged`}
+                            </button>
+                          </div>
+                        )}
+
+                        <div className="rounded-lg border border-slate-200 bg-white">
+                          {workLogTaskBreakdown.loggedTasks.length === 0 &&
+                          workLogTaskBreakdown.unlinked.count === 0 &&
+                          (!showUnloggedTasksInMandays ||
+                            workLogTaskBreakdown.unloggedTasks.length === 0) ? (
+                            <div className="px-4 py-8 text-center text-xs text-slate-500">
+                              Log work against project tasks to see task-level mandays usage.
+                            </div>
+                          ) : (
+                            <div className="divide-y divide-slate-200 px-3.5">
+                              {workLogTaskBreakdown.loggedTasks.map((row) => (
+                                <div
+                                  key={row.task.id}
+                                  className="py-2.5 flex items-center justify-between gap-3"
                                 >
-                                  <Trash2 className="h-3.5 w-3.5" />
-                                </button>
+                                  <div className="min-w-0">
+                                    <div className="text-xs font-medium text-slate-900 truncate">
+                                      {row.task.title}
+                                    </div>
+                                    <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] text-slate-500">
+                                      {row.category ? (
+                                        <span className="inline-flex items-center gap-1">
+                                          <span
+                                            className="h-2 w-2 rounded-xs shrink-0"
+                                            style={{ backgroundColor: row.category.color }}
+                                            aria-hidden="true"
+                                          />
+                                          <span>{row.category.name}</span>
+                                        </span>
+                                      ) : (
+                                        <span>Uncategorized</span>
+                                      )}
+                                      <span aria-hidden="true">·</span>
+                                      <span>
+                                        {row.count} log{row.count === 1 ? '' : 's'}
+                                      </span>
+                                    </div>
+                                  </div>
+                                  <div className="text-right font-mono tabular-nums shrink-0">
+                                    <div className="text-xs font-semibold text-slate-900">
+                                      {formatMandays(row.mandays)} md
+                                    </div>
+                                    <div className="text-[11px] text-slate-500">
+                                      {formatDuration(row.minutes)} ({row.sharePct}%)
+                                    </div>
+                                  </div>
+                                </div>
+                              ))}
+
+                              {workLogTaskBreakdown.unlinked.count > 0 && (
+                                <div className="py-2.5 flex items-center justify-between gap-3">
+                                  <div className="min-w-0">
+                                    <div className="text-xs font-medium text-slate-700 truncate">
+                                      Custom / Unlinked Entries
+                                    </div>
+                                    <div className="mt-0.5 text-[11px] text-slate-500">
+                                      {workLogTaskBreakdown.unlinked.count} log
+                                      {workLogTaskBreakdown.unlinked.count === 1 ? '' : 's'} without
+                                      linked task
+                                    </div>
+                                  </div>
+                                  <div className="text-right font-mono tabular-nums shrink-0">
+                                    <div className="text-xs font-semibold text-slate-900">
+                                      {formatMandays(workLogTaskBreakdown.unlinked.mandays)} md
+                                    </div>
+                                    <div className="text-[11px] text-slate-500">
+                                      {formatDuration(workLogTaskBreakdown.unlinked.minutes)} (
+                                      {workLogTaskBreakdown.unlinked.sharePct}%)
+                                    </div>
+                                  </div>
+                                </div>
                               )}
+
+                              {showUnloggedTasksInMandays &&
+                                workLogTaskBreakdown.unloggedTasks.map((t) => {
+                                  const cat = t.taskCategoryId
+                                    ? activeProjectTaskCategoryMap.get(t.taskCategoryId)
+                                    : undefined;
+                                  return (
+                                    <div
+                                      key={t.id}
+                                      className="py-2.5 flex items-center justify-between gap-3 opacity-65"
+                                    >
+                                      <div className="min-w-0">
+                                        <div className="text-xs font-medium text-slate-700 truncate">
+                                          {t.title}
+                                        </div>
+                                        <div className="mt-0.5 text-[11px] text-slate-400">
+                                          {cat ? cat.name : 'Uncategorized'} · No logs yet
+                                        </div>
+                                      </div>
+                                      <div className="text-right font-mono text-xs text-slate-400 tabular-nums shrink-0">
+                                        0 md
+                                      </div>
+                                    </div>
+                                  );
+                                })}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Desktop Work Log Layout */}
+                  <div className="hidden md:block space-y-6">
+                  {/* Top Summary & Actions */}
+                  <section className="rounded-lg border border-slate-200 bg-white p-6 space-y-4">
+                    <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                      <div>
+                        <h1 className="font-display text-lg font-bold text-slate-900">
+                          Project Work Logs ({projectLogs.length})
+                        </h1>
+                        <p className="mt-0.5 text-xs text-slate-500">
+                          Recorded daily entries and mandays usage by task, category, and total for{' '}
+                          {activeProject.name}.
+                        </p>
+                      </div>
+                      {!isReadOnly && onOpenNewWorkLog && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onOpenNewWorkLog(
+                              activeProject.id,
+                              selectedWorkLogCat ? selectedWorkLogCat.id : undefined
+                            )
+                          }
+                          className="inline-flex w-full sm:w-auto min-h-[42px] sm:min-h-0 items-center justify-center gap-1.5 rounded-md bg-blue-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-blue-700 whitespace-nowrap shrink-0"
+                        >
+                          <Plus className="h-3.5 w-3.5" />
+                          <span>Log Work</span>
+                        </button>
+                      )}
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+                      <div className="rounded-md border border-slate-200 bg-slate-50 p-3">
+                        <div className="text-[11px] font-medium text-slate-500">Total Logged</div>
+                        <div className="mt-1 font-mono text-lg font-bold text-slate-900 tabular-nums">
+                          {formatDuration(activeLoggedMinutes)}
+                        </div>
+                        <div className="mt-0.5 font-mono text-[11px] text-slate-500 tabular-nums">
+                          {activeLoggedHours}h total
+                        </div>
+                      </div>
+                      <div className="rounded-md border border-slate-200 bg-slate-50 p-3">
+                        <div className="text-[11px] font-medium text-slate-500">
+                          Total Mandays ({safeHoursPerManday}h/md)
+                        </div>
+                        <div className="mt-1 font-mono text-lg font-bold text-slate-900 tabular-nums">
+                          {formatMandays(activeLoggedMandays)}
+                          {activeAllocatedMandays > 0
+                            ? ` / ${formatMandays(activeAllocatedMandays)} md`
+                            : ' md'}
+                        </div>
+                        {activeAllocatedMandays > 0 && (
+                          <div className="mt-0.5 font-mono text-[11px] text-slate-500 tabular-nums">
+                            {activeMandayRawPct}% of allocated mandays
+                          </div>
+                        )}
+                      </div>
+                      <div className="col-span-2 sm:col-span-1 rounded-md border border-slate-200 bg-slate-50 p-3">
+                        <div className="text-[11px] font-medium text-slate-500">Entries Status</div>
+                        <div className="mt-1 font-mono text-lg font-bold text-slate-900 tabular-nums">
+                          {projectLogs.filter((l) => l.status === 'done').length} done ·{' '}
+                          {projectLogs.filter((l) => l.status === 'doing').length} doing
+                        </div>
+                        <div className="mt-0.5 text-[11px] text-slate-500">
+                          {activeProjectTaskCategories.length} task categor
+                          {activeProjectTaskCategories.length === 1 ? 'y' : 'ies'}
+                        </div>
+                      </div>
+                    </div>
+                  </section>
+
+                  {/* Mandays Breakdown: By Category & By Task */}
+                  <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+                    {/* Mandays Usage by Task Category */}
+                    <section className="rounded-lg border border-slate-200 bg-white p-4 sm:p-5 flex flex-col">
+                      <div className="flex items-center justify-between gap-2 pb-3 border-b border-slate-100">
+                        <div>
+                          <h2 className="font-display text-sm font-semibold text-slate-900">
+                            Mandays by Task Category
+                          </h2>
+                          <p className="text-[11px] text-slate-500">
+                            Click a category to filter entries below
+                          </p>
+                        </div>
+                        <span className="font-mono text-xs font-semibold text-slate-700 tabular-nums">
+                          {formatMandays(activeLoggedMandays)} md
+                        </span>
+                      </div>
+
+                      <div className="mt-3 flex-1 space-y-2">
+                        {workLogCategoryBreakdown.categoriesList.length === 0 &&
+                        workLogCategoryBreakdown.uncategorized.count === 0 ? (
+                          <p className="py-4 text-xs text-slate-500 text-center">
+                            No task categories or work logs recorded yet.
+                          </p>
+                        ) : (
+                          <>
+                            {workLogCategoryBreakdown.categoriesList.map((row) => {
+                              const isSelected = workLogCategoryFilter === row.id;
+                              return (
+                                <button
+                                  key={row.id}
+                                  type="button"
+                                  onClick={() =>
+                                    setWorkLogCategoryFilter((prev) =>
+                                      prev === row.id ? 'all' : row.id
+                                    )
+                                  }
+                                  className={`w-full rounded-md border p-2.5 text-left transition-colors ${
+                                    isSelected
+                                      ? 'border-blue-500 bg-blue-50/60'
+                                      : 'border-slate-200 bg-white hover:bg-slate-50'
+                                  }`}
+                                >
+                                  <div className="flex items-center justify-between gap-2">
+                                    <span className="inline-flex items-center gap-2 min-w-0">
+                                      <span
+                                        className="h-2.5 w-2.5 rounded-xs shrink-0"
+                                        style={{ backgroundColor: row.color }}
+                                        aria-hidden="true"
+                                      />
+                                      <span className="text-xs font-semibold text-slate-900 truncate">
+                                        {row.name}
+                                      </span>
+                                      <span className="font-mono text-[11px] text-slate-400 tabular-nums">
+                                        ({row.count})
+                                      </span>
+                                    </span>
+                                    <span className="font-mono text-xs font-semibold text-slate-900 tabular-nums shrink-0">
+                                      {formatMandays(row.mandays)} md
+                                      <span className="ml-1.5 text-[11px] font-normal text-slate-500">
+                                        ({formatDuration(row.minutes)})
+                                      </span>
+                                    </span>
+                                  </div>
+                                  <div className="mt-1.5 flex items-center gap-2">
+                                    <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-slate-100">
+                                      <div
+                                        className="h-full rounded-full transition-all"
+                                        style={{
+                                          width: `${row.minutes > 0 ? Math.max(4, row.sharePct) : 0}%`,
+                                          backgroundColor: row.color,
+                                        }}
+                                      />
+                                    </div>
+                                    <span className="w-9 text-right font-mono text-[11px] text-slate-500 tabular-nums">
+                                      {row.sharePct}%
+                                    </span>
+                                  </div>
+                                </button>
+                              );
+                            })}
+
+                            {workLogCategoryBreakdown.uncategorized.count > 0 && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setWorkLogCategoryFilter((prev) =>
+                                    prev === 'uncategorized' ? 'all' : 'uncategorized'
+                                  )
+                                }
+                                className={`w-full rounded-md border p-2.5 text-left transition-colors ${
+                                  workLogCategoryFilter === 'uncategorized'
+                                    ? 'border-blue-500 bg-blue-50/60'
+                                    : 'border-slate-200 bg-slate-50/60 hover:bg-slate-100/70'
+                                }`}
+                              >
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className="inline-flex items-center gap-2 min-w-0">
+                                    <span
+                                      className="h-2.5 w-2.5 rounded-xs bg-slate-400 shrink-0"
+                                      aria-hidden="true"
+                                    />
+                                    <span className="text-xs font-semibold text-slate-700 truncate">
+                                      Uncategorized
+                                    </span>
+                                    <span className="font-mono text-[11px] text-slate-400 tabular-nums">
+                                      ({workLogCategoryBreakdown.uncategorized.count})
+                                    </span>
+                                  </span>
+                                  <span className="font-mono text-xs font-semibold text-slate-900 tabular-nums shrink-0">
+                                    {formatMandays(
+                                      workLogCategoryBreakdown.uncategorized.mandays
+                                    )}{' '}
+                                    md
+                                    <span className="ml-1.5 text-[11px] font-normal text-slate-500">
+                                      (
+                                      {formatDuration(
+                                        workLogCategoryBreakdown.uncategorized.minutes
+                                      )}
+                                      )
+                                    </span>
+                                  </span>
+                                </div>
+                                <div className="mt-1.5 flex items-center gap-2">
+                                  <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-slate-200/70">
+                                    <div
+                                      className="h-full rounded-full bg-slate-400 transition-all"
+                                      style={{
+                                        width: `${
+                                          workLogCategoryBreakdown.uncategorized.minutes > 0
+                                            ? Math.max(
+                                                4,
+                                                workLogCategoryBreakdown.uncategorized.sharePct
+                                              )
+                                            : 0
+                                        }%`,
+                                      }}
+                                    />
+                                  </div>
+                                  <span className="w-9 text-right font-mono text-[11px] text-slate-500 tabular-nums">
+                                    {workLogCategoryBreakdown.uncategorized.sharePct}%
+                                  </span>
+                                </div>
+                              </button>
+                            )}
+                          </>
+                        )}
+                      </div>
+
+                      <div className="mt-3 pt-2.5 border-t border-slate-200 flex items-center justify-between text-xs font-semibold text-slate-900">
+                        <span>Total ({projectLogs.length} entries)</span>
+                        <span className="font-mono tabular-nums">
+                          {formatMandays(activeLoggedMandays)} md ·{' '}
+                          {formatDuration(activeLoggedMinutes)}
+                        </span>
+                      </div>
+                    </section>
+
+                    {/* Mandays Usage by Task */}
+                    <section className="rounded-lg border border-slate-200 bg-white p-4 sm:p-5 flex flex-col">
+                      <div className="flex items-center justify-between gap-2 pb-3 border-b border-slate-100">
+                        <div>
+                          <h2 className="font-display text-sm font-semibold text-slate-900">
+                            Mandays by Task
+                          </h2>
+                          <p className="text-[11px] text-slate-500">
+                            Effort consumed per project task ({safeHoursPerManday}h = 1 md)
+                          </p>
+                        </div>
+                        {workLogTaskBreakdown.unloggedTasks.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setShowUnloggedTasksInMandays((prev) => !prev)
+                            }
+                            className="text-[11px] font-medium text-blue-600 hover:text-blue-800 whitespace-nowrap"
+                          >
+                            {showUnloggedTasksInMandays
+                              ? 'Hide 0h tasks'
+                              : `+${workLogTaskBreakdown.unloggedTasks.length} unlogged`}
+                          </button>
+                        )}
+                      </div>
+
+                      <div className="mt-3 flex-1">
+                        {workLogTaskBreakdown.loggedTasks.length === 0 &&
+                        workLogTaskBreakdown.unlinked.count === 0 &&
+                        (!showUnloggedTasksInMandays ||
+                          workLogTaskBreakdown.unloggedTasks.length === 0) ? (
+                          <p className="py-4 text-xs text-slate-500 text-center">
+                            Log work against project tasks to see task-level mandays usage.
+                          </p>
+                        ) : (
+                          <div className="divide-y divide-slate-100 max-h-72 overflow-y-auto pr-0.5">
+                            {workLogTaskBreakdown.loggedTasks.map((row) => (
+                              <div
+                                key={row.task.id}
+                                className="py-2 flex items-center justify-between gap-3"
+                              >
+                                <div className="min-w-0">
+                                  <div className="text-xs font-medium text-slate-900 truncate">
+                                    {row.task.title}
+                                  </div>
+                                  <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] text-slate-500">
+                                    {row.category ? (
+                                      <span className="inline-flex items-center gap-1">
+                                        <span
+                                          className="h-2 w-2 rounded-xs shrink-0"
+                                          style={{ backgroundColor: row.category.color }}
+                                          aria-hidden="true"
+                                        />
+                                        <span>{row.category.name}</span>
+                                      </span>
+                                    ) : (
+                                      <span>Uncategorized</span>
+                                    )}
+                                    <span aria-hidden="true">·</span>
+                                    <span>
+                                      {row.count} log{row.count === 1 ? '' : 's'}
+                                    </span>
+                                  </div>
+                                </div>
+                                <div className="text-right font-mono tabular-nums shrink-0">
+                                  <div className="text-xs font-semibold text-slate-900">
+                                    {formatMandays(row.mandays)} md
+                                  </div>
+                                  <div className="text-[11px] text-slate-500">
+                                    {formatDuration(row.minutes)} ({row.sharePct}%)
+                                  </div>
+                                </div>
+                              </div>
+                            ))}
+
+                            {workLogTaskBreakdown.unlinked.count > 0 && (
+                              <div className="py-2 flex items-center justify-between gap-3">
+                                <div className="min-w-0">
+                                  <div className="text-xs font-medium text-slate-700 truncate">
+                                    Custom / Unlinked Entries
+                                  </div>
+                                  <div className="mt-0.5 text-[11px] text-slate-500">
+                                    {workLogTaskBreakdown.unlinked.count} log
+                                    {workLogTaskBreakdown.unlinked.count === 1 ? '' : 's'} without
+                                    linked task
+                                  </div>
+                                </div>
+                                <div className="text-right font-mono tabular-nums shrink-0">
+                                  <div className="text-xs font-semibold text-slate-900">
+                                    {formatMandays(workLogTaskBreakdown.unlinked.mandays)} md
+                                  </div>
+                                  <div className="text-[11px] text-slate-500">
+                                    {formatDuration(workLogTaskBreakdown.unlinked.minutes)} (
+                                    {workLogTaskBreakdown.unlinked.sharePct}%)
+                                  </div>
+                                </div>
+                              </div>
+                            )}
+
+                            {showUnloggedTasksInMandays &&
+                              workLogTaskBreakdown.unloggedTasks.map((t) => {
+                                const cat = t.taskCategoryId
+                                  ? activeProjectTaskCategoryMap.get(t.taskCategoryId)
+                                  : undefined;
+                                return (
+                                  <div
+                                    key={t.id}
+                                    className="py-2 flex items-center justify-between gap-3 opacity-65"
+                                  >
+                                    <div className="min-w-0">
+                                      <div className="text-xs font-medium text-slate-700 truncate">
+                                        {t.title}
+                                      </div>
+                                      <div className="mt-0.5 text-[11px] text-slate-400">
+                                        {cat ? cat.name : 'Uncategorized'} · No logs yet
+                                      </div>
+                                    </div>
+                                    <div className="text-right font-mono text-xs text-slate-400 tabular-nums shrink-0">
+                                      0 md
+                                    </div>
+                                  </div>
+                                );
+                              })}
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="mt-3 pt-2.5 border-t border-slate-200 flex items-center justify-between text-xs font-semibold text-slate-900">
+                        <span>Total Mandays Used</span>
+                        <span className="font-mono tabular-nums">
+                          {formatMandays(activeLoggedMandays)} md ·{' '}
+                          {formatDuration(activeLoggedMinutes)}
+                        </span>
+                      </div>
+                    </section>
+                  </div>
+
+                  {/* Work Log Entries Grouped/Filtered by Category */}
+                  <section className="rounded-lg border border-slate-200 bg-white p-4 sm:p-6 space-y-4">
+                    {(activeProjectTaskCategories.length > 0 || projectLogs.length > 0) && (
+                      <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
+                        <div className="flex flex-nowrap overflow-x-auto sm:flex-wrap items-center gap-1 rounded-md bg-slate-100 p-1 max-w-full">
+                          <button
+                            type="button"
+                            onClick={() => setWorkLogCategoryFilter('all')}
+                            className={`inline-flex min-h-[34px] sm:min-h-0 shrink-0 items-center gap-1.5 rounded px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap ${
+                              workLogCategoryFilter === 'all'
+                                ? 'bg-white text-slate-900 shadow-xs'
+                                : 'text-slate-600 hover:text-slate-900'
+                            }`}
+                          >
+                            <span>All Categories</span>
+                            <span className="font-mono text-[11px] text-slate-400 tabular-nums">
+                              ({projectLogs.length})
+                            </span>
+                          </button>
+                          {workLogCategoryBreakdown.categoriesList.map((cat) => (
+                            <button
+                              key={cat.id}
+                              type="button"
+                              onClick={() => setWorkLogCategoryFilter(cat.id)}
+                              className={`inline-flex min-h-[34px] sm:min-h-0 shrink-0 items-center gap-1.5 rounded px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap ${
+                                workLogCategoryFilter === cat.id
+                                  ? 'bg-white text-slate-900 shadow-xs'
+                                  : 'text-slate-600 hover:text-slate-900'
+                              }`}
+                            >
+                              <span
+                                className="h-2 w-2 rounded-xs shrink-0"
+                                style={{ backgroundColor: cat.color }}
+                                aria-hidden="true"
+                              />
+                              <span>{cat.name}</span>
+                              <span className="font-mono text-[11px] text-slate-400 tabular-nums">
+                                ({cat.count})
+                              </span>
+                            </button>
+                          ))}
+                          {uncatLogCount > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => setWorkLogCategoryFilter('uncategorized')}
+                              className={`inline-flex min-h-[34px] sm:min-h-0 shrink-0 items-center gap-1.5 rounded px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap ${
+                                workLogCategoryFilter === 'uncategorized'
+                                  ? 'bg-white text-slate-900 shadow-xs'
+                                  : 'text-slate-600 hover:text-slate-900'
+                              }`}
+                            >
+                              <span>Uncategorized</span>
+                              <span className="font-mono text-[11px] text-slate-400 tabular-nums">
+                                ({uncatLogCount})
+                              </span>
+                            </button>
+                          )}
+                        </div>
+
+                        {workLogCategoryFilter === 'all' &&
+                          activeProjectTaskCategories.length > 0 && (
+                            <div className="grid grid-cols-2 sm:inline-flex items-center gap-1 rounded-md bg-slate-100 p-1 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => setWorkLogViewMode('grouped')}
+                                className={`min-h-[34px] sm:min-h-0 rounded px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap ${
+                                  workLogViewMode === 'grouped'
+                                    ? 'bg-white text-slate-900 shadow-xs'
+                                    : 'text-slate-600 hover:text-slate-900'
+                                }`}
+                              >
+                                Grouped
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setWorkLogViewMode('list')}
+                                className={`min-h-[34px] sm:min-h-0 rounded px-2.5 py-1 text-xs font-medium transition-colors whitespace-nowrap ${
+                                  workLogViewMode === 'list'
+                                    ? 'bg-white text-slate-900 shadow-xs'
+                                    : 'text-slate-600 hover:text-slate-900'
+                                }`}
+                              >
+                                Chronological
+                              </button>
+                            </div>
+                          )}
+                      </div>
+                    )}
+
+                    {projectLogs.length === 0 ? (
+                      <div className="py-8 text-center">
+                        <p className="text-sm font-medium text-slate-900">
+                          No daily work logs linked to this project yet
+                        </p>
+                        <p className="mt-1 text-xs text-slate-500">
+                          Log daily work entries for this project to track hours and mandays usage.
+                        </p>
+                        {!isReadOnly && onOpenNewWorkLog && (
+                          <button
+                            type="button"
+                            onClick={() => onOpenNewWorkLog(activeProject.id)}
+                            className="mt-4 inline-flex items-center gap-1.5 rounded-md bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-700"
+                          >
+                            <Plus className="h-3.5 w-3.5" />
+                            <span>Log First Work Entry</span>
+                          </button>
+                        )}
+                      </div>
+                    ) : filteredProjectLogs.length === 0 ? (
+                      <div className="py-8 text-center">
+                        <p className="text-sm font-medium text-slate-900">
+                          No work logs in this category yet
+                        </p>
+                        <div className="mt-3 flex flex-wrap items-center justify-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setWorkLogCategoryFilter('all')}
+                            className="rounded-md border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                          >
+                            Show All Categories
+                          </button>
+                          {!isReadOnly && onOpenNewWorkLog && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onOpenNewWorkLog(
+                                  activeProject.id,
+                                  selectedWorkLogCat ? selectedWorkLogCat.id : undefined
+                                )
+                              }
+                              className="inline-flex items-center gap-1.5 rounded-md bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-700"
+                            >
+                              <Plus className="h-3.5 w-3.5" />
+                              <span>Log Work Here</span>
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    ) : useGroupedLogs ? (
+                      <div className="space-y-4">
+                        {workLogCategoryBreakdown.categoriesList
+                          .filter((cat) => cat.count > 0)
+                          .map((cat) => {
+                            const catItems = filteredProjectLogs.filter(
+                              (item) => item.resolvedCategoryId === cat.id
+                            );
+                            return (
+                              <div
+                                key={cat.id}
+                                className="rounded-lg border border-slate-200 overflow-hidden"
+                              >
+                                <div className="flex flex-wrap items-center justify-between gap-2 bg-slate-50 px-3.5 py-2.5 border-b border-slate-200">
+                                  <div className="flex items-center gap-2 min-w-0">
+                                    <span
+                                      className="h-2.5 w-2.5 rounded-xs shrink-0"
+                                      style={{ backgroundColor: cat.color }}
+                                      aria-hidden="true"
+                                    />
+                                    <span className="text-xs font-bold text-slate-900 truncate">
+                                      {cat.name}
+                                    </span>
+                                    <span className="font-mono text-[11px] text-slate-500 tabular-nums">
+                                      ({cat.count} {cat.count === 1 ? 'entry' : 'entries'})
+                                    </span>
+                                  </div>
+                                  <div className="flex items-center gap-3 shrink-0">
+                                    <span className="font-mono text-xs font-semibold text-slate-800 tabular-nums">
+                                      {formatDuration(cat.minutes)} · {formatMandays(cat.mandays)}{' '}
+                                      md
+                                    </span>
+                                    {!isReadOnly && onOpenNewWorkLog && (
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          onOpenNewWorkLog(activeProject.id, cat.id)
+                                        }
+                                        className="inline-flex items-center gap-1 rounded border border-slate-200 bg-white px-2 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
+                                      >
+                                        <Plus className="h-3 w-3" />
+                                        <span>Log</span>
+                                      </button>
+                                    )}
+                                  </div>
+                                </div>
+                                <div className="divide-y divide-slate-200 px-3.5 sm:px-4">
+                                  {catItems.map(renderWorkLogRow)}
+                                </div>
+                              </div>
+                            );
+                          })}
+
+                        {uncatTaskLogs.length > 0 && (
+                          <div className="rounded-lg border border-slate-200 overflow-hidden">
+                            <div className="flex flex-wrap items-center justify-between gap-2 bg-slate-50 px-3.5 py-2.5 border-b border-slate-200">
+                              <div className="flex items-center gap-2 min-w-0">
+                                <span
+                                  className="h-2.5 w-2.5 rounded-xs bg-slate-400 shrink-0"
+                                  aria-hidden="true"
+                                />
+                                <span className="text-xs font-bold text-slate-700 truncate">
+                                  Uncategorized
+                                </span>
+                                <span className="font-mono text-[11px] text-slate-500 tabular-nums">
+                                  ({uncatTaskLogs.length}{' '}
+                                  {uncatTaskLogs.length === 1 ? 'entry' : 'entries'})
+                                </span>
+                              </div>
+                              <span className="font-mono text-xs font-semibold text-slate-800 tabular-nums">
+                                {formatDuration(workLogCategoryBreakdown.uncategorized.minutes)} ·{' '}
+                                {formatMandays(workLogCategoryBreakdown.uncategorized.mandays)} md
+                              </span>
+                            </div>
+                            <div className="divide-y divide-slate-200 px-3.5 sm:px-4">
+                              {uncatTaskLogs.map(renderWorkLogRow)}
                             </div>
                           </div>
-                        );
-                      })}
-                    </div>
-                  )}
-                </section>
-              </div>
-            )}
+                        )}
+                      </div>
+                    ) : (
+                      <div className="divide-y divide-slate-200">
+                        {filteredProjectLogs.map(renderWorkLogRow)}
+                      </div>
+                    )}
+                  </section>
+                  </div>
+                </div>
+              );
+            })()}
           </div>
         </div>
       )}

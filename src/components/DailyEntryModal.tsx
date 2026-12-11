@@ -6,6 +6,7 @@ import {
   Meeting,
   Project,
   ProjectCategory,
+  ProjectTaskCategory,
   Task,
   WorkLog,
   WorkLogStatus,
@@ -30,6 +31,8 @@ export interface DailyEntryDraft {
   title?: string;
   projectId?: string;
   maintenanceProjectId?: string;
+  linkedTaskId?: string;
+  taskCategoryId?: string;
   date?: string;
   notes?: string;
 }
@@ -40,6 +43,7 @@ interface DailyEntryModalProps {
   initialDraft?: DailyEntryDraft | null;
   projects: Project[];
   projectCategories?: ProjectCategory[];
+  projectTaskCategories?: ProjectTaskCategory[];
   maintenanceProjects: MaintenanceProject[];
   tasks: Task[];
   meetings: Meeting[];
@@ -56,6 +60,7 @@ export const DailyEntryModal: React.FC<DailyEntryModalProps> = ({
   initialDraft = null,
   projects,
   projectCategories,
+  projectTaskCategories = [],
   maintenanceProjects,
   tasks,
   meetings,
@@ -68,6 +73,8 @@ export const DailyEntryModal: React.FC<DailyEntryModalProps> = ({
   const [title, setTitle] = useState('');
   const [projectSelection, setProjectSelection] = useState('');
   const [maintenanceProjectId, setMaintenanceProjectId] = useState('');
+  const [linkedTaskId, setLinkedTaskId] = useState('');
+  const [taskCategoryId, setTaskCategoryId] = useState('');
   const [status, setStatus] = useState<WorkLogStatus>('doing');
   const [date, setDate] = useState(getTodayISO());
   const [startTime, setStartTime] = useState(getCurrentTimeHHMM());
@@ -97,6 +104,10 @@ export const DailyEntryModal: React.FC<DailyEntryModalProps> = ({
     () => new Map(maintenanceProjects.map((m) => [m.id, m])),
     [maintenanceProjects]
   );
+  const taskCategoryMap = useMemo(
+    () => new Map(projectTaskCategories.map((c) => [c.id, c])),
+    [projectTaskCategories]
+  );
 
   useEffect(() => {
     if (!open) return;
@@ -112,6 +123,13 @@ export const DailyEntryModal: React.FC<DailyEntryModalProps> = ({
         setProjectSelection('');
         setMaintenanceProjectId(sortedMaintenanceProjects[0]?.id ?? '');
       }
+      const linked = editingWorkLog.linkedTaskId
+        ? tasks.find((t) => t.id === editingWorkLog.linkedTaskId)
+        : undefined;
+      setLinkedTaskId(linked?.id ?? editingWorkLog.linkedTaskId ?? '');
+      setTaskCategoryId(
+        editingWorkLog.taskCategoryId ?? linked?.taskCategoryId ?? ''
+      );
       setStatus(editingWorkLog.status);
       setDate(editingWorkLog.date);
       setStartTime(editingWorkLog.startTime ?? getCurrentTimeHHMM());
@@ -125,7 +143,7 @@ export const DailyEntryModal: React.FC<DailyEntryModalProps> = ({
       }
       setNotes(editingWorkLog.notes ?? '');
       setTaskSourceMode('planned');
-      setSelectedTaskKey('');
+      setSelectedTaskKey(linked ? `task:${linked.id}` : '');
       setSelectedSuggestionId(null);
       setError('');
       return;
@@ -141,6 +159,13 @@ export const DailyEntryModal: React.FC<DailyEntryModalProps> = ({
       setProjectSelection('');
       setMaintenanceProjectId(sortedMaintenanceProjects[0]?.id ?? '');
     }
+    const draftLinked = initialDraft?.linkedTaskId
+      ? tasks.find((t) => t.id === initialDraft.linkedTaskId)
+      : undefined;
+    setLinkedTaskId(draftLinked?.id ?? initialDraft?.linkedTaskId ?? '');
+    setTaskCategoryId(
+      initialDraft?.taskCategoryId ?? draftLinked?.taskCategoryId ?? ''
+    );
     setStatus('doing');
     setDate(initialDraft?.date || getTodayISO());
     setStartTime(getCurrentTimeHHMM());
@@ -148,10 +173,10 @@ export const DailyEntryModal: React.FC<DailyEntryModalProps> = ({
     setDurationValue('1');
     setNotes(initialDraft?.notes ?? '');
     setTaskSourceMode('planned');
-    setSelectedTaskKey('');
+    setSelectedTaskKey(draftLinked ? `task:${draftLinked.id}` : '');
     setSelectedSuggestionId(null);
     setError('');
-  }, [open, editingWorkLog, initialDraft, sortedMaintenanceProjects]);
+  }, [open, editingWorkLog, initialDraft, sortedMaintenanceProjects, tasks]);
 
   useBodyScrollLock(open);
 
@@ -169,15 +194,49 @@ export const DailyEntryModal: React.FC<DailyEntryModalProps> = ({
     [date, tasks, meetings, visits, projects, maintenanceProjects, workLogs]
   );
 
-  const activeProjectTasksForPicker = useMemo(
-    () => tasks.filter((t) => t.status !== 'done'),
-    [tasks]
+  const availableTaskCategories = useMemo(() => {
+    if (!projectSelection || projectSelection === MAINTENANCE_OPTION_VALUE) {
+      return [];
+    }
+    return projectTaskCategories.filter((c) => c.projectId === projectSelection);
+  }, [projectTaskCategories, projectSelection]);
+
+  const linkedTaskObj = useMemo(
+    () => (linkedTaskId ? tasks.find((t) => t.id === linkedTaskId) ?? null : null),
+    [tasks, linkedTaskId]
   );
 
-  const completedProjectTasksForPicker = useMemo(
-    () => tasks.filter((t) => t.status === 'done'),
-    [tasks]
-  );
+  const {
+    selectedProjectOpenTasks,
+    selectedProjectDoneTasks,
+    otherOpenTasks,
+    otherDoneTasks,
+  } = useMemo(() => {
+    const hasSelectedRegularProject =
+      Boolean(projectSelection) && projectSelection !== MAINTENANCE_OPTION_VALUE;
+    const spOpen: Task[] = [];
+    const spDone: Task[] = [];
+    const oOpen: Task[] = [];
+    const oDone: Task[] = [];
+
+    for (const t of tasks) {
+      const belongsToSelected =
+        hasSelectedRegularProject && t.projectId === projectSelection;
+      if (belongsToSelected) {
+        if (t.status === 'done') spDone.push(t);
+        else spOpen.push(t);
+      } else {
+        if (t.status === 'done') oDone.push(t);
+        else oOpen.push(t);
+      }
+    }
+    return {
+      selectedProjectOpenTasks: spOpen,
+      selectedProjectDoneTasks: spDone,
+      otherOpenTasks: oOpen,
+      otherDoneTasks: oDone,
+    };
+  }, [tasks, projectSelection]);
 
   if (!open) return null;
 
@@ -193,6 +252,41 @@ export const DailyEntryModal: React.FC<DailyEntryModalProps> = ({
       : 60;
   const { endTime, nextDay } = calculateEndTimeHHMM(startTime, parsedMinutes);
   const isMaintenanceSelected = projectSelection === MAINTENANCE_OPTION_VALUE;
+
+  const validTaskCategoryId =
+    !isMaintenanceSelected &&
+    projectSelection &&
+    taskCategoryId &&
+    availableTaskCategories.some((c) => c.id === taskCategoryId)
+      ? taskCategoryId
+      : '';
+  const selectedTaskCategoryObj = validTaskCategoryId
+    ? taskCategoryMap.get(validTaskCategoryId) ?? null
+    : null;
+  const isCategoryAutoFromTask = Boolean(
+    linkedTaskObj?.taskCategoryId &&
+      validTaskCategoryId &&
+      linkedTaskObj.taskCategoryId === validTaskCategoryId
+  );
+
+  const formatTaskOptionLabel = (t: Task) => {
+    const proj = t.projectId ? projectMap.get(t.projectId) : undefined;
+    const mnt = t.maintenanceProjectId
+      ? maintenanceMap.get(t.maintenanceProjectId)
+      : undefined;
+    const tcat = t.taskCategoryId ? taskCategoryMap.get(t.taskCategoryId) : undefined;
+    const codePart = proj ? proj.code : mnt ? mnt.code : '';
+    const catPart = tcat ? tcat.name : '';
+    const prefix =
+      codePart && catPart
+        ? `[${codePart} · ${catPart}] `
+        : codePart
+          ? `[${codePart}] `
+          : catPart
+            ? `[${catPart}] `
+            : '';
+    return `${prefix}${t.title}`;
+  };
 
   const handleChangeDurationUnit = (nextUnit: 'hours' | 'minutes') => {
     if (nextUnit === durationUnit) return;
@@ -211,15 +305,22 @@ export const DailyEntryModal: React.FC<DailyEntryModalProps> = ({
 
   const handleApplySuggestion = (item: PlannedActivitySuggestion) => {
     setSelectedSuggestionId(item.id);
-    setSelectedTaskKey('');
+    setSelectedTaskKey(item.taskId ? `task:${item.taskId}` : '');
+    setLinkedTaskId(item.taskId ?? '');
     setTitle(item.fillTitle);
     if (item.maintenanceProjectId) {
       setProjectSelection(MAINTENANCE_OPTION_VALUE);
       setMaintenanceProjectId(item.maintenanceProjectId);
+      setTaskCategoryId('');
     } else if (item.projectId) {
       setProjectSelection(item.projectId);
+      setTaskCategoryId(
+        item.taskCategoryId ??
+          (item.projectId === projectSelection ? taskCategoryId : '')
+      );
     } else {
       setProjectSelection('');
+      setTaskCategoryId('');
     }
     if (item.startTime) {
       setStartTime(item.startTime);
@@ -242,21 +343,34 @@ export const DailyEntryModal: React.FC<DailyEntryModalProps> = ({
   const handleSelectTaskFromList = (taskKey: string) => {
     setSelectedTaskKey(taskKey);
     setSelectedSuggestionId(null);
-    if (!taskKey) return;
+    if (!taskKey) {
+      setLinkedTaskId('');
+      return;
+    }
 
     const id = taskKey.startsWith('task:')
       ? taskKey.slice('task:'.length)
       : taskKey;
     const found = tasks.find((t) => t.id === id);
-    if (!found) return;
+    if (!found) {
+      setLinkedTaskId('');
+      return;
+    }
+    setLinkedTaskId(found.id);
     setTitle(found.title);
     if (found.maintenanceProjectId) {
       setProjectSelection(MAINTENANCE_OPTION_VALUE);
       setMaintenanceProjectId(found.maintenanceProjectId);
+      setTaskCategoryId('');
     } else if (found.projectId) {
       setProjectSelection(found.projectId);
+      setTaskCategoryId(
+        found.taskCategoryId ??
+          (found.projectId === projectSelection ? taskCategoryId : '')
+      );
     } else {
       setProjectSelection('');
+      setTaskCategoryId('');
     }
     if (found.notes) setNotes(found.notes);
     setError('');
@@ -292,6 +406,8 @@ export const DailyEntryModal: React.FC<DailyEntryModalProps> = ({
       title: title.trim(),
       projectId: !isMaintenanceSelected && projectSelection ? projectSelection : undefined,
       maintenanceProjectId: isMaintenanceSelected ? maintenanceProjectId : undefined,
+      linkedTaskId: linkedTaskId || undefined,
+      taskCategoryId: validTaskCategoryId || undefined,
       status,
       date,
       startTime: startTime || undefined,
@@ -357,6 +473,26 @@ export const DailyEntryModal: React.FC<DailyEntryModalProps> = ({
                     if (val === MAINTENANCE_OPTION_VALUE && !maintenanceProjectId) {
                       setMaintenanceProjectId(sortedMaintenanceProjects[0]?.id ?? '');
                     }
+                    if (
+                      taskCategoryId &&
+                      !projectTaskCategories.some(
+                        (c) => c.id === taskCategoryId && c.projectId === val
+                      )
+                    ) {
+                      setTaskCategoryId('');
+                    }
+                    if (linkedTaskId) {
+                      const lt = tasks.find((t) => t.id === linkedTaskId);
+                      const matchesNewProject =
+                        lt &&
+                        (val === MAINTENANCE_OPTION_VALUE
+                          ? Boolean(lt.maintenanceProjectId)
+                          : lt.projectId === val);
+                      if (!matchesNewProject) {
+                        setLinkedTaskId('');
+                        setSelectedTaskKey('');
+                      }
+                    }
                   }}
                   className="mt-1.5 w-full rounded-md border border-slate-200 bg-white px-3 py-2 text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
                 >
@@ -374,6 +510,57 @@ export const DailyEntryModal: React.FC<DailyEntryModalProps> = ({
                 </select>
               </label>
             </div>
+
+            {projectSelection && !isMaintenanceSelected && (
+              <div className="block text-xs font-medium text-slate-700">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label htmlFor="daily-entry-task-category">
+                    Task Category (Optional)
+                  </label>
+                  {isCategoryAutoFromTask && (
+                    <span className="text-[11px] font-medium text-blue-600">
+                      Auto-selected from task
+                    </span>
+                  )}
+                  {!isCategoryAutoFromTask &&
+                    linkedTaskObj &&
+                    !linkedTaskObj.taskCategoryId &&
+                    availableTaskCategories.length > 0 && (
+                      <span className="text-[11px] font-normal text-slate-500">
+                        Task has no category — pick from project categories
+                      </span>
+                    )}
+                </div>
+                {availableTaskCategories.length === 0 ? (
+                  <div className="mt-1.5 rounded-md border border-dashed border-slate-200 bg-slate-50 px-3 py-2 text-[11px] font-normal text-slate-500">
+                    No task categories set for this project yet. Configure them in Project → Task.
+                  </div>
+                ) : (
+                  <div className="mt-1.5 flex items-center gap-2">
+                    <span
+                      className="h-3 w-3 shrink-0 rounded-xs border border-slate-200"
+                      style={{
+                        backgroundColor: selectedTaskCategoryObj?.color ?? '#cbd5e1',
+                      }}
+                      aria-hidden="true"
+                    />
+                    <select
+                      id="daily-entry-task-category"
+                      value={validTaskCategoryId}
+                      onChange={(e) => setTaskCategoryId(e.target.value)}
+                      className="w-full rounded-md border border-slate-200 bg-white px-3 py-2 text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
+                    >
+                      <option value="">Uncategorized</option>
+                      {availableTaskCategories.map((cat) => (
+                        <option key={cat.id} value={cat.id}>
+                          {cat.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+              </div>
+            )}
 
             {isMaintenanceSelected && (
               <div className="rounded-lg border border-amber-200 bg-amber-50/50 p-3 space-y-2">
@@ -520,46 +707,83 @@ export const DailyEntryModal: React.FC<DailyEntryModalProps> = ({
                   </div>
                 )
               ) : (
-                <select
+                  <select
                   value={selectedTaskKey}
                   onChange={(e) => handleSelectTaskFromList(e.target.value)}
                   aria-label="Choose from Task List"
                   className="w-full rounded-md border border-slate-200 bg-white px-3 py-2 text-xs text-slate-900 focus:border-blue-600 focus:outline-none"
                 >
                   <option value="">-- Select a Project Task --</option>
-                  {activeProjectTasksForPicker.length > 0 && (
-                    <optgroup label="Open Project Tasks">
-                      {activeProjectTasksForPicker.map((t) => {
-                        const proj = t.projectId ? projectMap.get(t.projectId) : undefined;
-                        const mnt = t.maintenanceProjectId
-                          ? maintenanceMap.get(t.maintenanceProjectId)
-                          : undefined;
-                        const prefix = proj ? `[${proj.code}] ` : mnt ? `[${mnt.code}] ` : '';
-                        return (
-                          <option key={`task:${t.id}`} value={`task:${t.id}`}>
-                            {prefix}{t.title}
-                          </option>
-                        );
-                      })}
+                  {selectedProjectOpenTasks.length > 0 && (
+                    <optgroup label="Selected Project · Open Tasks">
+                      {selectedProjectOpenTasks.map((t) => (
+                        <option key={`task:${t.id}`} value={`task:${t.id}`}>
+                          {formatTaskOptionLabel(t)}
+                        </option>
+                      ))}
                     </optgroup>
                   )}
-                  {completedProjectTasksForPicker.length > 0 && (
-                    <optgroup label="Completed Project Tasks">
-                      {completedProjectTasksForPicker.map((t) => {
-                        const proj = t.projectId ? projectMap.get(t.projectId) : undefined;
-                        const mnt = t.maintenanceProjectId
-                          ? maintenanceMap.get(t.maintenanceProjectId)
-                          : undefined;
-                        const prefix = proj ? `[${proj.code}] ` : mnt ? `[${mnt.code}] ` : '';
-                        return (
-                          <option key={`task:${t.id}`} value={`task:${t.id}`}>
-                            {prefix}{t.title}
-                          </option>
-                        );
-                      })}
+                  {selectedProjectDoneTasks.length > 0 && (
+                    <optgroup label="Selected Project · Completed Tasks">
+                      {selectedProjectDoneTasks.map((t) => (
+                        <option key={`task:${t.id}`} value={`task:${t.id}`}>
+                          {formatTaskOptionLabel(t)}
+                        </option>
+                      ))}
+                    </optgroup>
+                  )}
+                  {otherOpenTasks.length > 0 && (
+                    <optgroup
+                      label={
+                        selectedProjectOpenTasks.length > 0 ||
+                        selectedProjectDoneTasks.length > 0
+                          ? 'Other Projects · Open Tasks'
+                          : 'Open Project Tasks'
+                      }
+                    >
+                      {otherOpenTasks.map((t) => (
+                        <option key={`task:${t.id}`} value={`task:${t.id}`}>
+                          {formatTaskOptionLabel(t)}
+                        </option>
+                      ))}
+                    </optgroup>
+                  )}
+                  {otherDoneTasks.length > 0 && (
+                    <optgroup
+                      label={
+                        selectedProjectOpenTasks.length > 0 ||
+                        selectedProjectDoneTasks.length > 0
+                          ? 'Other Projects · Completed Tasks'
+                          : 'Completed Project Tasks'
+                      }
+                    >
+                      {otherDoneTasks.map((t) => (
+                        <option key={`task:${t.id}`} value={`task:${t.id}`}>
+                          {formatTaskOptionLabel(t)}
+                        </option>
+                      ))}
                     </optgroup>
                   )}
                 </select>
+              )}
+
+              {linkedTaskObj && (
+                <div className="flex items-center justify-between gap-2 rounded-md border border-blue-200 bg-blue-50/70 px-2.5 py-1.5 text-[11px] text-blue-900">
+                  <span className="truncate">
+                    Linked task:{' '}
+                    <span className="font-semibold">{linkedTaskObj.title}</span>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setLinkedTaskId('');
+                      setSelectedTaskKey('');
+                    }}
+                    className="shrink-0 font-semibold text-blue-700 hover:text-blue-900"
+                  >
+                    Unlink
+                  </button>
+                </div>
               )}
             </div>
 
@@ -571,7 +795,6 @@ export const DailyEntryModal: React.FC<DailyEntryModalProps> = ({
                 onChange={(e) => {
                   setTitle(e.target.value);
                   if (selectedSuggestionId) setSelectedSuggestionId(null);
-                  if (selectedTaskKey) setSelectedTaskKey('');
                 }}
                 placeholder="What are you doing now or finished today?"
                 className="mt-1.5 w-full rounded-md border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"

@@ -280,7 +280,7 @@ export const ExpenseModal: React.FC<ExpenseModalProps> = ({
                 onChange={(e) => setBudgetAllocationId(e.target.value)}
                 className="mt-1.5 w-full rounded-md border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
               >
-                <option value="">Auto (from category)</option>
+                <option value="">Unallocation</option>
                 {selectedProjectAllocations.length > 0 && (
                   <optgroup label="Custom Allocations">
                     {selectedProjectAllocations.map((alloc) => {
@@ -324,6 +324,13 @@ export const ExpenseModal: React.FC<ExpenseModalProps> = ({
               </select>
             </label>
           </div>
+
+          {!budgetAllocationId && (
+            <p className="text-[11px] text-slate-500">
+              Not assigned to a specific budget bucket — this expense will be logged under{' '}
+              <span className="font-medium text-slate-700">Unallocation</span>.
+            </p>
+          )}
 
           <label className="block text-xs font-medium text-slate-700">
             Notes

@@ -331,6 +331,7 @@ export function createInitialWorkspaceState(): WorkspaceState {
     {
       id: 'exp_4',
       projectId: 'proj_fl_fintech',
+      budgetAllocationId: '__labour__',
       title: 'Freelance QA & Accessibility Audit',
       category: 'contractor',
       amount: 6800000,
@@ -341,6 +342,7 @@ export function createInitialWorkspaceState(): WorkspaceState {
     {
       id: 'exp_5',
       projectId: 'proj_fl_brand',
+      budgetAllocationId: '__other__',
       title: 'Studio Domain & SSL Provisioning',
       category: 'operations',
       amount: 1450000,
@@ -351,6 +353,7 @@ export function createInitialWorkspaceState(): WorkspaceState {
     {
       id: 'exp_visit_1',
       projectId: 'proj_fl_fintech',
+      budgetAllocationId: '__transport__',
       title: 'Customer Visit: Kestrel Advisory HQ (Car)',
       category: 'travel',
       amount: 225000,
@@ -362,6 +365,7 @@ export function createInitialWorkspaceState(): WorkspaceState {
     {
       id: 'exp_visit_2',
       projectId: 'proj_fl_brand',
+      budgetAllocationId: '__transport__',
       title: 'Customer Visit: Northwind Studio (Motorcycle)',
       category: 'travel',
       amount: 45000,
@@ -426,6 +430,8 @@ export function createInitialWorkspaceState(): WorkspaceState {
     {
       id: 'log_1',
       projectId: 'proj_ft_platform',
+      linkedTaskId: 'task_1',
+      taskCategoryId: 'tcat_ft_impl',
       title: 'Debugged invoice retry race condition in staging',
       status: 'done',
       date: today,
@@ -438,6 +444,8 @@ export function createInitialWorkspaceState(): WorkspaceState {
     {
       id: 'log_2',
       projectId: 'proj_fl_fintech',
+      linkedTaskId: 'task_3',
+      taskCategoryId: 'tcat_fl_impl',
       title: 'Refining portfolio breakdown table & CSV export',
       status: 'doing',
       date: today,

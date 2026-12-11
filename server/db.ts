@@ -292,6 +292,8 @@ export interface DbWorkLog {
   id: string;
   projectId?: string;
   maintenanceProjectId?: string;
+  linkedTaskId?: string;
+  taskCategoryId?: string;
   title: string;
   status: 'doing' | 'done';
   date: string;
@@ -597,6 +599,8 @@ const EXPECTED_TABLE_COLUMNS: Record<string, ColumnSpec[]> = {
     { name: 'id', definition: 'TEXT' },
     { name: 'project_id', definition: 'TEXT' },
     { name: 'maintenance_project_id', definition: 'TEXT' },
+    { name: 'linked_task_id', definition: 'TEXT' },
+    { name: 'task_category_id', definition: 'TEXT' },
     { name: 'title', definition: "TEXT NOT NULL DEFAULT ''" },
     { name: 'status', definition: "TEXT NOT NULL DEFAULT 'doing'" },
     { name: 'date', definition: "TEXT NOT NULL DEFAULT ''" },
@@ -841,6 +845,8 @@ function createBaseSchemaTables(database: Database.Database): void {
       id TEXT PRIMARY KEY,
       project_id TEXT REFERENCES projects(id) ON DELETE SET NULL,
       maintenance_project_id TEXT REFERENCES maintenance_projects(id) ON DELETE SET NULL,
+      linked_task_id TEXT REFERENCES tasks(id) ON DELETE SET NULL,
+      task_category_id TEXT REFERENCES project_task_categories(id) ON DELETE SET NULL,
       title TEXT NOT NULL,
       status TEXT NOT NULL,
       date TEXT NOT NULL,
@@ -1338,6 +1344,30 @@ const MIGRATIONS: MigrationSpec[] = [
       }
       database.exec(`
         CREATE INDEX IF NOT EXISTS idx_expenses_budget_allocation ON expenses (budget_allocation_id);
+      `);
+    },
+  },
+  {
+    version: 13,
+    name: '013_work_log_task_and_category',
+    up: (database) => {
+      const workLogCols = database
+        .prepare('PRAGMA table_info("work_logs")')
+        .all() as Array<{ name: string }>;
+      const workLogColNames = new Set(workLogCols.map((c) => c.name));
+      if (!workLogColNames.has('linked_task_id')) {
+        database.exec(
+          'ALTER TABLE "work_logs" ADD COLUMN "linked_task_id" TEXT REFERENCES tasks(id) ON DELETE SET NULL'
+        );
+      }
+      if (!workLogColNames.has('task_category_id')) {
+        database.exec(
+          'ALTER TABLE "work_logs" ADD COLUMN "task_category_id" TEXT REFERENCES project_task_categories(id) ON DELETE SET NULL'
+        );
+      }
+      database.exec(`
+        CREATE INDEX IF NOT EXISTS idx_work_logs_linked_task ON work_logs (linked_task_id);
+        CREATE INDEX IF NOT EXISTS idx_work_logs_task_category ON work_logs (task_category_id);
       `);
     },
   },
@@ -2410,13 +2440,15 @@ export function readWorkspaceFromDb(): DbWorkspaceState {
 
   const workLogRows = db
     .prepare(
-      `SELECT id, project_id, maintenance_project_id, title, status, date, start_time, end_time, duration_minutes, notes, created_at
+      `SELECT id, project_id, maintenance_project_id, linked_task_id, task_category_id, title, status, date, start_time, end_time, duration_minutes, notes, created_at
        FROM work_logs ORDER BY sort_order ASC, created_at ASC`
     )
     .all() as Array<{
     id: string;
     project_id: string | null;
     maintenance_project_id: string | null;
+    linked_task_id: string | null;
+    task_category_id: string | null;
     title: string;
     status: string;
     date: string;
@@ -2686,6 +2718,8 @@ export function readWorkspaceFromDb(): DbWorkspaceState {
       id: r.id,
       ...(r.project_id ? { projectId: r.project_id } : {}),
       ...(r.maintenance_project_id ? { maintenanceProjectId: r.maintenance_project_id } : {}),
+      ...(r.linked_task_id ? { linkedTaskId: r.linked_task_id } : {}),
+      ...(r.task_category_id ? { taskCategoryId: r.task_category_id } : {}),
       title: r.title,
       status: r.status === 'done' ? 'done' : 'doing',
       date: r.date,
@@ -3191,6 +3225,20 @@ export function sanitizeWorkspacePayload(raw: unknown): DbWorkspaceState {
       !projectId && rawMaintenanceId && seenMaintenanceIds.has(rawMaintenanceId)
         ? rawMaintenanceId
         : undefined;
+    const rawLinkedTaskId =
+      typeof l.linkedTaskId === 'string' ? l.linkedTaskId.trim() : '';
+    const linkedTaskId =
+      rawLinkedTaskId && seenTaskIds.has(rawLinkedTaskId)
+        ? rawLinkedTaskId
+        : undefined;
+    const rawTaskCategoryId =
+      typeof l.taskCategoryId === 'string' ? l.taskCategoryId.trim() : '';
+    const taskCategoryId =
+      projectId &&
+      rawTaskCategoryId &&
+      seenProjectTaskCategoryProjectMap.get(rawTaskCategoryId) === projectId
+        ? rawTaskCategoryId
+        : undefined;
     const rawStart = typeof l.startTime === 'string' ? l.startTime.trim() : '';
     const startTime = timePattern.test(rawStart) ? rawStart : undefined;
     const rawEnd = typeof l.endTime === 'string' ? l.endTime.trim() : '';
@@ -3199,6 +3247,8 @@ export function sanitizeWorkspacePayload(raw: unknown): DbWorkspaceState {
       id,
       ...(projectId ? { projectId } : {}),
       ...(maintenanceProjectId ? { maintenanceProjectId } : {}),
+      ...(linkedTaskId ? { linkedTaskId } : {}),
+      ...(taskCategoryId ? { taskCategoryId } : {}),
       title: str(l.title, 'Daily entry', 240),
       status: l.status === 'done' ? 'done' : 'doing',
       date: str(l.date, nowISO.slice(0, 10), 20),
@@ -3577,8 +3627,8 @@ const writeWorkspaceTransaction = db.transaction((state: DbWorkspaceState) => {
 
   const insertWorkLog = db.prepare(`
     INSERT INTO work_logs
-    (id, project_id, maintenance_project_id, title, status, date, start_time, end_time, duration_minutes, notes, created_at, sort_order)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    (id, project_id, maintenance_project_id, linked_task_id, task_category_id, title, status, date, start_time, end_time, duration_minutes, notes, created_at, sort_order)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
 
   state.workLogs.forEach((l, idx) => {
@@ -3586,6 +3636,8 @@ const writeWorkspaceTransaction = db.transaction((state: DbWorkspaceState) => {
       l.id,
       l.projectId ?? null,
       l.maintenanceProjectId ?? null,
+      l.linkedTaskId ?? null,
+      l.taskCategoryId ?? null,
       l.title,
       l.status,
       l.date,

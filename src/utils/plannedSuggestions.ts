@@ -18,6 +18,8 @@ export interface PlannedActivitySuggestion {
   fillTitle: string;
   projectId?: string;
   maintenanceProjectId?: string;
+  taskId?: string;
+  taskCategoryId?: string;
   projectLabel: string;
   timeRange?: string;
   startTime?: string;
@@ -142,6 +144,8 @@ export function getPlannedActivitiesForDate(params: {
       fillTitle: t.title,
       projectId: t.projectId || undefined,
       maintenanceProjectId: t.maintenanceProjectId,
+      taskId: t.id,
+      taskCategoryId: t.taskCategoryId,
       projectLabel: resolveProjectLabel(t.projectId, t.maintenanceProjectId),
       notes: t.notes,
       isTaskDone: t.status === 'done',
@@ -167,6 +171,8 @@ export function getPlannedActivitiesForDate(params: {
       fillTitle: t.title,
       projectId: t.projectId || undefined,
       maintenanceProjectId: t.maintenanceProjectId,
+      taskId: t.id,
+      taskCategoryId: t.taskCategoryId,
       projectLabel: resolveProjectLabel(t.projectId, t.maintenanceProjectId),
       notes: t.notes,
       alreadyLogged: loggedTitles.has(t.title.trim().toLowerCase()),
