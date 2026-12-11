@@ -6,6 +6,7 @@ import {
   Meeting,
   NotificationSettings,
   Project,
+  ProjectBudgetAllocation,
   ProjectCategory,
   ProjectTaskCategory,
   Task,
@@ -17,6 +18,7 @@ import { addDaysISO, getTodayISO } from '../utils/format';
 export interface WorkspaceState {
   projectCategories: ProjectCategory[];
   projectTaskCategories: ProjectTaskCategory[];
+  projectBudgetAllocations: ProjectBudgetAllocation[];
   taskCategoryTemplates: TaskCategoryTemplate[];
   projects: Project[];
   maintenanceProjects: MaintenanceProject[];
@@ -122,6 +124,25 @@ export function createInitialWorkspaceState(): WorkspaceState {
       projectId: 'proj_fl_fintech',
       name: 'Client UAT & Sign-off',
       color: '#e11d48',
+      createdAt: nowISO,
+    },
+  ];
+
+  const projectBudgetAllocations: ProjectBudgetAllocation[] = [
+    {
+      id: 'balloc_ft_cloud',
+      projectId: 'proj_ft_platform',
+      name: 'Cloud & Testing Infra',
+      allocatedAmount: 5500000,
+      color: '#2563eb',
+      createdAt: nowISO,
+    },
+    {
+      id: 'balloc_fl_lic',
+      projectId: 'proj_fl_fintech',
+      name: 'Software & Design Licenses',
+      allocatedAmount: 3000000,
+      color: '#059669',
       createdAt: nowISO,
     },
   ];
@@ -278,6 +299,7 @@ export function createInitialWorkspaceState(): WorkspaceState {
     {
       id: 'exp_1',
       projectId: 'proj_ft_platform',
+      budgetAllocationId: 'balloc_ft_cloud',
       title: 'Staging Load-Testing Cluster',
       category: 'software',
       amount: 4200000,
@@ -298,6 +320,7 @@ export function createInitialWorkspaceState(): WorkspaceState {
     {
       id: 'exp_3',
       projectId: 'proj_fl_fintech',
+      budgetAllocationId: 'balloc_fl_lic',
       title: 'UI Icon & Financial Charting License',
       category: 'software',
       amount: 3400000,
@@ -465,6 +488,7 @@ export function createInitialWorkspaceState(): WorkspaceState {
   return {
     projectCategories,
     projectTaskCategories,
+    projectBudgetAllocations,
     taskCategoryTemplates,
     projects,
     maintenanceProjects,
@@ -529,6 +553,9 @@ export function loadLegacyLocalWorkspace(): WorkspaceState | null {
       projectTaskCategories: Array.isArray(parsed.projectTaskCategories)
         ? parsed.projectTaskCategories
         : fallback.projectTaskCategories,
+      projectBudgetAllocations: Array.isArray(parsed.projectBudgetAllocations)
+        ? parsed.projectBudgetAllocations
+        : fallback.projectBudgetAllocations,
       taskCategoryTemplates: Array.isArray(parsed.taskCategoryTemplates)
         ? parsed.taskCategoryTemplates
         : fallback.taskCategoryTemplates,

@@ -20,6 +20,7 @@ import {
   OutlookCalendarEvent,
   OutlookUser,
   Project,
+  ProjectBudgetAllocation,
   ProjectCategory,
   ProjectDetailSection,
   ProjectTaskCategory,
@@ -216,6 +217,9 @@ export default function App() {
   const [expenseDefaultProjectId, setExpenseDefaultProjectId] = useState<
     string | undefined
   >(undefined);
+  const [expenseDefaultAllocationId, setExpenseDefaultAllocationId] = useState<
+    string | undefined
+  >(undefined);
 
   const [dailyEntryModalOpen, setDailyEntryModalOpen] = useState(false);
   const [dailyEntryDraft, setDailyEntryDraft] = useState<DailyEntryDraft | null>(null);
@@ -384,6 +388,11 @@ export default function App() {
               : [],
             projectTaskCategories: Array.isArray(res.workspace.projectTaskCategories)
               ? res.workspace.projectTaskCategories
+              : [],
+            projectBudgetAllocations: Array.isArray(
+              res.workspace.projectBudgetAllocations
+            )
+              ? res.workspace.projectBudgetAllocations
               : [],
             taskCategoryTemplates: Array.isArray(res.workspace.taskCategoryTemplates)
               ? res.workspace.taskCategoryTemplates
@@ -851,6 +860,9 @@ export default function App() {
           projects: prev.projects.filter((p) => p.id !== project.id),
           projectTaskCategories: prev.projectTaskCategories.filter(
             (c) => c.projectId !== project.id
+          ),
+          projectBudgetAllocations: prev.projectBudgetAllocations.filter(
+            (b) => b.projectId !== project.id
           ),
           tasks: prev.tasks.filter((t) => t.projectId !== project.id),
           expenses: prev.expenses.filter((e) => e.projectId !== project.id),
@@ -2304,6 +2316,127 @@ export default function App() {
     });
   };
 
+  const handleUpdateExpenseAllocation = (
+    expense: Expense,
+    budgetAllocationId: string | undefined
+  ) => {
+    setWorkspace((prev) => ({
+      ...prev,
+      expenses: prev.expenses.map((e) =>
+        e.id === expense.id ? { ...e, budgetAllocationId } : e
+      ),
+    }));
+    notifySuccess('Expense allocation updated', expense.title);
+  };
+
+  const handleAddProjectBudgetAllocation = (
+    projectId: string,
+    data: { name: string; allocatedAmount: number; color: string }
+  ) => {
+    const cleanName = data.name.trim();
+    if (!cleanName) return;
+    const duplicate = workspace.projectBudgetAllocations.some(
+      (b) =>
+        b.projectId === projectId &&
+        b.name.trim().toLowerCase() === cleanName.toLowerCase()
+    );
+    if (duplicate) {
+      notifyError(
+        'Duplicate budget allocation',
+        `"${cleanName}" already exists in this project.`
+      );
+      return;
+    }
+    const newAlloc: ProjectBudgetAllocation = {
+      id: createId('balloc'),
+      projectId,
+      name: cleanName,
+      allocatedAmount: Math.max(0, Number(data.allocatedAmount) || 0),
+      color: data.color || '#2563eb',
+      createdAt: new Date().toISOString(),
+    };
+    setWorkspace((prev) => ({
+      ...prev,
+      projectBudgetAllocations: [...prev.projectBudgetAllocations, newAlloc],
+    }));
+    notifySuccess(
+      'Budget allocation added',
+      `${newAlloc.name} (${formatCurrency(newAlloc.allocatedAmount)})`
+    );
+  };
+
+  const handleUpdateProjectBudgetAllocation = (
+    id: string,
+    data: { name: string; allocatedAmount: number; color: string }
+  ) => {
+    const cleanName = data.name.trim();
+    if (!cleanName) return;
+    const target = workspace.projectBudgetAllocations.find((b) => b.id === id);
+    if (!target) return;
+    const duplicate = workspace.projectBudgetAllocations.some(
+      (b) =>
+        b.id !== id &&
+        b.projectId === target.projectId &&
+        b.name.trim().toLowerCase() === cleanName.toLowerCase()
+    );
+    if (duplicate) {
+      notifyError(
+        'Duplicate budget allocation',
+        `"${cleanName}" already exists in this project.`
+      );
+      return;
+    }
+    const nextAmount = Math.max(0, Number(data.allocatedAmount) || 0);
+    setWorkspace((prev) => ({
+      ...prev,
+      projectBudgetAllocations: prev.projectBudgetAllocations.map((b) =>
+        b.id === id
+          ? {
+              ...b,
+              name: cleanName,
+              allocatedAmount: nextAmount,
+              color: data.color || b.color,
+            }
+          : b
+      ),
+    }));
+    notifySuccess(
+      'Budget allocation updated',
+      `${cleanName} (${formatCurrency(nextAmount)})`
+    );
+  };
+
+  const handleDeleteProjectBudgetAllocation = (
+    alloc: ProjectBudgetAllocation
+  ) => {
+    const linkedExpenses = workspace.expenses.filter(
+      (e) => e.budgetAllocationId === alloc.id
+    ).length;
+    setDeleteConfirmRequest({
+      title: 'Delete Budget Allocation?',
+      itemName: alloc.name,
+      description:
+        linkedExpenses > 0
+          ? `${linkedExpenses} expense${linkedExpenses === 1 ? '' : 's'} assigned to "${alloc.name}" will revert to Auto (from category) attribution.`
+          : 'This will remove the custom budget allocation from this project.',
+      confirmLabel: 'Delete Allocation',
+      onConfirm: () => {
+        setWorkspace((prev) => ({
+          ...prev,
+          projectBudgetAllocations: prev.projectBudgetAllocations.filter(
+            (b) => b.id !== alloc.id
+          ),
+          expenses: prev.expenses.map((e) =>
+            e.budgetAllocationId === alloc.id
+              ? { ...e, budgetAllocationId: undefined }
+              : e
+          ),
+        }));
+        notifySuccess('Budget allocation deleted', alloc.name);
+      },
+    });
+  };
+
   // Customer Visits & Auto-Synced Travel Expenses + Google & Outlook Calendar
   const syncCreateVisitToGoogle = async (visit: CustomerVisit) => {
     if (!workspace.settings.externalCalendarSyncEnabled) return;
@@ -3577,9 +3710,10 @@ export default function App() {
     setTaskModalOpen(true);
   };
 
-  const openNewExpense = (projectId?: string) => {
+  const openNewExpense = (projectId?: string, budgetAllocationId?: string) => {
     if (isReadOnly) return;
     setExpenseDefaultProjectId(projectId);
+    setExpenseDefaultAllocationId(budgetAllocationId);
     setExpenseModalOpen(true);
   };
 
@@ -3824,6 +3958,7 @@ export default function App() {
               projects={workspace.projects}
               projectCategories={workspace.projectCategories}
               projectTaskCategories={workspace.projectTaskCategories}
+              projectBudgetAllocations={workspace.projectBudgetAllocations}
               taskCategoryTemplates={workspace.taskCategoryTemplates}
               tasks={workspace.tasks}
               expenses={workspace.expenses}
@@ -3886,7 +4021,19 @@ export default function App() {
               }
               externalCalendarSyncEnabled={externalSyncEnabled}
               onSyncTaskCalendar={handleSyncDashboardTask}
-              onOpenNewExpense={(pid) => openNewExpense(pid)}
+              onOpenNewExpense={(pid, allocId) => openNewExpense(pid, allocId)}
+              onUpdateExpenseAllocation={(expense, allocId) => {
+                if (!isReadOnly) handleUpdateExpenseAllocation(expense, allocId);
+              }}
+              onAddProjectBudgetAllocation={(pid, data) => {
+                if (!isReadOnly) handleAddProjectBudgetAllocation(pid, data);
+              }}
+              onUpdateProjectBudgetAllocation={(id, data) => {
+                if (!isReadOnly) handleUpdateProjectBudgetAllocation(id, data);
+              }}
+              onDeleteProjectBudgetAllocation={(alloc) => {
+                if (!isReadOnly) handleDeleteProjectBudgetAllocation(alloc);
+              }}
               onDeleteExpense={(id) => {
                 if (!isReadOnly) handleDeleteExpense(id);
               }}
@@ -4038,6 +4185,7 @@ export default function App() {
             <BudgetsView
               projects={workspace.projects}
               projectCategories={workspace.projectCategories}
+              projectBudgetAllocations={workspace.projectBudgetAllocations}
               expenses={workspace.expenses}
               budgetWarningPercent={workspace.settings.budgetWarningPercent}
               onOpenNewExpense={openNewExpense}
@@ -4205,9 +4353,15 @@ export default function App() {
         open={expenseModalOpen}
         projects={workspace.projects}
         projectCategories={workspace.projectCategories}
+        projectBudgetAllocations={workspace.projectBudgetAllocations}
+        expenses={workspace.expenses}
         defaultProjectId={expenseDefaultProjectId}
+        defaultBudgetAllocationId={expenseDefaultAllocationId}
         defaultAmount={workspace.settings.defaultExpenseAmount}
-        onClose={() => setExpenseModalOpen(false)}
+        onClose={() => {
+          setExpenseModalOpen(false);
+          setExpenseDefaultAllocationId(undefined);
+        }}
         onSave={handleSaveExpense}
       />
 

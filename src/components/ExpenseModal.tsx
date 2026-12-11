@@ -1,7 +1,18 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { X } from 'lucide-react';
-import { Expense, ExpenseCategory, Project, ProjectCategory } from '../types';
-import { getTodayISO, groupProjectsByCategory } from '../utils/format';
+import {
+  Expense,
+  ExpenseCategory,
+  Project,
+  ProjectBudgetAllocation,
+  ProjectCategory,
+} from '../types';
+import {
+  formatCurrency,
+  getProjectBudgetBreakdown,
+  getTodayISO,
+  groupProjectsByCategory,
+} from '../utils/format';
 import { useBodyScrollLock } from '../utils/useBodyScrollLock';
 import { FormattedNumberInput } from './FormattedNumberInput';
 
@@ -9,7 +20,10 @@ interface ExpenseModalProps {
   open: boolean;
   projects: Project[];
   projectCategories?: ProjectCategory[];
+  projectBudgetAllocations?: ProjectBudgetAllocation[];
+  expenses?: Expense[];
   defaultProjectId?: string;
+  defaultBudgetAllocationId?: string;
   defaultAmount?: number;
   onClose: () => void;
   onSave: (data: Omit<Expense, 'id' | 'createdAt'>) => void;
@@ -26,11 +40,20 @@ const CATEGORIES: Array<{ value: ExpenseCategory; label: string }> = [
   { value: 'other', label: 'Other' },
 ];
 
+const BUILTIN_ALLOCATION_KEYS = new Set([
+  '__transport__',
+  '__labour__',
+  '__other__',
+]);
+
 export const ExpenseModal: React.FC<ExpenseModalProps> = ({
   open,
   projects,
   projectCategories,
+  projectBudgetAllocations = [],
+  expenses = [],
   defaultProjectId,
+  defaultBudgetAllocationId,
   defaultAmount = 0,
   onClose,
   onSave,
@@ -38,6 +61,7 @@ export const ExpenseModal: React.FC<ExpenseModalProps> = ({
   const [projectId, setProjectId] = useState('');
   const [title, setTitle] = useState('');
   const [category, setCategory] = useState<ExpenseCategory>('software');
+  const [budgetAllocationId, setBudgetAllocationId] = useState('');
   const [amount, setAmount] = useState<number | ''>(
     defaultAmount > 0 ? defaultAmount : ''
   );
@@ -50,20 +74,71 @@ export const ExpenseModal: React.FC<ExpenseModalProps> = ({
     [projects, projectCategories]
   );
 
+  const selectedProject = useMemo(
+    () => projects.find((p) => p.id === projectId) ?? null,
+    [projects, projectId]
+  );
+
+  const selectedProjectAllocations = useMemo(
+    () => projectBudgetAllocations.filter((a) => a.projectId === projectId),
+    [projectBudgetAllocations, projectId]
+  );
+
+  const selectedProjectBreakdown = useMemo(() => {
+    if (!selectedProject) return null;
+    return getProjectBudgetBreakdown(
+      selectedProject,
+      expenses,
+      projectBudgetAllocations
+    );
+  }, [selectedProject, expenses, projectBudgetAllocations]);
+
   useBodyScrollLock(open);
 
   useEffect(() => {
     if (!open) return;
-    setProjectId(defaultProjectId || groupedProjects[0]?.projects[0]?.id || '');
+    const initialProjectId =
+      defaultProjectId || groupedProjects[0]?.projects[0]?.id || '';
+    setProjectId(initialProjectId);
     setTitle('');
     setCategory('software');
+    if (defaultBudgetAllocationId) {
+      const isBuiltin = BUILTIN_ALLOCATION_KEYS.has(defaultBudgetAllocationId);
+      const isCustomValid = projectBudgetAllocations.some(
+        (a) =>
+          a.id === defaultBudgetAllocationId && a.projectId === initialProjectId
+      );
+      setBudgetAllocationId(isBuiltin || isCustomValid ? defaultBudgetAllocationId : '');
+    } else {
+      setBudgetAllocationId('');
+    }
     setAmount(defaultAmount > 0 ? defaultAmount : '');
     setDate(getTodayISO());
     setNotes('');
     setError('');
-  }, [open, defaultProjectId, defaultAmount, groupedProjects]);
+  }, [
+    open,
+    defaultProjectId,
+    defaultBudgetAllocationId,
+    defaultAmount,
+    groupedProjects,
+    projectBudgetAllocations,
+  ]);
 
   if (!open) return null;
+
+  const handleProjectChange = (nextProjectId: string) => {
+    setProjectId(nextProjectId);
+    if (
+      budgetAllocationId &&
+      !BUILTIN_ALLOCATION_KEYS.has(budgetAllocationId) &&
+      !projectBudgetAllocations.some(
+        (a) => a.id === budgetAllocationId && a.projectId === nextProjectId
+      )
+    ) {
+      setBudgetAllocationId('');
+    }
+  };
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -85,6 +160,7 @@ export const ExpenseModal: React.FC<ExpenseModalProps> = ({
       projectId,
       title: title.trim(),
       category,
+      budgetAllocationId: budgetAllocationId || undefined,
       amount: parsedAmount,
       date,
       notes: notes.trim(),
@@ -126,7 +202,7 @@ export const ExpenseModal: React.FC<ExpenseModalProps> = ({
             Project
             <select
               value={projectId}
-              onChange={(e) => setProjectId(e.target.value)}
+              onChange={(e) => handleProjectChange(e.target.value)}
               className="mt-1.5 w-full rounded-md border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
               required
             >
@@ -181,20 +257,73 @@ export const ExpenseModal: React.FC<ExpenseModalProps> = ({
             </label>
           </div>
 
-          <label className="block text-xs font-medium text-slate-700">
-            Category
-            <select
-              value={category}
-              onChange={(e) => setCategory(e.target.value as ExpenseCategory)}
-              className="mt-1.5 w-full rounded-md border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
-            >
-              {CATEGORIES.map((c) => (
-                <option key={c.value} value={c.value}>
-                  {c.label}
-                </option>
-              ))}
-            </select>
-          </label>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <label className="block text-xs font-medium text-slate-700">
+              Category
+              <select
+                value={category}
+                onChange={(e) => setCategory(e.target.value as ExpenseCategory)}
+                className="mt-1.5 w-full rounded-md border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+              >
+                {CATEGORIES.map((c) => (
+                  <option key={c.value} value={c.value}>
+                    {c.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            <label className="block text-xs font-medium text-slate-700">
+              Budget Allocation
+              <select
+                value={budgetAllocationId}
+                onChange={(e) => setBudgetAllocationId(e.target.value)}
+                className="mt-1.5 w-full rounded-md border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
+              >
+                <option value="">Auto (from category)</option>
+                {selectedProjectAllocations.length > 0 && (
+                  <optgroup label="Custom Allocations">
+                    {selectedProjectAllocations.map((alloc) => {
+                      const item = selectedProjectBreakdown?.customItems.find(
+                        (ci) => ci.allocation.id === alloc.id
+                      );
+                      const detail = item
+                        ? `${formatCurrency(item.spent)} / ${formatCurrency(alloc.allocatedAmount)}`
+                        : formatCurrency(alloc.allocatedAmount);
+                      return (
+                        <option key={alloc.id} value={alloc.id}>
+                          {alloc.name} ({detail})
+                        </option>
+                      );
+                    })}
+                  </optgroup>
+                )}
+                <optgroup label="Project Budget Buckets">
+                  <option value="__transport__">
+                    Transport Budget
+                    {selectedProjectBreakdown &&
+                    selectedProjectBreakdown.transportAllocated > 0
+                      ? ` (${formatCurrency(selectedProjectBreakdown.transportSpent)} / ${formatCurrency(selectedProjectBreakdown.transportAllocated)})`
+                      : ''}
+                  </option>
+                  <option value="__labour__">
+                    Labour Cost Budget
+                    {selectedProjectBreakdown &&
+                    selectedProjectBreakdown.labourAllocated > 0
+                      ? ` (${formatCurrency(selectedProjectBreakdown.labourSpent)} / ${formatCurrency(selectedProjectBreakdown.labourAllocated)})`
+                      : ''}
+                  </option>
+                  <option value="__other__">
+                    General / Operational
+                    {selectedProjectBreakdown &&
+                    selectedProjectBreakdown.otherAllocated > 0
+                      ? ` (${formatCurrency(selectedProjectBreakdown.otherSpent)} / ${formatCurrency(selectedProjectBreakdown.otherAllocated)})`
+                      : ''}
+                  </option>
+                </optgroup>
+              </select>
+            </label>
+          </div>
 
           <label className="block text-xs font-medium text-slate-700">
             Notes

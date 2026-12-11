@@ -16,6 +16,15 @@ export interface ProjectTaskCategory {
   createdAt: string;
 }
 
+export interface ProjectBudgetAllocation {
+  id: string;
+  projectId: string;
+  name: string;
+  allocatedAmount: number;
+  color: string;
+  createdAt: string;
+}
+
 export interface TaskCategoryTemplateItem {
   name: string;
   color: string;
@@ -117,6 +126,7 @@ export interface DailyTask {
 export interface Expense {
   id: string;
   projectId: string;
+  budgetAllocationId?: string;
   title: string;
   category: ExpenseCategory;
   amount: number;

@@ -9,12 +9,19 @@ import {
   X,
 } from 'lucide-react';
 import { createDefaultProjectCategories } from '../data/seedData';
-import { Expense, ExpenseCategory, Project, ProjectCategory } from '../types';
+import {
+  Expense,
+  ExpenseCategory,
+  Project,
+  ProjectBudgetAllocation,
+  ProjectCategory,
+} from '../types';
 import {
   expenseCategoryLabel,
   formatCurrency,
   formatFullDate,
   formatShortDate,
+  getExpenseAllocationInfo,
   getProjectBudgetBreakdown,
   groupProjectsByCategory,
   trackLabel,
@@ -25,6 +32,7 @@ import { useNotifications } from '../utils/notifications';
 interface BudgetsViewProps {
   projects: Project[];
   projectCategories?: ProjectCategory[];
+  projectBudgetAllocations?: ProjectBudgetAllocation[];
   expenses: Expense[];
   budgetWarningPercent: number;
   onOpenNewExpense: (projectId?: string) => void;
@@ -39,6 +47,7 @@ type MobileBudgetDetail =
 export const BudgetsView: React.FC<BudgetsViewProps> = ({
   projects,
   projectCategories,
+  projectBudgetAllocations = [],
   expenses,
   budgetWarningPercent,
   onOpenNewExpense,
@@ -154,7 +163,11 @@ export const BudgetsView: React.FC<BudgetsViewProps> = ({
           </button>
 
           {selectedMobileProject && (() => {
-            const breakdown = getProjectBudgetBreakdown(selectedMobileProject, expenses);
+            const breakdown = getProjectBudgetBreakdown(
+              selectedMobileProject,
+              expenses,
+              projectBudgetAllocations
+            );
             const pct =
               selectedMobileProject.budgetLimit > 0
                 ? Math.round((breakdown.totalSpent / selectedMobileProject.budgetLimit) * 100)
@@ -230,6 +243,11 @@ export const BudgetsView: React.FC<BudgetsViewProps> = ({
                         spent: breakdown.labourSpent,
                         allocated: breakdown.labourAllocated,
                       },
+                      ...breakdown.customItems.map((ci) => ({
+                        label: ci.allocation.name,
+                        spent: ci.spent,
+                        allocated: Math.max(0, Number(ci.allocation.allocatedAmount) || 0),
+                      })),
                       {
                         label: 'Other / Operational',
                         spent: breakdown.otherSpent,
@@ -348,6 +366,26 @@ export const BudgetsView: React.FC<BudgetsViewProps> = ({
                     {projectMap.get(selectedMobileExpense.projectId)?.name ?? 'Unknown'}
                   </span>
                 </div>
+                {(() => {
+                  const allocInfo = getExpenseAllocationInfo(
+                    selectedMobileExpense,
+                    projectBudgetAllocations
+                  );
+                  if (!allocInfo) return null;
+                  return (
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-slate-500">Budget Allocation</span>
+                      <span className="inline-flex items-center gap-1.5 font-medium text-slate-900">
+                        <span
+                          className="h-2 w-2 rounded-xs shrink-0"
+                          style={{ backgroundColor: allocInfo.color }}
+                          aria-hidden="true"
+                        />
+                        <span>{allocInfo.label}</span>
+                      </span>
+                    </div>
+                  );
+                })()}
               </div>
 
               {selectedMobileExpense.notes && (
@@ -441,7 +479,11 @@ export const BudgetsView: React.FC<BudgetsViewProps> = ({
 
         <div className="divide-y divide-slate-200">
           {projects.map((project) => {
-            const breakdown = getProjectBudgetBreakdown(project, expenses);
+            const breakdown = getProjectBudgetBreakdown(
+              project,
+              expenses,
+              projectBudgetAllocations
+            );
             const spent = breakdown.totalSpent;
             const pct =
               project.budgetLimit > 0
@@ -560,6 +602,19 @@ export const BudgetsView: React.FC<BudgetsViewProps> = ({
                         Labour: {formatCurrency(breakdown.labourSpent)} /{' '}
                         {formatCurrency(breakdown.labourAllocated)}
                       </span>
+                      {breakdown.customItems.map((ci) => (
+                        <span key={ci.allocation.id} className="inline-flex items-center gap-1">
+                          <span
+                            className="h-1.5 w-1.5 rounded-xs shrink-0"
+                            style={{ backgroundColor: ci.allocation.color }}
+                            aria-hidden="true"
+                          />
+                          <span>
+                            {ci.allocation.name}: {formatCurrency(ci.spent)} /{' '}
+                            {formatCurrency(ci.allocation.allocatedAmount)}
+                          </span>
+                        </span>
+                      ))}
                       <span>
                         Other: {formatCurrency(breakdown.otherSpent)} /{' '}
                         {formatCurrency(breakdown.otherAllocated)}
@@ -690,6 +745,7 @@ export const BudgetsView: React.FC<BudgetsViewProps> = ({
             <div className="md:hidden divide-y divide-slate-200">
               {filteredExpenses.map((exp) => {
                 const proj = projectMap.get(exp.projectId);
+                const allocInfo = getExpenseAllocationInfo(exp, projectBudgetAllocations);
                 return (
                   <button
                     key={exp.id}
@@ -711,6 +767,19 @@ export const BudgetsView: React.FC<BudgetsViewProps> = ({
                         </span>
                         <span aria-hidden="true">·</span>
                         <span>{expenseCategoryLabel(exp.category)}</span>
+                        {allocInfo && (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <span className="inline-flex items-center gap-1 font-medium text-slate-700">
+                              <span
+                                className="h-1.5 w-1.5 rounded-xs shrink-0"
+                                style={{ backgroundColor: allocInfo.color }}
+                                aria-hidden="true"
+                              />
+                              <span>{allocInfo.label}</span>
+                            </span>
+                          </>
+                        )}
                       </div>
                     </div>
 
@@ -741,6 +810,7 @@ export const BudgetsView: React.FC<BudgetsViewProps> = ({
                 <tbody className="divide-y divide-slate-200">
                   {filteredExpenses.map((exp) => {
                     const proj = projectMap.get(exp.projectId);
+                    const allocInfo = getExpenseAllocationInfo(exp, projectBudgetAllocations);
                     return (
                       <tr key={exp.id} className="hover:bg-slate-50">
                         <td className="px-5 py-3 font-mono text-slate-500 tabular-nums whitespace-nowrap">
@@ -756,7 +826,17 @@ export const BudgetsView: React.FC<BudgetsViewProps> = ({
                           {proj?.name ?? 'Unknown'}
                         </td>
                         <td className="px-5 py-3 text-slate-600 whitespace-nowrap">
-                          {expenseCategoryLabel(exp.category)}
+                          <div>{expenseCategoryLabel(exp.category)}</div>
+                          {allocInfo && (
+                            <div className="mt-0.5 inline-flex items-center gap-1 text-[11px] font-medium text-slate-700">
+                              <span
+                                className="h-1.5 w-1.5 rounded-xs shrink-0"
+                                style={{ backgroundColor: allocInfo.color }}
+                                aria-hidden="true"
+                              />
+                              <span>{allocInfo.label}</span>
+                            </div>
+                          )}
                         </td>
                         <td className="px-5 py-3 text-right font-mono font-semibold text-slate-900 tabular-nums whitespace-nowrap">
                           {formatCurrency(exp.amount)}

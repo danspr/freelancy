@@ -171,6 +171,15 @@ export interface DbProjectTaskCategory {
   createdAt: string;
 }
 
+export interface DbProjectBudgetAllocation {
+  id: string;
+  projectId: string;
+  name: string;
+  allocatedAmount: number;
+  color: string;
+  createdAt: string;
+}
+
 export interface DbTaskCategoryTemplateItem {
   name: string;
   color: string;
@@ -221,6 +230,7 @@ export interface DbDailyTask {
 export interface DbExpense {
   id: string;
   projectId: string;
+  budgetAllocationId?: string;
   title: string;
   category:
     | 'software'
@@ -311,6 +321,7 @@ export interface DbNotificationSettings {
 export interface DbWorkspaceState {
   projectCategories: DbProjectCategory[];
   projectTaskCategories: DbProjectTaskCategory[];
+  projectBudgetAllocations: DbProjectBudgetAllocation[];
   taskCategoryTemplates: DbTaskCategoryTemplate[];
   projects: DbProject[];
   maintenanceProjects: DbMaintenanceProject[];
@@ -451,6 +462,15 @@ const EXPECTED_TABLE_COLUMNS: Record<string, ColumnSpec[]> = {
     { name: 'created_at', definition: "TEXT NOT NULL DEFAULT ''" },
     { name: 'sort_order', definition: 'INTEGER NOT NULL DEFAULT 0' },
   ],
+  project_budget_allocations: [
+    { name: 'id', definition: 'TEXT' },
+    { name: 'project_id', definition: "TEXT NOT NULL DEFAULT ''" },
+    { name: 'name', definition: "TEXT NOT NULL DEFAULT ''" },
+    { name: 'allocated_amount', definition: 'REAL NOT NULL DEFAULT 0' },
+    { name: 'color', definition: "TEXT NOT NULL DEFAULT '#2563eb'" },
+    { name: 'created_at', definition: "TEXT NOT NULL DEFAULT ''" },
+    { name: 'sort_order', definition: 'INTEGER NOT NULL DEFAULT 0' },
+  ],
   task_category_templates: [
     { name: 'id', definition: 'TEXT' },
     { name: 'name', definition: "TEXT NOT NULL DEFAULT ''" },
@@ -523,6 +543,7 @@ const EXPECTED_TABLE_COLUMNS: Record<string, ColumnSpec[]> = {
   expenses: [
     { name: 'id', definition: 'TEXT' },
     { name: 'project_id', definition: "TEXT NOT NULL DEFAULT ''" },
+    { name: 'budget_allocation_id', definition: 'TEXT' },
     { name: 'title', definition: "TEXT NOT NULL DEFAULT ''" },
     { name: 'category', definition: "TEXT NOT NULL DEFAULT 'other'" },
     { name: 'amount', definition: 'REAL NOT NULL DEFAULT 0' },
@@ -705,6 +726,16 @@ function createBaseSchemaTables(database: Database.Database): void {
       sort_order INTEGER NOT NULL DEFAULT 0
     );
 
+    CREATE TABLE IF NOT EXISTS project_budget_allocations (
+      id TEXT PRIMARY KEY,
+      project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+      name TEXT NOT NULL DEFAULT '',
+      allocated_amount REAL NOT NULL DEFAULT 0,
+      color TEXT NOT NULL DEFAULT '#2563eb',
+      created_at TEXT NOT NULL DEFAULT '',
+      sort_order INTEGER NOT NULL DEFAULT 0
+    );
+
     CREATE TABLE IF NOT EXISTS task_category_templates (
       id TEXT PRIMARY KEY,
       name TEXT NOT NULL DEFAULT '',
@@ -753,6 +784,7 @@ function createBaseSchemaTables(database: Database.Database): void {
     CREATE TABLE IF NOT EXISTS expenses (
       id TEXT PRIMARY KEY,
       project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+      budget_allocation_id TEXT,
       title TEXT NOT NULL,
       category TEXT NOT NULL,
       amount REAL NOT NULL DEFAULT 0,
@@ -1275,6 +1307,37 @@ const MIGRATIONS: MigrationSpec[] = [
       }
       database.exec(`
         CREATE INDEX IF NOT EXISTS idx_tasks_task_category ON tasks (task_category_id);
+      `);
+    },
+  },
+  {
+    version: 12,
+    name: '012_project_budget_allocations',
+    up: (database) => {
+      database.exec(`
+        CREATE TABLE IF NOT EXISTS project_budget_allocations (
+          id TEXT PRIMARY KEY,
+          project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+          name TEXT NOT NULL DEFAULT '',
+          allocated_amount REAL NOT NULL DEFAULT 0,
+          color TEXT NOT NULL DEFAULT '#2563eb',
+          created_at TEXT NOT NULL DEFAULT '',
+          sort_order INTEGER NOT NULL DEFAULT 0
+        );
+        CREATE INDEX IF NOT EXISTS idx_project_budget_allocations_project ON project_budget_allocations (project_id);
+      `);
+
+      const expenseCols = database
+        .prepare('PRAGMA table_info("expenses")')
+        .all() as Array<{ name: string }>;
+      const expenseColNames = new Set(expenseCols.map((c) => c.name));
+      if (!expenseColNames.has('budget_allocation_id')) {
+        database.exec(
+          'ALTER TABLE "expenses" ADD COLUMN "budget_allocation_id" TEXT'
+        );
+      }
+      database.exec(`
+        CREATE INDEX IF NOT EXISTS idx_expenses_budget_allocation ON expenses (budget_allocation_id);
       `);
     },
   },
@@ -2162,6 +2225,20 @@ export function readWorkspaceFromDb(): DbWorkspaceState {
     created_at: string;
   }>;
 
+  const projectBudgetAllocationRows = db
+    .prepare(
+      `SELECT id, project_id, name, allocated_amount, color, created_at
+       FROM project_budget_allocations ORDER BY sort_order ASC, created_at ASC`
+    )
+    .all() as Array<{
+    id: string;
+    project_id: string;
+    name: string;
+    allocated_amount: number;
+    color: string;
+    created_at: string;
+  }>;
+
   const taskCategoryTemplateRows = db
     .prepare(
       `SELECT id, name, description, categories_json, created_at
@@ -2261,12 +2338,13 @@ export function readWorkspaceFromDb(): DbWorkspaceState {
 
   const expenseRows = db
     .prepare(
-      `SELECT id, project_id, title, category, amount, date, notes, linked_visit_id, created_at
+      `SELECT id, project_id, budget_allocation_id, title, category, amount, date, notes, linked_visit_id, created_at
        FROM expenses ORDER BY sort_order ASC, created_at ASC`
     )
     .all() as Array<{
     id: string;
     project_id: string;
+    budget_allocation_id: string | null;
     title: string;
     category: string;
     amount: number;
@@ -2404,6 +2482,17 @@ export function readWorkspaceFromDb(): DbWorkspaceState {
     createdAt: c.created_at,
   }));
 
+  const projectBudgetAllocations: DbProjectBudgetAllocation[] = projectBudgetAllocationRows.map(
+    (b) => ({
+      id: b.id,
+      projectId: b.project_id,
+      name: b.name,
+      allocatedAmount: Math.max(0, Number(b.allocated_amount) || 0),
+      color: b.color || '#2563eb',
+      createdAt: b.created_at,
+    })
+  );
+
   const taskCategoryTemplates: DbTaskCategoryTemplate[] = taskCategoryTemplateRows.map((t) => {
     let parsedCategories: DbTaskCategoryTemplateItem[] = [];
     try {
@@ -2438,6 +2527,7 @@ export function readWorkspaceFromDb(): DbWorkspaceState {
   return {
     projectCategories,
     projectTaskCategories,
+    projectBudgetAllocations,
     taskCategoryTemplates,
     projects: projectRows.map((r) => ({
       id: r.id,
@@ -2543,6 +2633,7 @@ export function readWorkspaceFromDb(): DbWorkspaceState {
     expenses: expenseRows.map((r) => ({
       id: r.id,
       projectId: r.project_id,
+      ...(r.budget_allocation_id ? { budgetAllocationId: r.budget_allocation_id } : {}),
       title: r.title,
       category: sanitizeExpenseCategory(r.category),
       amount: Number(r.amount) || 0,
@@ -2781,6 +2872,41 @@ export function sanitizeWorkspacePayload(raw: unknown): DbWorkspaceState {
     });
   }
 
+  const rawBudgetAllocations = Array.isArray(obj.projectBudgetAllocations)
+    ? obj.projectBudgetAllocations
+    : [];
+  const projectBudgetAllocations: DbProjectBudgetAllocation[] = [];
+  const seenBudgetAllocationProjectMap = new Map<string, string>();
+
+  for (const item of rawBudgetAllocations) {
+    if (!item || typeof item !== 'object') continue;
+    const b = item as Record<string, unknown>;
+    const id = str(b.id, '', 120).trim();
+    const projectId = str(b.projectId, '', 120).trim();
+    const name = str(b.name, '', 60).trim();
+    if (
+      !id ||
+      !projectId ||
+      !seenProjectIds.has(projectId) ||
+      !name ||
+      seenBudgetAllocationProjectMap.has(id)
+    ) {
+      continue;
+    }
+    seenBudgetAllocationProjectMap.set(id, projectId);
+    const color = /^#[0-9a-fA-F]{6}$/.test(str(b.color, '', 16).trim())
+      ? str(b.color, '', 16).trim()
+      : '#2563eb';
+    projectBudgetAllocations.push({
+      id,
+      projectId,
+      name,
+      allocatedAmount: Math.max(0, Math.round(num(b.allocatedAmount, 0))),
+      color,
+      createdAt: str(b.createdAt, nowISO, 64),
+    });
+  }
+
   const rawTaskCategoryTemplates = Array.isArray(obj.taskCategoryTemplates)
     ? obj.taskCategoryTemplates
     : [];
@@ -2942,9 +3068,18 @@ export function sanitizeWorkspacePayload(raw: unknown): DbWorkspaceState {
     const projectId = str(e.projectId, '', 120).trim();
     if (!id || !projectId || !seenProjectIds.has(projectId) || seenExpenseIds.has(id)) continue;
     seenExpenseIds.add(id);
+    const rawAllocId = str(e.budgetAllocationId, '', 120).trim();
+    const validAllocId =
+      rawAllocId === '__transport__' ||
+      rawAllocId === '__labour__' ||
+      rawAllocId === '__other__' ||
+      (rawAllocId && seenBudgetAllocationProjectMap.get(rawAllocId) === projectId)
+        ? rawAllocId
+        : undefined;
     expenses.push({
       id,
       projectId,
+      ...(validAllocId ? { budgetAllocationId: validAllocId } : {}),
       title: str(e.title, 'Expense', 240),
       category: sanitizeExpenseCategory(e.category),
       amount: Math.max(0, num(e.amount, 0)),
@@ -3153,6 +3288,7 @@ export function sanitizeWorkspacePayload(raw: unknown): DbWorkspaceState {
   return {
     projectCategories,
     projectTaskCategories,
+    projectBudgetAllocations,
     taskCategoryTemplates,
     projects,
     maintenanceProjects,
@@ -3175,6 +3311,7 @@ const writeWorkspaceTransaction = db.transaction((state: DbWorkspaceState) => {
   db.prepare('DELETE FROM project_task_categories').run();
   db.prepare('DELETE FROM task_category_templates').run();
   db.prepare('DELETE FROM expenses').run();
+  db.prepare('DELETE FROM project_budget_allocations').run();
   db.prepare('DELETE FROM visits').run();
   db.prepare('DELETE FROM meetings').run();
   db.prepare('DELETE FROM work_logs').run();
@@ -3261,6 +3398,24 @@ const writeWorkspaceTransaction = db.transaction((state: DbWorkspaceState) => {
     );
   });
 
+  const insertProjectBudgetAllocation = db.prepare(`
+    INSERT INTO project_budget_allocations
+    (id, project_id, name, allocated_amount, color, created_at, sort_order)
+    VALUES (?, ?, ?, ?, ?, ?, ?)
+  `);
+
+  state.projectBudgetAllocations.forEach((ba, idx) => {
+    insertProjectBudgetAllocation.run(
+      ba.id,
+      ba.projectId,
+      ba.name,
+      ba.allocatedAmount,
+      ba.color,
+      ba.createdAt,
+      idx
+    );
+  });
+
   const insertTaskCategoryTemplate = db.prepare(`
     INSERT INTO task_category_templates
     (id, name, description, categories_json, created_at, sort_order)
@@ -3338,14 +3493,15 @@ const writeWorkspaceTransaction = db.transaction((state: DbWorkspaceState) => {
 
   const insertExpense = db.prepare(`
     INSERT INTO expenses
-    (id, project_id, title, category, amount, date, notes, linked_visit_id, created_at, sort_order)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    (id, project_id, budget_allocation_id, title, category, amount, date, notes, linked_visit_id, created_at, sort_order)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
 
   state.expenses.forEach((e, idx) => {
     insertExpense.run(
       e.id,
       e.projectId,
+      e.budgetAllocationId ?? null,
       e.title,
       e.category,
       e.amount,

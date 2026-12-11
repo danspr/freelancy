@@ -3,6 +3,7 @@ import {
   ExpenseCategory,
   PriorityLevel,
   Project,
+  ProjectBudgetAllocation,
   ProjectCategory,
   ProjectStatus,
   TaskStatus,
@@ -253,25 +254,69 @@ export function expenseCategoryLabel(category: ExpenseCategory): string {
   }
 }
 
+export interface ProjectBudgetAllocationBreakdownItem {
+  allocation: ProjectBudgetAllocation;
+  spent: number;
+  remaining: number;
+}
+
 export interface ProjectBudgetBreakdown {
   totalBudget: number;
   transportAllocated: number;
   labourAllocated: number;
+  customAllocated: number;
   otherAllocated: number;
   transportSpent: number;
   labourSpent: number;
+  customSpent: number;
   otherSpent: number;
   totalSpent: number;
+  customItems: ProjectBudgetAllocationBreakdownItem[];
+}
+
+export function getExpenseAllocationInfo(
+  expense: Pick<Expense, 'budgetAllocationId'>,
+  allocations: ProjectBudgetAllocation[] = []
+): { id: string; label: string; color: string } | null {
+  const id = expense.budgetAllocationId;
+  if (!id) return null;
+  if (id === '__transport__') {
+    return { id, label: 'Transport Budget', color: '#d97706' };
+  }
+  if (id === '__labour__') {
+    return { id, label: 'Labour Cost Budget', color: '#4f46e5' };
+  }
+  if (id === '__other__') {
+    return { id, label: 'General / Operational', color: '#475569' };
+  }
+  const matched = allocations.find((a) => a.id === id);
+  if (!matched) return null;
+  return { id: matched.id, label: matched.name, color: matched.color || '#2563eb' };
 }
 
 export function getProjectBudgetBreakdown(
   project: Pick<Project, 'id' | 'budgetLimit' | 'budgetTransport' | 'budgetLabour'>,
-  expenses: Expense[]
+  expenses: Expense[],
+  projectBudgetAllocations: ProjectBudgetAllocation[] = []
 ): ProjectBudgetBreakdown {
   const totalBudget = Math.max(0, Number(project.budgetLimit) || 0);
   const transportAllocated = Math.max(0, Number(project.budgetTransport) || 0);
   const labourAllocated = Math.max(0, Number(project.budgetLabour) || 0);
-  const otherAllocated = Math.max(0, totalBudget - transportAllocated - labourAllocated);
+
+  const projectAllocs = projectBudgetAllocations.filter(
+    (a) => a.projectId === project.id
+  );
+  const allocMap = new Map(projectAllocs.map((a) => [a.id, a]));
+  const spentByAllocId = new Map<string, number>();
+
+  const customAllocated = projectAllocs.reduce(
+    (sum, a) => sum + Math.max(0, Number(a.allocatedAmount) || 0),
+    0
+  );
+  const otherAllocated = Math.max(
+    0,
+    totalBudget - transportAllocated - labourAllocated - customAllocated
+  );
 
   let transportSpent = 0;
   let labourSpent = 0;
@@ -280,7 +325,18 @@ export function getProjectBudgetBreakdown(
   for (const exp of expenses) {
     if (exp.projectId !== project.id) continue;
     const amt = Math.max(0, Number(exp.amount) || 0);
-    if (exp.category === 'travel') {
+    if (exp.budgetAllocationId && allocMap.has(exp.budgetAllocationId)) {
+      spentByAllocId.set(
+        exp.budgetAllocationId,
+        (spentByAllocId.get(exp.budgetAllocationId) ?? 0) + amt
+      );
+    } else if (exp.budgetAllocationId === '__transport__') {
+      transportSpent += amt;
+    } else if (exp.budgetAllocationId === '__labour__') {
+      labourSpent += amt;
+    } else if (exp.budgetAllocationId === '__other__') {
+      otherSpent += amt;
+    } else if (exp.category === 'travel') {
       transportSpent += amt;
     } else if (exp.category === 'labour' || exp.category === 'contractor') {
       labourSpent += amt;
@@ -289,15 +345,31 @@ export function getProjectBudgetBreakdown(
     }
   }
 
+  const customItems: ProjectBudgetAllocationBreakdownItem[] = projectAllocs.map(
+    (allocation) => {
+      const spent = spentByAllocId.get(allocation.id) ?? 0;
+      const allocated = Math.max(0, Number(allocation.allocatedAmount) || 0);
+      return {
+        allocation,
+        spent,
+        remaining: allocated - spent,
+      };
+    }
+  );
+  const customSpent = customItems.reduce((sum, item) => sum + item.spent, 0);
+
   return {
     totalBudget,
     transportAllocated,
     labourAllocated,
+    customAllocated,
     otherAllocated,
     transportSpent,
     labourSpent,
+    customSpent,
     otherSpent,
-    totalSpent: transportSpent + labourSpent + otherSpent,
+    totalSpent: transportSpent + labourSpent + customSpent + otherSpent,
+    customItems,
   };
 }
 
