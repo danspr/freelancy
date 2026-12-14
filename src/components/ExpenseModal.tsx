@@ -40,12 +40,6 @@ const CATEGORIES: Array<{ value: ExpenseCategory; label: string }> = [
   { value: 'other', label: 'Other' },
 ];
 
-const BUILTIN_ALLOCATION_KEYS = new Set([
-  '__transport__',
-  '__labour__',
-  '__other__',
-]);
-
 export const ExpenseModal: React.FC<ExpenseModalProps> = ({
   open,
   projects,
@@ -103,12 +97,11 @@ export const ExpenseModal: React.FC<ExpenseModalProps> = ({
     setTitle('');
     setCategory('software');
     if (defaultBudgetAllocationId) {
-      const isBuiltin = BUILTIN_ALLOCATION_KEYS.has(defaultBudgetAllocationId);
       const isCustomValid = projectBudgetAllocations.some(
         (a) =>
           a.id === defaultBudgetAllocationId && a.projectId === initialProjectId
       );
-      setBudgetAllocationId(isBuiltin || isCustomValid ? defaultBudgetAllocationId : '');
+      setBudgetAllocationId(isCustomValid ? defaultBudgetAllocationId : '');
     } else {
       setBudgetAllocationId('');
     }
@@ -131,7 +124,6 @@ export const ExpenseModal: React.FC<ExpenseModalProps> = ({
     setProjectId(nextProjectId);
     if (
       budgetAllocationId &&
-      !BUILTIN_ALLOCATION_KEYS.has(budgetAllocationId) &&
       !projectBudgetAllocations.some(
         (a) => a.id === budgetAllocationId && a.projectId === nextProjectId
       )
@@ -281,46 +273,19 @@ export const ExpenseModal: React.FC<ExpenseModalProps> = ({
                 className="mt-1.5 w-full rounded-md border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
               >
                 <option value="">Unallocation</option>
-                {selectedProjectAllocations.length > 0 && (
-                  <optgroup label="Custom Allocations">
-                    {selectedProjectAllocations.map((alloc) => {
-                      const item = selectedProjectBreakdown?.customItems.find(
-                        (ci) => ci.allocation.id === alloc.id
-                      );
-                      const detail = item
-                        ? `${formatCurrency(item.spent)} / ${formatCurrency(alloc.allocatedAmount)}`
-                        : formatCurrency(alloc.allocatedAmount);
-                      return (
-                        <option key={alloc.id} value={alloc.id}>
-                          {alloc.name} ({detail})
-                        </option>
-                      );
-                    })}
-                  </optgroup>
-                )}
-                <optgroup label="Project Budget Buckets">
-                  <option value="__transport__">
-                    Transport Budget
-                    {selectedProjectBreakdown &&
-                    selectedProjectBreakdown.transportAllocated > 0
-                      ? ` (${formatCurrency(selectedProjectBreakdown.transportSpent)} / ${formatCurrency(selectedProjectBreakdown.transportAllocated)})`
-                      : ''}
-                  </option>
-                  <option value="__labour__">
-                    Labour Cost Budget
-                    {selectedProjectBreakdown &&
-                    selectedProjectBreakdown.labourAllocated > 0
-                      ? ` (${formatCurrency(selectedProjectBreakdown.labourSpent)} / ${formatCurrency(selectedProjectBreakdown.labourAllocated)})`
-                      : ''}
-                  </option>
-                  <option value="__other__">
-                    General / Operational
-                    {selectedProjectBreakdown &&
-                    selectedProjectBreakdown.otherAllocated > 0
-                      ? ` (${formatCurrency(selectedProjectBreakdown.otherSpent)} / ${formatCurrency(selectedProjectBreakdown.otherAllocated)})`
-                      : ''}
-                  </option>
-                </optgroup>
+                {selectedProjectAllocations.map((alloc) => {
+                  const item = selectedProjectBreakdown?.customItems.find(
+                    (ci) => ci.allocation.id === alloc.id
+                  );
+                  const detail = item
+                    ? `${formatCurrency(item.spent)} / ${formatCurrency(alloc.allocatedAmount)}`
+                    : formatCurrency(alloc.allocatedAmount);
+                  return (
+                    <option key={alloc.id} value={alloc.id}>
+                      {alloc.name} ({detail})
+                    </option>
+                  );
+                })}
               </select>
             </label>
           </div>

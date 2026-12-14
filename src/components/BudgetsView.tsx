@@ -61,12 +61,7 @@ type MobileBudgetDetail =
   | { type: 'expense'; id: string }
   | null;
 
-type AllocationFilter =
-  | 'all'
-  | '__unallocated__'
-  | '__transport__'
-  | '__labour__'
-  | '__other__';
+type AllocationFilter = 'all' | '__unallocated__';
 
 const ALLOCATION_SWATCHES = [
   '#2563eb',
@@ -184,11 +179,8 @@ export const BudgetsView: React.FC<BudgetsViewProps> = ({
           if (allocationFilter === '__unallocated__') {
             const projAllocs = allocationsByProject.get(e.projectId) ?? [];
             const isAssigned =
-              e.budgetAllocationId === '__transport__' ||
-              e.budgetAllocationId === '__labour__' ||
-              e.budgetAllocationId === '__other__' ||
-              (Boolean(e.budgetAllocationId) &&
-                projAllocs.some((a) => a.id === e.budgetAllocationId));
+              Boolean(e.budgetAllocationId) &&
+              projAllocs.some((a) => a.id === e.budgetAllocationId);
             if (isAssigned) return false;
           } else if (e.budgetAllocationId !== allocationFilter) {
             return false;
@@ -304,13 +296,6 @@ export const BudgetsView: React.FC<BudgetsViewProps> = ({
 
   const getExpenseSelectValue = (exp: Expense): string => {
     if (!exp.budgetAllocationId) return '';
-    if (
-      exp.budgetAllocationId === '__transport__' ||
-      exp.budgetAllocationId === '__labour__' ||
-      exp.budgetAllocationId === '__other__'
-    ) {
-      return exp.budgetAllocationId;
-    }
     const projAllocs = allocationsByProject.get(exp.projectId) ?? [];
     return projAllocs.some((a) => a.id === exp.budgetAllocationId)
       ? exp.budgetAllocationId
@@ -414,105 +399,85 @@ export const BudgetsView: React.FC<BudgetsViewProps> = ({
                         </button>
                       )}
                     </div>
-                    {[
-                      {
-                        key: '__transport__',
-                        label: 'Transport Budget',
-                        spent: breakdown.transportSpent,
-                        allocated: breakdown.transportAllocated,
-                        color: '#f59e0b',
-                        customAlloc: null as ProjectBudgetAllocation | null,
-                      },
-                      {
-                        key: '__labour__',
-                        label: 'Labour Cost Budget',
-                        spent: breakdown.labourSpent,
-                        allocated: breakdown.labourAllocated,
-                        color: '#4f46e5',
-                        customAlloc: null as ProjectBudgetAllocation | null,
-                      },
-                      ...breakdown.customItems.map((ci) => ({
-                        key: ci.allocation.id,
-                        label: ci.allocation.name,
-                        spent: ci.spent,
-                        allocated: Math.max(0, Number(ci.allocation.allocatedAmount) || 0),
-                        color: ci.allocation.color || '#2563eb',
-                        customAlloc: ci.allocation as ProjectBudgetAllocation | null,
-                      })),
-                      {
-                        key: '__other__',
-                        label: 'Other / Operational',
-                        spent: breakdown.otherSpent,
-                        allocated: breakdown.otherAllocated,
-                        color: '#475569',
-                        customAlloc: null as ProjectBudgetAllocation | null,
-                      },
-                    ].map((row) => {
-                      const rowPct =
-                        row.allocated > 0
-                          ? Math.round((row.spent / row.allocated) * 100)
-                          : row.spent > 0
-                            ? 100
-                            : 0;
-                      return (
-                        <div
-                          key={row.key}
-                          className="rounded-md border border-slate-200 bg-slate-50 p-2.5"
-                        >
-                          <div className="flex items-center justify-between gap-2 text-xs">
-                            <span className="inline-flex items-center gap-1.5 font-medium text-slate-700 min-w-0">
-                              <span
-                                className="h-2 w-2 rounded-xs shrink-0"
-                                style={{ backgroundColor: row.color }}
-                                aria-hidden="true"
+                    {breakdown.customItems.length === 0 && breakdown.unallocatedSpent === 0 ? (
+                      <div className="rounded-md border border-dashed border-slate-200 bg-slate-50 px-3 py-4 text-center text-xs text-slate-500">
+                        No budget allocations created for this project yet.
+                      </div>
+                    ) : (
+                      breakdown.customItems.map((ci) => {
+                        const allocated = Math.max(
+                          0,
+                          Number(ci.allocation.allocatedAmount) || 0
+                        );
+                        const spent = ci.spent;
+                        const color = ci.allocation.color || '#2563eb';
+                        const rowPct =
+                          allocated > 0
+                            ? Math.round((spent / allocated) * 100)
+                            : spent > 0
+                              ? 100
+                              : 0;
+                        return (
+                          <div
+                            key={ci.allocation.id}
+                            className="rounded-md border border-slate-200 bg-slate-50 p-2.5"
+                          >
+                            <div className="flex items-center justify-between gap-2 text-xs">
+                              <span className="inline-flex items-center gap-1.5 font-medium text-slate-700 min-w-0">
+                                <span
+                                  className="h-2 w-2 rounded-xs shrink-0"
+                                  style={{ backgroundColor: color }}
+                                  aria-hidden="true"
+                                />
+                                <span className="truncate">{ci.allocation.name}</span>
+                              </span>
+                              <span className="font-mono text-slate-900 tabular-nums shrink-0">
+                                {formatCurrency(spent)} / {formatCurrency(allocated)}
+                              </span>
+                            </div>
+                            <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-slate-200">
+                              <div
+                                className={`h-full rounded-full ${
+                                  allocated > 0 && rowPct >= 100 ? 'bg-red-600' : ''
+                                }`}
+                                style={{
+                                  width: `${
+                                    allocated > 0
+                                      ? Math.min(100, rowPct)
+                                      : spent > 0
+                                        ? 100
+                                        : 0
+                                  }%`,
+                                  ...(allocated > 0 && rowPct >= 100
+                                    ? {}
+                                    : { backgroundColor: color }),
+                                }}
                               />
-                              <span className="truncate">{row.label}</span>
-                            </span>
-                            <span className="font-mono text-slate-900 tabular-nums shrink-0">
-                              {formatCurrency(row.spent)} / {formatCurrency(row.allocated)}
-                            </span>
-                          </div>
-                          <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-slate-200">
-                            <div
-                              className={`h-full rounded-full ${
-                                row.allocated > 0 && rowPct >= 100 ? 'bg-red-600' : ''
-                              }`}
-                              style={{
-                                width: `${
-                                  row.allocated > 0
-                                    ? Math.min(100, rowPct)
-                                    : row.spent > 0
-                                      ? 100
-                                      : 0
-                                }%`,
-                                ...(row.allocated > 0 && rowPct >= 100
-                                  ? {}
-                                  : { backgroundColor: row.color }),
-                              }}
-                            />
-                          </div>
-                          {!isReadOnly && (
-                            <div className="mt-2 flex items-center justify-between gap-2 text-[11px]">
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  onOpenNewExpense(selectedMobileProject.id, row.key)
-                                }
-                                className="inline-flex items-center gap-1 font-medium text-blue-600 hover:text-blue-800"
-                              >
-                                <Plus className="h-3 w-3" />
-                                <span>Expense</span>
-                              </button>
-                              {row.customAlloc && (
+                            </div>
+                            {!isReadOnly && (
+                              <div className="mt-2 flex items-center justify-between gap-2 text-[11px]">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    onOpenNewExpense(
+                                      selectedMobileProject.id,
+                                      ci.allocation.id
+                                    )
+                                  }
+                                  className="inline-flex items-center gap-1 font-medium text-blue-600 hover:text-blue-800"
+                                >
+                                  <Plus className="h-3 w-3" />
+                                  <span>Expense</span>
+                                </button>
                                 <div className="flex items-center gap-1">
                                   {onUpdateProjectBudgetAllocation && (
                                     <button
                                       type="button"
                                       onClick={() =>
-                                        openEditBudgetAllocationModal(row.customAlloc!)
+                                        openEditBudgetAllocationModal(ci.allocation)
                                       }
                                       className="inline-flex h-7 w-7 items-center justify-center rounded border border-slate-200 bg-white text-slate-500 hover:bg-slate-100 hover:text-slate-800"
-                                      aria-label={`Edit allocation ${row.label}`}
+                                      aria-label={`Edit allocation ${ci.allocation.name}`}
                                     >
                                       <Edit2 className="h-3 w-3" />
                                     </button>
@@ -521,21 +486,21 @@ export const BudgetsView: React.FC<BudgetsViewProps> = ({
                                     <button
                                       type="button"
                                       onClick={() =>
-                                        onDeleteProjectBudgetAllocation(row.customAlloc!)
+                                        onDeleteProjectBudgetAllocation(ci.allocation)
                                       }
                                       className="inline-flex h-7 w-7 items-center justify-center rounded border border-slate-200 bg-white text-slate-500 hover:border-red-200 hover:bg-red-50 hover:text-red-600"
-                                      aria-label={`Delete allocation ${row.label}`}
+                                      aria-label={`Delete allocation ${ci.allocation.name}`}
                                     >
                                       <Trash2 className="h-3 w-3" />
                                     </button>
                                   )}
                                 </div>
-                              )}
-                            </div>
-                          )}
-                        </div>
-                      );
-                    })}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })
+                    )}
 
                     {breakdown.unallocatedSpent > 0 && (
                       <div className="rounded-md border border-dashed border-slate-300 bg-slate-50 p-2.5">
@@ -680,14 +645,11 @@ export const BudgetsView: React.FC<BudgetsViewProps> = ({
                         className="w-full min-h-[40px] rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-800 focus:border-blue-600 focus:outline-none"
                       >
                         <option value="">Unallocation</option>
-                        <option value="__transport__">Transport Budget</option>
-                        <option value="__labour__">Labour Cost Budget</option>
                         {expenseProjectAllocs.map((alloc) => (
                           <option key={alloc.id} value={alloc.id}>
                             {alloc.name}
                           </option>
                         ))}
-                        <option value="__other__">Other / Operational</option>
                       </select>
                     )}
                   </div>
@@ -927,20 +889,14 @@ export const BudgetsView: React.FC<BudgetsViewProps> = ({
 
                     <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] font-mono text-slate-500 tabular-nums">
                       <span>
-                        Transport: {formatCurrency(breakdown.transportSpent)} /{' '}
-                        {formatCurrency(breakdown.transportAllocated)}
+                        Allocated: {formatCurrency(breakdown.customAllocated)}
                       </span>
                       <span>
-                        Labour: {formatCurrency(breakdown.labourSpent)} /{' '}
-                        {formatCurrency(breakdown.labourAllocated)}
-                      </span>
-                      <span>
-                        Other: {formatCurrency(breakdown.otherSpent)} /{' '}
-                        {formatCurrency(breakdown.otherAllocated)}
+                        Unallocated Cap: {formatCurrency(breakdown.unallocatedBudget)}
                       </span>
                       {breakdown.unallocatedSpent > 0 && (
                         <span className="text-slate-600">
-                          Unallocation: {formatCurrency(breakdown.unallocatedSpent)}
+                          Unallocation spent: {formatCurrency(breakdown.unallocatedSpent)}
                         </span>
                       )}
                     </div>
@@ -1093,15 +1049,7 @@ export const BudgetsView: React.FC<BudgetsViewProps> = ({
                 setAllocationFilter(val);
                 notifyFilterChange(
                   'Expense allocation filter updated',
-                  val === 'all'
-                    ? 'All allocations'
-                    : val === '__unallocated__'
-                      ? 'Unallocation'
-                      : val === '__transport__'
-                        ? 'Transport Budget'
-                        : val === '__labour__'
-                          ? 'Labour Cost Budget'
-                          : 'Other / Operational'
+                  val === 'all' ? 'All allocations' : 'Unallocation'
                 );
               }}
               className="rounded-md border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 focus:border-blue-600 focus:outline-none"
@@ -1109,9 +1057,6 @@ export const BudgetsView: React.FC<BudgetsViewProps> = ({
             >
               <option value="all">All Allocations</option>
               <option value="__unallocated__">Unallocation</option>
-              <option value="__transport__">Transport Budget</option>
-              <option value="__labour__">Labour Cost Budget</option>
-              <option value="__other__">General / Operational</option>
             </select>
 
             <select
@@ -1263,14 +1208,11 @@ export const BudgetsView: React.FC<BudgetsViewProps> = ({
                               className="max-w-[190px] rounded border border-slate-200 bg-white px-2 py-1 text-xs text-slate-700 focus:border-blue-600 focus:outline-none"
                             >
                               <option value="">Unallocation</option>
-                              <option value="__transport__">Transport Budget</option>
-                              <option value="__labour__">Labour Cost Budget</option>
                               {projAllocs.map((alloc) => (
                                 <option key={alloc.id} value={alloc.id}>
                                   {alloc.name}
                                 </option>
                               ))}
-                              <option value="__other__">Other / Operational</option>
                             </select>
                           ) : (
                             <span className="inline-flex items-center gap-1.5 font-medium text-slate-700">
@@ -1314,9 +1256,7 @@ export const BudgetsView: React.FC<BudgetsViewProps> = ({
         const selectedProj = projectMap.get(budgetAllocProjectId) ?? null;
         const projAllocs = allocationsByProject.get(budgetAllocProjectId) ?? [];
         const otherAllocatedSum = selectedProj
-          ? (selectedProj.budgetTransport || 0) +
-            (selectedProj.budgetLabour || 0) +
-            projAllocs
+          ? projAllocs
               .filter((b) => b.id !== editingBudgetAlloc?.id)
               .reduce((sum, b) => sum + Math.max(0, Number(b.allocatedAmount) || 0), 0)
           : 0;
@@ -1550,9 +1490,6 @@ export const BudgetsView: React.FC<BudgetsViewProps> = ({
                 >
                   <option value="all">All Allocations</option>
                   <option value="__unallocated__">Unallocation</option>
-                  <option value="__transport__">Transport Budget</option>
-                  <option value="__labour__">Labour Cost Budget</option>
-                  <option value="__other__">General / Operational</option>
                 </select>
               </label>
 

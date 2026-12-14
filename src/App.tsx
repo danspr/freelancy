@@ -821,6 +821,32 @@ export default function App() {
     }
   };
 
+  const handleUpdateProjectBudget = (
+    projectId: string,
+    data: { budgetLimit: number }
+  ) => {
+    const target = workspace.projects.find((p) => p.id === projectId);
+    if (!target) return;
+    const budgetLimit = Math.max(0, Math.round(Number(data.budgetLimit) || 0));
+    setWorkspace((prev) => ({
+      ...prev,
+      projects: prev.projects.map((p) =>
+        p.id === projectId
+          ? {
+              ...p,
+              budgetLimit,
+              budgetTransport: 0,
+              budgetLabour: 0,
+            }
+          : p
+      ),
+    }));
+    notifySuccess(
+      'Project budget updated',
+      `${target.code} · ${formatCurrency(budgetLimit)}`
+    );
+  };
+
   const handleToggleArchiveProject = (project: Project) => {
     const nextStatus = project.status === 'archived' ? 'active' : 'archived';
     setWorkspace((prev) => ({
@@ -2577,12 +2603,24 @@ export default function App() {
       );
 
       if (shouldSyncExpense && targetExpenseId) {
+        const projectAllocs = prev.projectBudgetAllocations.filter(
+          (a) => a.projectId === data.projectId
+        );
+        const existingValidAllocId =
+          prevExistingExp?.budgetAllocationId &&
+          projectAllocs.some((a) => a.id === prevExistingExp.budgetAllocationId)
+            ? prevExistingExp.budgetAllocationId
+            : undefined;
+        const matchedTransportAlloc = projectAllocs.find((a) => {
+          const lower = a.name.toLowerCase();
+          return lower.includes('transport') || lower.includes('travel');
+        });
         const syncedExpense: Expense = {
           id: prevExistingExp?.id || targetExpenseId,
           projectId: data.projectId,
           budgetAllocationId: prevExistingExp
-            ? prevExistingExp.budgetAllocationId
-            : '__transport__',
+            ? existingValidAllocId
+            : matchedTransportAlloc?.id,
           title: `Customer Visit: ${data.customerName} (${
             data.vehicleType === 'car' ? 'Car' : 'Motorcycle'
           })`,
@@ -4066,6 +4104,9 @@ export default function App() {
               externalCalendarSyncEnabled={externalSyncEnabled}
               onSyncTaskCalendar={handleSyncDashboardTask}
               onOpenNewExpense={(pid, allocId) => openNewExpense(pid, allocId)}
+              onUpdateProjectBudget={(pid, data) => {
+                if (!isReadOnly) handleUpdateProjectBudget(pid, data);
+              }}
               onUpdateExpenseAllocation={(expense, allocId) => {
                 if (!isReadOnly) handleUpdateExpenseAllocation(expense, allocId);
               }}
@@ -4391,7 +4432,6 @@ export default function App() {
         open={projectModalOpen}
         editingProject={editingProject}
         projectCategories={workspace.projectCategories}
-        defaultBudgetLimit={workspace.settings.defaultProjectBudget}
         hoursPerManday={workspace.settings.hoursPerManday ?? 8}
         onClose={() => setProjectModalOpen(false)}
         onSave={handleSaveProject}

@@ -4,18 +4,15 @@ import { Project, ProjectCategory, ProjectStatus, WorkTrack } from '../types';
 import { createDefaultProjectCategories } from '../data/seedData';
 import {
   addDaysISO,
-  formatCurrency,
   getCategoryCodePrefix,
   getTodayISO,
 } from '../utils/format';
 import { useBodyScrollLock } from '../utils/useBodyScrollLock';
-import { FormattedNumberInput } from './FormattedNumberInput';
 
 interface ProjectModalProps {
   open: boolean;
   editingProject: Project | null;
   projectCategories?: ProjectCategory[];
-  defaultBudgetLimit?: number;
   hoursPerManday?: number;
   onClose: () => void;
   onSave: (data: Omit<Project, 'id' | 'createdAt'>, existingId?: string) => void;
@@ -34,7 +31,6 @@ export const ProjectModal: React.FC<ProjectModalProps> = ({
   open,
   editingProject,
   projectCategories,
-  defaultBudgetLimit = 10000000,
   hoursPerManday = 8,
   onClose,
   onSave,
@@ -52,9 +48,6 @@ export const ProjectModal: React.FC<ProjectModalProps> = ({
   const [clientOrDept, setClientOrDept] = useState('');
   const [track, setTrack] = useState<WorkTrack>(categories[0]?.id ?? 'fulltime');
   const [status, setStatus] = useState<ProjectStatus>('active');
-  const [budgetTransport, setBudgetTransport] = useState<number | ''>(0);
-  const [budgetLabour, setBudgetLabour] = useState<number | ''>(0);
-  const [budgetOther, setBudgetOther] = useState<number | ''>(defaultBudgetLimit);
   const [allocatedMandays, setAllocatedMandays] = useState('');
   const [startDate, setStartDate] = useState(getTodayISO());
   const [targetEndDate, setTargetEndDate] = useState(addDaysISO(getTodayISO(), 21));
@@ -72,12 +65,6 @@ export const ProjectModal: React.FC<ProjectModalProps> = ({
       setClientOrDept(editingProject.clientOrDept);
       setTrack(editingProject.track || categories[0]?.id || 'fulltime');
       setStatus(editingProject.status);
-      const tBudget = Math.max(0, Number(editingProject.budgetTransport) || 0);
-      const lBudget = Math.max(0, Number(editingProject.budgetLabour) || 0);
-      const total = Math.max(0, Number(editingProject.budgetLimit) || 0);
-      setBudgetTransport(tBudget);
-      setBudgetLabour(lBudget);
-      setBudgetOther(Math.max(0, total - tBudget - lBudget));
       setAllocatedMandays(
         editingProject.allocatedMandays > 0
           ? String(editingProject.allocatedMandays)
@@ -97,9 +84,6 @@ export const ProjectModal: React.FC<ProjectModalProps> = ({
       setClientOrDept('');
       setTrack(defaultTrack);
       setStatus('active');
-      setBudgetTransport(0);
-      setBudgetLabour(0);
-      setBudgetOther(defaultBudgetLimit);
       setAllocatedMandays('');
       setStartDate(today);
       setTargetEndDate(addDaysISO(today, 21));
@@ -107,7 +91,7 @@ export const ProjectModal: React.FC<ProjectModalProps> = ({
       setAccentColor(firstCat?.color || '#2563eb');
     }
     setError('');
-  }, [open, editingProject, defaultBudgetLimit, categories]);
+  }, [open, editingProject, categories]);
 
   if (!open) return null;
 
@@ -117,11 +101,6 @@ export const ProjectModal: React.FC<ProjectModalProps> = ({
     Number.isFinite(previewMandays) && previewMandays > 0
       ? Math.round(previewMandays * safeHoursPerManday * 10) / 10
       : 0;
-
-  const parsedTransport = Math.max(0, Number(budgetTransport === '' ? 0 : budgetTransport) || 0);
-  const parsedLabour = Math.max(0, Number(budgetLabour === '' ? 0 : budgetLabour) || 0);
-  const parsedOther = Math.max(0, Number(budgetOther === '' ? 0 : budgetOther) || 0);
-  const totalBudgetLimit = parsedTransport + parsedLabour + parsedOther;
 
   const handleSelectTrack = (nextTrack: WorkTrack) => {
     const prevPrefix = getCategoryCodePrefix(track, categories);
@@ -155,17 +134,6 @@ export const ProjectModal: React.FC<ProjectModalProps> = ({
       setError('Project name is required.');
       return;
     }
-    if (
-      Number.isNaN(parsedTransport) ||
-      parsedTransport < 0 ||
-      Number.isNaN(parsedLabour) ||
-      parsedLabour < 0 ||
-      Number.isNaN(parsedOther) ||
-      parsedOther < 0
-    ) {
-      setError('Budget allocations must be 0 or greater.');
-      return;
-    }
     const parsedMandays = Number(allocatedMandays.replace(',', '.'));
     if (!allocatedMandays.trim() || !Number.isFinite(parsedMandays) || parsedMandays <= 0) {
       setError('Mandays allocation is required and must be greater than 0.');
@@ -178,9 +146,13 @@ export const ProjectModal: React.FC<ProjectModalProps> = ({
         clientOrDept: clientOrDept.trim() || 'Customer',
         track,
         status,
-        budgetLimit: totalBudgetLimit,
-        budgetTransport: parsedTransport,
-        budgetLabour: parsedLabour,
+        budgetLimit: editingProject ? Math.max(0, Number(editingProject.budgetLimit) || 0) : 0,
+        budgetTransport: editingProject
+          ? Math.max(0, Number(editingProject.budgetTransport) || 0)
+          : 0,
+        budgetLabour: editingProject
+          ? Math.max(0, Number(editingProject.budgetLabour) || 0)
+          : 0,
         allocatedMandays: Math.round(parsedMandays * 100) / 100,
         startDate,
         targetEndDate,
@@ -287,59 +259,6 @@ export const ProjectModal: React.FC<ProjectModalProps> = ({
                   className="mt-1.5 w-full rounded-md border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 focus:border-blue-600 focus:outline-none"
                 />
               </label>
-            </div>
-
-            {/* Detailed Budget Allocation */}
-            <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-3.5 space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="text-xs font-semibold uppercase tracking-wider text-slate-700">
-                  Budget Allocation Breakdown
-                </span>
-                <span className="font-mono text-sm font-bold text-slate-900 tabular-nums">
-                  Total: {formatCurrency(totalBudgetLimit)}
-                </span>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <label className="block text-xs font-medium text-slate-700">
-                  Transport Budget
-                  <div className="mt-1.5">
-                    <FormattedNumberInput
-                      min={0}
-                      value={budgetTransport}
-                      onChange={setBudgetTransport}
-                      placeholder="0"
-                      aria-label="Transport budget allocation"
-                    />
-                  </div>
-                </label>
-
-                <label className="block text-xs font-medium text-slate-700">
-                  Labour Cost Budget
-                  <div className="mt-1.5">
-                    <FormattedNumberInput
-                      min={0}
-                      value={budgetLabour}
-                      onChange={setBudgetLabour}
-                      placeholder="0"
-                      aria-label="Labour cost budget allocation"
-                    />
-                  </div>
-                </label>
-
-                <label className="block text-xs font-medium text-slate-700">
-                  Other / Operational
-                  <div className="mt-1.5">
-                    <FormattedNumberInput
-                      min={0}
-                      value={budgetOther}
-                      onChange={setBudgetOther}
-                      placeholder="10.000.000"
-                      aria-label="Other operational budget allocation"
-                    />
-                  </div>
-                </label>
-              </div>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">

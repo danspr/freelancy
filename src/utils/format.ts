@@ -267,14 +267,9 @@ export interface ProjectBudgetAllocationBreakdownItem {
 
 export interface ProjectBudgetBreakdown {
   totalBudget: number;
-  transportAllocated: number;
-  labourAllocated: number;
   customAllocated: number;
-  otherAllocated: number;
-  transportSpent: number;
-  labourSpent: number;
+  unallocatedBudget: number;
   customSpent: number;
-  otherSpent: number;
   unallocatedSpent: number;
   totalSpent: number;
   customItems: ProjectBudgetAllocationBreakdownItem[];
@@ -288,15 +283,6 @@ export function getExpenseAllocationInfo(
   if (!id || id === '__unallocated__') {
     return { id: '__unallocated__', label: 'Unallocation', color: '#94a3b8' };
   }
-  if (id === '__transport__') {
-    return { id, label: 'Transport Budget', color: '#d97706' };
-  }
-  if (id === '__labour__') {
-    return { id, label: 'Labour Cost Budget', color: '#4f46e5' };
-  }
-  if (id === '__other__') {
-    return { id, label: 'General / Operational', color: '#475569' };
-  }
   const matched = allocations.find((a) => a.id === id);
   if (!matched) {
     return { id: '__unallocated__', label: 'Unallocation', color: '#94a3b8' };
@@ -305,13 +291,11 @@ export function getExpenseAllocationInfo(
 }
 
 export function getProjectBudgetBreakdown(
-  project: Pick<Project, 'id' | 'budgetLimit' | 'budgetTransport' | 'budgetLabour'>,
+  project: Pick<Project, 'id' | 'budgetLimit'>,
   expenses: Expense[],
   projectBudgetAllocations: ProjectBudgetAllocation[] = []
 ): ProjectBudgetBreakdown {
   const totalBudget = Math.max(0, Number(project.budgetLimit) || 0);
-  const transportAllocated = Math.max(0, Number(project.budgetTransport) || 0);
-  const labourAllocated = Math.max(0, Number(project.budgetLabour) || 0);
 
   const projectAllocs = projectBudgetAllocations.filter(
     (a) => a.projectId === project.id
@@ -323,14 +307,8 @@ export function getProjectBudgetBreakdown(
     (sum, a) => sum + Math.max(0, Number(a.allocatedAmount) || 0),
     0
   );
-  const otherAllocated = Math.max(
-    0,
-    totalBudget - transportAllocated - labourAllocated - customAllocated
-  );
+  const unallocatedBudget = Math.max(0, totalBudget - customAllocated);
 
-  let transportSpent = 0;
-  let labourSpent = 0;
-  let otherSpent = 0;
   let unallocatedSpent = 0;
 
   for (const exp of expenses) {
@@ -341,12 +319,6 @@ export function getProjectBudgetBreakdown(
         exp.budgetAllocationId,
         (spentByAllocId.get(exp.budgetAllocationId) ?? 0) + amt
       );
-    } else if (exp.budgetAllocationId === '__transport__') {
-      transportSpent += amt;
-    } else if (exp.budgetAllocationId === '__labour__') {
-      labourSpent += amt;
-    } else if (exp.budgetAllocationId === '__other__') {
-      otherSpent += amt;
     } else {
       unallocatedSpent += amt;
     }
@@ -367,17 +339,11 @@ export function getProjectBudgetBreakdown(
 
   return {
     totalBudget,
-    transportAllocated,
-    labourAllocated,
     customAllocated,
-    otherAllocated,
-    transportSpent,
-    labourSpent,
+    unallocatedBudget,
     customSpent,
-    otherSpent,
     unallocatedSpent,
-    totalSpent:
-      transportSpent + labourSpent + customSpent + otherSpent + unallocatedSpent,
+    totalSpent: customSpent + unallocatedSpent,
     customItems,
   };
 }

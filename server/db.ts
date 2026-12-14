@@ -3104,10 +3104,7 @@ export function sanitizeWorkspacePayload(raw: unknown): DbWorkspaceState {
     seenExpenseIds.add(id);
     const rawAllocId = str(e.budgetAllocationId, '', 120).trim();
     const validAllocId =
-      rawAllocId === '__transport__' ||
-      rawAllocId === '__labour__' ||
-      rawAllocId === '__other__' ||
-      (rawAllocId && seenBudgetAllocationProjectMap.get(rawAllocId) === projectId)
+      rawAllocId && seenBudgetAllocationProjectMap.get(rawAllocId) === projectId
         ? rawAllocId
         : undefined;
     expenses.push({
