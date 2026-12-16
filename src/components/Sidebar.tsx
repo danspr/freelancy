@@ -65,7 +65,7 @@ const NAV_ITEMS: Array<{
 }> = [
   { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
   { id: 'daily_tasks', label: 'Daily Task', icon: CheckCircle2 },
-  { id: 'projects', label: 'Projects & Tasks', icon: FolderKanban },
+  { id: 'projects', label: 'Projects', icon: FolderKanban },
   { id: 'tasks', label: 'All Tasks', icon: ListTodo },
   { id: 'calendar', label: 'Calendar Timeline', icon: Calendar },
   { id: 'visits', label: 'Customer Visits', icon: MapPin },

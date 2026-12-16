@@ -91,7 +91,7 @@ interface SettingsViewProps {
 
 const SECTION_NAMES: Record<WorkspaceSection, string> = {
   dashboard: 'Dashboard',
-  projects: 'Projects & Tasks',
+  projects: 'Projects',
   daily_tasks: 'Daily Task',
   tasks: 'All Tasks',
   calendar: 'Calendar Timeline',

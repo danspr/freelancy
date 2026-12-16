@@ -120,7 +120,7 @@ import { OfflineIndicator } from './components/OfflineIndicator';
 
 const SECTION_TITLES: Record<WorkspaceSection, string> = {
   dashboard: 'Dashboard',
-  projects: 'Projects & Tasks',
+  projects: 'Projects',
   daily_tasks: 'Daily Task',
   tasks: 'All Tasks',
   calendar: 'Calendar Timeline',
@@ -4493,9 +4493,7 @@ export default function App() {
         }}
         projectDetailContext={sidebarProjectDetailContext}
         currentUser={localUser}
-        onOpenMore={() => setMobileNavOpen(true)}
         mobileMenuOpen={mobileNavOpen}
-        alertCount={visibleAlerts.length}
       />
 
       {/* Modals & Drawers */}

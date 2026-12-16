@@ -56,7 +56,7 @@ const SECTION_OPTIONS: Array<{
     label: 'Daily Task',
     description: "Today's planned tasks, deadlines, meetings, and customer visits",
   },
-  { id: 'projects', label: 'Projects & Tasks', description: 'Manage projects, tasks, and archive' },
+  { id: 'projects', label: 'Projects', description: 'Manage projects, tasks, and archive' },
   { id: 'tasks', label: 'All Tasks', description: 'Maintain and track tasks across all projects' },
   { id: 'calendar', label: 'Calendar Timeline', description: 'Deadlines, plans, and synced calendars' },
   { id: 'visits', label: 'Customer Visits', description: 'Visit schedule and gas/toll trip logs' },

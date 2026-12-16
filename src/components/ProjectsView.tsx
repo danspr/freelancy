@@ -1082,7 +1082,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
           <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
             <div>
               <h1 className="font-display text-2xl font-bold tracking-tight text-slate-900">
-                Projects & Task Assignments
+                Projects
               </h1>
               <p className="mt-1 text-sm text-slate-600">
                 Select any project from the list to open its dedicated dashboard, tasks, budget, visits, and work logs.
