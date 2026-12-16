@@ -14,6 +14,7 @@ interface ProjectModalProps {
   editingProject: Project | null;
   projectCategories?: ProjectCategory[];
   hoursPerManday?: number;
+  defaultMandayCost?: number;
   onClose: () => void;
   onSave: (data: Omit<Project, 'id' | 'createdAt'>, existingId?: string) => void;
 }
@@ -32,6 +33,7 @@ export const ProjectModal: React.FC<ProjectModalProps> = ({
   editingProject,
   projectCategories,
   hoursPerManday = 8,
+  defaultMandayCost = 850000,
   onClose,
   onSave,
 }) => {
@@ -154,6 +156,16 @@ export const ProjectModal: React.FC<ProjectModalProps> = ({
           ? Math.max(0, Number(editingProject.budgetLabour) || 0)
           : 0,
         allocatedMandays: Math.round(parsedMandays * 100) / 100,
+        mandaysAsBudgetEnabled: editingProject
+          ? Boolean(editingProject.mandaysAsBudgetEnabled)
+          : false,
+        mandaysBudgetAllocationId: editingProject?.mandaysBudgetAllocationId,
+        mandaysUnitCost:
+          editingProject &&
+          typeof editingProject.mandaysUnitCost === 'number' &&
+          Number.isFinite(editingProject.mandaysUnitCost)
+            ? Math.max(0, Math.round(editingProject.mandaysUnitCost))
+            : Math.max(0, Math.round(defaultMandayCost || 850000)),
         startDate,
         targetEndDate,
         description: description.trim(),

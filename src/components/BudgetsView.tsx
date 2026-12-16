@@ -17,14 +17,17 @@ import {
   Project,
   ProjectBudgetAllocation,
   ProjectCategory,
+  WorkLog,
 } from '../types';
 import {
   expenseCategoryLabel,
   formatCurrency,
   formatFullDate,
+  formatMandays,
   formatShortDate,
   getExpenseAllocationInfo,
   getProjectBudgetBreakdown,
+  getProjectMandaysBudgetUsage,
   groupProjectsByCategory,
   trackLabel,
 } from '../utils/format';
@@ -37,6 +40,9 @@ interface BudgetsViewProps {
   projectCategories?: ProjectCategory[];
   projectBudgetAllocations?: ProjectBudgetAllocation[];
   expenses: Expense[];
+  workLogs?: WorkLog[];
+  hoursPerManday?: number;
+  defaultMandayCost?: number;
   budgetWarningPercent: number;
   isReadOnly?: boolean;
   onOpenNewExpense: (projectId?: string, budgetAllocationId?: string) => void;
@@ -78,6 +84,9 @@ export const BudgetsView: React.FC<BudgetsViewProps> = ({
   projectCategories,
   projectBudgetAllocations = [],
   expenses,
+  workLogs = [],
+  hoursPerManday = 8,
+  defaultMandayCost = 850000,
   budgetWarningPercent,
   isReadOnly = false,
   onOpenNewExpense,
@@ -157,11 +166,25 @@ export const BudgetsView: React.FC<BudgetsViewProps> = ({
     for (const exp of expenses) {
       map.set(exp.projectId, (map.get(exp.projectId) ?? 0) + exp.amount);
     }
+    for (const proj of projects) {
+      const mandaysCost = getProjectMandaysBudgetUsage(
+        proj,
+        workLogs,
+        hoursPerManday,
+        defaultMandayCost
+      ).totalCost;
+      if (mandaysCost > 0) {
+        map.set(proj.id, (map.get(proj.id) ?? 0) + mandaysCost);
+      }
+    }
     return map;
-  }, [expenses]);
+  }, [expenses, projects, workLogs, hoursPerManday, defaultMandayCost]);
 
   const totalAllocated = projects.reduce((sum, p) => sum + p.budgetLimit, 0);
-  const totalSpent = expenses.reduce((sum, e) => sum + e.amount, 0);
+  const totalSpent = useMemo(
+    () => Array.from(spendByProject.values()).reduce((sum, v) => sum + v, 0),
+    [spendByProject]
+  );
   const remaining = totalAllocated - totalSpent;
 
   const warningProjectsCount = projects.filter((p) => {
@@ -319,7 +342,8 @@ export const BudgetsView: React.FC<BudgetsViewProps> = ({
             const breakdown = getProjectBudgetBreakdown(
               selectedMobileProject,
               expenses,
-              projectBudgetAllocations
+              projectBudgetAllocations,
+              { workLogs, hoursPerManday, defaultMandayCost }
             );
             const pct =
               selectedMobileProject.budgetLimit > 0
@@ -454,6 +478,12 @@ export const BudgetsView: React.FC<BudgetsViewProps> = ({
                                 }}
                               />
                             </div>
+                            {ci.mandaysCost > 0 && (
+                              <div className="mt-1 text-[11px] font-mono text-slate-500 tabular-nums">
+                                incl. {formatMandays(breakdown.mandaysLogged)} md work log (
+                                {formatCurrency(ci.mandaysCost)})
+                              </div>
+                            )}
                             {!isReadOnly && (
                               <div className="mt-2 flex items-center justify-between gap-2 text-[11px]">
                                 <button
@@ -517,7 +547,9 @@ export const BudgetsView: React.FC<BudgetsViewProps> = ({
                           </span>
                         </div>
                         <div className="mt-1 text-[11px] text-slate-500">
-                          Expenses not assigned to a specific budget bucket
+                          {breakdown.unallocatedMandaysCost > 0
+                            ? `Includes ${formatMandays(breakdown.mandaysLogged)} md work log (${formatCurrency(breakdown.unallocatedMandaysCost)})`
+                            : 'Expenses not assigned to a specific budget bucket'}
                         </div>
                       </div>
                     )}
@@ -776,7 +808,8 @@ export const BudgetsView: React.FC<BudgetsViewProps> = ({
             const breakdown = getProjectBudgetBreakdown(
               project,
               expenses,
-              projectBudgetAllocations
+              projectBudgetAllocations,
+              { workLogs, hoursPerManday, defaultMandayCost }
             );
             const spent = breakdown.totalSpent;
             const pct =
@@ -919,6 +952,9 @@ export const BudgetsView: React.FC<BudgetsViewProps> = ({
                             <span className="font-mono text-slate-900 tabular-nums">
                               {formatCurrency(ci.spent)} /{' '}
                               {formatCurrency(ci.allocation.allocatedAmount)}
+                              {ci.mandaysCost > 0
+                                ? ` (+${formatMandays(breakdown.mandaysLogged)} md)`
+                                : ''}
                             </span>
                             {!isReadOnly && (
                               <span className="inline-flex items-center gap-0.5 pl-0.5 border-l border-slate-200">

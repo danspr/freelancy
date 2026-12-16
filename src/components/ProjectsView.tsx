@@ -52,6 +52,7 @@ import {
   formatTimeRange,
   getExpenseAllocationInfo,
   getProjectBudgetBreakdown,
+  getProjectMandaysBudgetUsage,
   getTaskPlanDates,
   groupProjectsByCategory,
   isValidISODate,
@@ -77,6 +78,7 @@ interface ProjectsViewProps {
   visits: CustomerVisit[];
   workLogs: WorkLog[];
   hoursPerManday?: number;
+  defaultMandayCost?: number;
   budgetWarningPercent?: number;
   isReadOnly?: boolean;
   selectedProjectId: string | null;
@@ -112,6 +114,14 @@ interface ProjectsViewProps {
   onUpdateProjectBudget?: (
     projectId: string,
     data: { budgetLimit: number }
+  ) => void;
+  onUpdateProjectMandayBudget?: (
+    projectId: string,
+    data: {
+      mandaysAsBudgetEnabled: boolean;
+      mandaysBudgetAllocationId?: string;
+      mandaysUnitCost: number;
+    }
   ) => void;
   onUpdateExpenseAllocation?: (
     expense: Expense,
@@ -166,6 +176,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
   visits,
   workLogs,
   hoursPerManday = 8,
+  defaultMandayCost = 850000,
   budgetWarningPercent = 80,
   isReadOnly = false,
   selectedProjectId,
@@ -190,6 +201,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
   onSyncTaskCalendar,
   onOpenNewExpense,
   onUpdateProjectBudget,
+  onUpdateProjectMandayBudget,
   onUpdateExpenseAllocation,
   onAddProjectBudgetAllocation,
   onUpdateProjectBudgetAllocation,
@@ -264,6 +276,11 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
   // Apply Task Category Template modal state
   const [applyTemplateModalOpen, setApplyTemplateModalOpen] = useState(false);
   const [selectedTemplateId, setSelectedTemplateId] = useState('');
+
+  // Per-project Mandays as Budget Usage draft cost input
+  const [mandaysUnitCostDraft, setMandaysUnitCostDraft] = useState<number | ''>(
+    defaultMandayCost
+  );
 
   useBodyScrollLock(
     mobileFilterModalOpen ||
@@ -361,6 +378,16 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
       }
     }
   }, [activeProject?.id, onChangeDetailTab]);
+
+  useEffect(() => {
+    if (!activeProject) return;
+    const rawUnitCost =
+      typeof activeProject.mandaysUnitCost === 'number' &&
+      Number.isFinite(activeProject.mandaysUnitCost)
+        ? Math.max(0, Math.round(activeProject.mandaysUnitCost))
+        : Math.max(0, Math.round(defaultMandayCost || 850000));
+    setMandaysUnitCostDraft(rawUnitCost);
+  }, [activeProject?.id, activeProject?.mandaysUnitCost, defaultMandayCost]);
 
   useEffect(() => {
     if (!projectActionsOpen) return;
@@ -657,13 +684,26 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
       .sort((a, b) => a.visitDate.localeCompare(b.visitDate));
   }, [visits, activeProject]);
 
+  const safeHoursPerManday = hoursPerManday > 0 ? hoursPerManday : 8;
+
   const spendMap = useMemo(() => {
     const map = new Map<string, number>();
     for (const e of expenses) {
       map.set(e.projectId, (map.get(e.projectId) ?? 0) + e.amount);
     }
+    for (const proj of projects) {
+      const mandaysCost = getProjectMandaysBudgetUsage(
+        proj,
+        workLogs,
+        safeHoursPerManday,
+        defaultMandayCost
+      ).totalCost;
+      if (mandaysCost > 0) {
+        map.set(proj.id, (map.get(proj.id) ?? 0) + mandaysCost);
+      }
+    }
     return map;
-  }, [expenses]);
+  }, [expenses, projects, workLogs, safeHoursPerManday, defaultMandayCost]);
 
   const loggedMinutesMap = useMemo(() => {
     const map = new Map<string, number>();
@@ -714,10 +754,35 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
         ? getProjectBudgetBreakdown(
             activeProject,
             expenses,
-            projectBudgetAllocations
+            projectBudgetAllocations,
+            {
+              workLogs,
+              hoursPerManday: safeHoursPerManday,
+              defaultMandayCost,
+            }
           )
         : null,
-    [activeProject, expenses, projectBudgetAllocations]
+    [
+      activeProject,
+      expenses,
+      projectBudgetAllocations,
+      workLogs,
+      safeHoursPerManday,
+      defaultMandayCost,
+    ]
+  );
+
+  const activeMandaysBudgetUsage = useMemo(
+    () =>
+      activeProject
+        ? getProjectMandaysBudgetUsage(
+            activeProject,
+            workLogs,
+            safeHoursPerManday,
+            defaultMandayCost
+          )
+        : null,
+    [activeProject, workLogs, safeHoursPerManday, defaultMandayCost]
   );
 
   const activeSpent = activeProject ? spendMap.get(activeProject.id) ?? 0 : 0;
@@ -728,8 +793,6 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
     activeProject && activeProject.budgetLimit > 0
       ? Math.round((activeSpent / activeProject.budgetLimit) * 100)
       : 0;
-
-  const safeHoursPerManday = hoursPerManday > 0 ? hoursPerManday : 8;
   const activeLoggedMinutes = useMemo(
     () => projectLogs.reduce((sum, log) => sum + (log.durationMinutes || 0), 0),
     [projectLogs]
@@ -1639,6 +1702,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                           key: ci.allocation.id,
                           label: ci.allocation.name,
                           spent: ci.spent,
+                          mandaysCost: ci.mandaysCost,
                           allocated: Math.max(0, Number(ci.allocation.allocatedAmount) || 0),
                           color: ci.allocation.color || '#2563eb',
                         })),
@@ -1648,6 +1712,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                                 key: '__unallocated__',
                                 label: 'Unallocation',
                                 spent: activeBudgetBreakdown.unallocatedSpent,
+                                mandaysCost: activeBudgetBreakdown.unallocatedMandaysCost,
                                 allocated: 0,
                                 color: '#94a3b8',
                               },
@@ -1765,6 +1830,11 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                                       }}
                                     />
                                   </div>
+                                  {item.mandaysCost > 0 && (
+                                    <div className="text-[11px] font-mono text-slate-500 tabular-nums">
+                                      incl. {formatMandays(activeBudgetBreakdown?.mandaysLogged ?? 0)} md work log ({formatCurrency(item.mandaysCost)})
+                                    </div>
+                                  )}
                                 </div>
                               );
                             })}
@@ -1901,6 +1971,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                           key: ci.allocation.id,
                           label: ci.allocation.name,
                           spent: ci.spent,
+                          mandaysCost: ci.mandaysCost,
                           allocated: Math.max(0, Number(ci.allocation.allocatedAmount) || 0),
                           tone: '',
                           color: ci.allocation.color || '#2563eb',
@@ -1911,6 +1982,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                                 key: '__unallocated__',
                                 label: 'Unallocation',
                                 spent: activeBudgetBreakdown.unallocatedSpent,
+                                mandaysCost: activeBudgetBreakdown.unallocatedMandaysCost,
                                 allocated: 0,
                                 tone: 'bg-slate-400',
                                 color: '#94a3b8',
@@ -1992,6 +2064,11 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                                     }}
                                   />
                                 </div>
+                                {item.mandaysCost > 0 && (
+                                  <div className="mt-1 text-[11px] font-mono text-slate-500 tabular-nums">
+                                    incl. {formatMandays(activeBudgetBreakdown.mandaysLogged)} md work log ({formatCurrency(item.mandaysCost)})
+                                  </div>
+                                )}
                               </div>
                             );
                           })}
@@ -3368,7 +3445,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                                     </span>
                                   </span>
                                 </div>
-                                <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
+                                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
                                   <div
                                     className="h-full rounded-full"
                                     style={{
@@ -3384,6 +3461,11 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                                     }}
                                   />
                                 </div>
+                                {ci.mandaysCost > 0 && (
+                                  <div className="text-[11px] font-mono text-slate-500 tabular-nums">
+                                    incl. {formatMandays(activeBudgetBreakdown.mandaysLogged)} md work log ({formatCurrency(ci.mandaysCost)})
+                                  </div>
+                                )}
                                 <div className="flex items-center justify-between gap-2 text-[11px]">
                                   <button
                                     type="button"
@@ -3452,6 +3534,11 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                                   {formatCurrency(activeBudgetBreakdown.unallocatedSpent)} spent
                                 </span>
                               </div>
+                              {activeBudgetBreakdown.unallocatedMandaysCost > 0 && (
+                                <div className="text-[11px] font-mono text-slate-500 tabular-nums">
+                                  incl. {formatMandays(activeBudgetBreakdown.mandaysLogged)} md work log ({formatCurrency(activeBudgetBreakdown.unallocatedMandaysCost)})
+                                </div>
+                              )}
                               <div className="flex items-center justify-between text-[11px]">
                                 <button
                                   type="button"
@@ -3658,6 +3745,11 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                                       }}
                                     />
                                   </div>
+                                  {ci.mandaysCost > 0 && (
+                                    <div className="text-[11px] font-mono text-slate-500 tabular-nums">
+                                      incl. {formatMandays(activeBudgetBreakdown.mandaysLogged)} md work log ({formatCurrency(ci.mandaysCost)})
+                                    </div>
+                                  )}
                                   {!isReadOnly && (
                                     <div className="flex items-center justify-between gap-2 pt-0.5 text-[11px]">
                                       <button
@@ -3729,6 +3821,11 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                                     style={{ width: '100%' }}
                                   />
                                 </div>
+                                {activeBudgetBreakdown.unallocatedMandaysCost > 0 && (
+                                  <div className="text-[11px] font-mono text-slate-500 tabular-nums">
+                                    incl. {formatMandays(activeBudgetBreakdown.mandaysLogged)} md work log ({formatCurrency(activeBudgetBreakdown.unallocatedMandaysCost)})
+                                  </div>
+                                )}
                                 <div className="flex items-center justify-between gap-2 pt-0.5 text-[11px]">
                                   <button
                                     type="button"
@@ -4434,6 +4531,206 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                         (c) => c.id === workLogCategoryFilter
                       ) ?? null;
 
+              const mandaysEnabled = Boolean(activeProject.mandaysAsBudgetEnabled);
+              const savedMandayUnitCost =
+                activeMandaysBudgetUsage?.unitCost ??
+                Math.max(0, Math.round(defaultMandayCost || 850000));
+              const effectiveMandayUnitCost =
+                mandaysUnitCostDraft === ''
+                  ? savedMandayUnitCost
+                  : Math.max(0, Math.round(Number(mandaysUnitCostDraft) || 0));
+              const selectedMandayAllocId =
+                activeProject.mandaysBudgetAllocationId &&
+                activeProjectBudgetAllocations.some(
+                  (a) => a.id === activeProject.mandaysBudgetAllocationId
+                )
+                  ? activeProject.mandaysBudgetAllocationId
+                  : '';
+              const selectedMandayAllocObj = selectedMandayAllocId
+                ? activeProjectBudgetAllocations.find((a) => a.id === selectedMandayAllocId) ??
+                  null
+                : null;
+              const projectedMandaysBudgetCost = Math.round(
+                activeLoggedMandays * effectiveMandayUnitCost
+              );
+              const mandayCostDirty =
+                mandaysEnabled && effectiveMandayUnitCost !== savedMandayUnitCost;
+
+              const handleToggleMandaysBudget = () => {
+                if (isReadOnly || !onUpdateProjectMandayBudget) return;
+                const nextEnabled = !mandaysEnabled;
+                const nextCost =
+                  effectiveMandayUnitCost > 0
+                    ? effectiveMandayUnitCost
+                    : Math.max(0, Math.round(defaultMandayCost || 850000));
+                if (mandaysUnitCostDraft === '' || mandaysUnitCostDraft === 0) {
+                  setMandaysUnitCostDraft(nextCost);
+                }
+                onUpdateProjectMandayBudget(activeProject.id, {
+                  mandaysAsBudgetEnabled: nextEnabled,
+                  mandaysBudgetAllocationId: selectedMandayAllocId || undefined,
+                  mandaysUnitCost: nextCost,
+                });
+              };
+
+              const handleSelectMandaysAllocation = (nextAllocId: string) => {
+                if (isReadOnly || !onUpdateProjectMandayBudget) return;
+                onUpdateProjectMandayBudget(activeProject.id, {
+                  mandaysAsBudgetEnabled: mandaysEnabled,
+                  mandaysBudgetAllocationId: nextAllocId || undefined,
+                  mandaysUnitCost: effectiveMandayUnitCost,
+                });
+              };
+
+              const handleCommitMandaysUnitCost = () => {
+                if (isReadOnly || !onUpdateProjectMandayBudget) return;
+                const nextCost =
+                  mandaysUnitCostDraft === ''
+                    ? Math.max(0, Math.round(defaultMandayCost || 850000))
+                    : Math.max(0, Math.round(Number(mandaysUnitCostDraft) || 0));
+                setMandaysUnitCostDraft(nextCost);
+                if (nextCost !== savedMandayUnitCost) {
+                  onUpdateProjectMandayBudget(activeProject.id, {
+                    mandaysAsBudgetEnabled: mandaysEnabled,
+                    mandaysBudgetAllocationId: selectedMandayAllocId || undefined,
+                    mandaysUnitCost: nextCost,
+                  });
+                }
+              };
+
+              const renderMandaysBudgetControl = (isMobile: boolean) => (
+                <div
+                  className={
+                    isMobile
+                      ? 'rounded-lg border border-slate-200 bg-white px-3.5 py-3 space-y-3'
+                      : 'rounded-lg border border-slate-200 bg-slate-50/70 p-4 space-y-3'
+                  }
+                >
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <div className="text-xs font-semibold text-slate-900">
+                        Count Mandays as Budget Usage
+                      </div>
+                      <div className="mt-0.5 text-[11px] text-slate-500">
+                        {mandaysEnabled ? (
+                          <span className="font-mono tabular-nums text-slate-700">
+                            {formatMandays(activeLoggedMandays)} md ×{' '}
+                            {formatCurrency(effectiveMandayUnitCost)} ={' '}
+                            <strong className="text-slate-900">
+                              {formatCurrency(projectedMandaysBudgetCost)}
+                            </strong>{' '}
+                            → {selectedMandayAllocObj ? selectedMandayAllocObj.name : 'Unallocation'}
+                          </span>
+                        ) : (
+                          `Charge logged mandays to a budget allocation (default ${formatCurrency(
+                            defaultMandayCost
+                          )}/md)`
+                        )}
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={mandaysEnabled}
+                      aria-label="Enable mandays as budget usage"
+                      disabled={isReadOnly || !onUpdateProjectMandayBudget}
+                      onClick={handleToggleMandaysBudget}
+                      className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full border-2 border-transparent transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 disabled:cursor-not-allowed disabled:opacity-50 ${
+                        mandaysEnabled ? 'bg-blue-600' : 'bg-slate-300'
+                      }`}
+                    >
+                      <span
+                        className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow-xs transition-transform ${
+                          mandaysEnabled ? 'translate-x-5' : 'translate-x-0'
+                        }`}
+                      />
+                    </button>
+                  </div>
+
+                  {mandaysEnabled && (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2.5 border-t border-slate-200">
+                      <label className="block text-xs text-slate-700">
+                        <span className="flex items-center justify-between gap-2 font-medium">
+                          <span>Budget Allocation</span>
+                          {!isReadOnly &&
+                            onAddProjectBudgetAllocation &&
+                            activeProjectBudgetAllocations.length === 0 && (
+                              <button
+                                type="button"
+                                onClick={openNewBudgetAllocationModal}
+                                className="text-[11px] font-semibold text-blue-600 hover:text-blue-800"
+                              >
+                                + Add Allocation
+                              </button>
+                            )}
+                        </span>
+                        <select
+                          value={selectedMandayAllocId}
+                          disabled={isReadOnly || !onUpdateProjectMandayBudget}
+                          onChange={(e) => handleSelectMandaysAllocation(e.target.value)}
+                          aria-label="Budget allocation for mandays usage"
+                          className="mt-1.5 w-full min-h-[40px] sm:min-h-[38px] rounded-md border border-slate-200 bg-white px-3 py-1.5 text-sm sm:text-xs font-medium text-slate-900 focus:border-blue-600 focus:outline-none disabled:opacity-60"
+                        >
+                          <option value="">Unallocation</option>
+                          {activeProjectBudgetAllocations.map((alloc) => (
+                            <option key={alloc.id} value={alloc.id}>
+                              {alloc.name} ({formatCurrency(alloc.allocatedAmount)})
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+
+                      <div className="block text-xs text-slate-700">
+                        <div className="flex items-center justify-between gap-2 font-medium">
+                          <label htmlFor={`manday-cost-${isMobile ? 'm' : 'd'}`}>
+                            Cost per 1 Manday
+                          </label>
+                          {!isReadOnly && mandayCostDirty && (
+                            <button
+                              type="button"
+                              onClick={handleCommitMandaysUnitCost}
+                              className="text-[11px] font-semibold text-blue-600 hover:text-blue-800"
+                            >
+                              Save Rate
+                            </button>
+                          )}
+                        </div>
+                        <div className="mt-1.5 flex items-center gap-2">
+                          <div className="flex-1">
+                            <FormattedNumberInput
+                              id={`manday-cost-${isMobile ? 'm' : 'd'}`}
+                              min={0}
+                              value={mandaysUnitCostDraft}
+                              disabled={isReadOnly || !onUpdateProjectMandayBudget}
+                              onChange={setMandaysUnitCostDraft}
+                              onBlur={handleCommitMandaysUnitCost}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter') {
+                                  e.preventDefault();
+                                  handleCommitMandaysUnitCost();
+                                }
+                              }}
+                              placeholder="850.000"
+                              aria-label="Cost per 1 manday"
+                            />
+                          </div>
+                          {!isReadOnly && mandayCostDirty && (
+                            <button
+                              type="button"
+                              onClick={handleCommitMandaysUnitCost}
+                              className="shrink-0 min-h-[40px] sm:min-h-[38px] rounded-md bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-700"
+                            >
+                              Apply
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              );
+
               return (
                 <div className="space-y-4 sm:space-y-6">
                   {/* Mobile Work Log View (compact, no duplicate mandays totals, selector-driven) */}
@@ -4491,6 +4788,8 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                         </div>
                       </div>
                     </div>
+
+                    {renderMandaysBudgetControl(true)}
 
                     <div className="grid grid-cols-3 gap-1 rounded-md bg-slate-200/70 p-0.5">
                       <button
@@ -4903,6 +5202,8 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                         </div>
                       </div>
                     </div>
+
+                    {renderMandaysBudgetControl(false)}
                   </section>
 
                   {/* Mandays Breakdown: By Category & By Task */}

@@ -383,6 +383,16 @@ export default function App() {
                 typeof p.allocatedMandays === 'number' && Number.isFinite(p.allocatedMandays)
                   ? Math.max(0, p.allocatedMandays)
                   : 0,
+              mandaysAsBudgetEnabled: Boolean(p.mandaysAsBudgetEnabled),
+              mandaysBudgetAllocationId:
+                typeof p.mandaysBudgetAllocationId === 'string' &&
+                p.mandaysBudgetAllocationId.trim()
+                  ? p.mandaysBudgetAllocationId.trim()
+                  : undefined,
+              mandaysUnitCost:
+                typeof p.mandaysUnitCost === 'number' && Number.isFinite(p.mandaysUnitCost)
+                  ? Math.max(0, Math.round(p.mandaysUnitCost))
+                  : fallbackDefaults.settings.defaultMandayCost,
             })),
             dailyTasks: Array.isArray(res.workspace.dailyTasks)
               ? res.workspace.dailyTasks
@@ -733,7 +743,8 @@ export default function App() {
         workspace.expenses,
         workspace.settings,
         workspace.visits,
-        workspace.maintenanceProjects
+        workspace.maintenanceProjects,
+        workspace.workLogs
       ),
     [
       workspace.projects,
@@ -742,6 +753,7 @@ export default function App() {
       workspace.settings,
       workspace.visits,
       workspace.maintenanceProjects,
+      workspace.workLogs,
     ]
   );
 
@@ -844,6 +856,52 @@ export default function App() {
     notifySuccess(
       'Project budget updated',
       `${target.code} · ${formatCurrency(budgetLimit)}`
+    );
+  };
+
+  const handleUpdateProjectMandayBudget = (
+    projectId: string,
+    data: {
+      mandaysAsBudgetEnabled: boolean;
+      mandaysBudgetAllocationId?: string;
+      mandaysUnitCost: number;
+    }
+  ) => {
+    const target = workspace.projects.find((p) => p.id === projectId);
+    if (!target) return;
+    const enabled = Boolean(data.mandaysAsBudgetEnabled);
+    const validAllocId =
+      data.mandaysBudgetAllocationId &&
+      workspace.projectBudgetAllocations.some(
+        (a) => a.id === data.mandaysBudgetAllocationId && a.projectId === projectId
+      )
+        ? data.mandaysBudgetAllocationId
+        : undefined;
+    const unitCost = Math.max(0, Math.round(Number(data.mandaysUnitCost) || 0));
+
+    setWorkspace((prev) => ({
+      ...prev,
+      projects: prev.projects.map((p) =>
+        p.id === projectId
+          ? {
+              ...p,
+              mandaysAsBudgetEnabled: enabled,
+              mandaysBudgetAllocationId: validAllocId,
+              mandaysUnitCost: unitCost,
+            }
+          : p
+      ),
+    }));
+
+    const allocName = validAllocId
+      ? workspace.projectBudgetAllocations.find((a) => a.id === validAllocId)?.name ??
+        'Unallocation'
+      : 'Unallocation';
+    notifySuccess(
+      enabled ? 'Mandays budget usage updated' : 'Mandays budget usage disabled',
+      enabled
+        ? `${target.code} · ${formatCurrency(unitCost)}/md -> ${allocName}`
+        : `${target.code} · ${target.name}`
     );
   };
 
@@ -2467,6 +2525,11 @@ export default function App() {
           projectBudgetAllocations: prev.projectBudgetAllocations.filter(
             (b) => b.id !== alloc.id
           ),
+          projects: prev.projects.map((p) =>
+            p.mandaysBudgetAllocationId === alloc.id
+              ? { ...p, mandaysBudgetAllocationId: undefined }
+              : p
+          ),
           expenses: prev.expenses.map((e) =>
             e.budgetAllocationId === alloc.id
               ? { ...e, budgetAllocationId: undefined }
@@ -4006,6 +4069,7 @@ export default function App() {
               visits={workspace.visits}
               workLogs={workspace.workLogs}
               hoursPerManday={workspace.settings.hoursPerManday ?? 8}
+              defaultMandayCost={workspace.settings.defaultMandayCost ?? 850000}
               alerts={visibleAlerts}
               externalCalendarSyncEnabled={externalSyncEnabled}
               googleConnected={googleConnected}
@@ -4047,6 +4111,7 @@ export default function App() {
               visits={workspace.visits}
               workLogs={workspace.workLogs}
               hoursPerManday={workspace.settings.hoursPerManday ?? 8}
+              defaultMandayCost={workspace.settings.defaultMandayCost ?? 850000}
               budgetWarningPercent={workspace.settings.budgetWarningPercent}
               isReadOnly={isReadOnly}
               selectedProjectId={selectedProjectId}
@@ -4106,6 +4171,9 @@ export default function App() {
               onOpenNewExpense={(pid, allocId) => openNewExpense(pid, allocId)}
               onUpdateProjectBudget={(pid, data) => {
                 if (!isReadOnly) handleUpdateProjectBudget(pid, data);
+              }}
+              onUpdateProjectMandayBudget={(pid, data) => {
+                if (!isReadOnly) handleUpdateProjectMandayBudget(pid, data);
               }}
               onUpdateExpenseAllocation={(expense, allocId) => {
                 if (!isReadOnly) handleUpdateExpenseAllocation(expense, allocId);
@@ -4283,6 +4351,9 @@ export default function App() {
               projectCategories={workspace.projectCategories}
               projectBudgetAllocations={workspace.projectBudgetAllocations}
               expenses={workspace.expenses}
+              workLogs={workspace.workLogs}
+              hoursPerManday={workspace.settings.hoursPerManday ?? 8}
+              defaultMandayCost={workspace.settings.defaultMandayCost ?? 850000}
               budgetWarningPercent={workspace.settings.budgetWarningPercent}
               isReadOnly={isReadOnly}
               onOpenNewExpense={openNewExpense}
@@ -4433,6 +4504,7 @@ export default function App() {
         editingProject={editingProject}
         projectCategories={workspace.projectCategories}
         hoursPerManday={workspace.settings.hoursPerManday ?? 8}
+        defaultMandayCost={workspace.settings.defaultMandayCost ?? 850000}
         onClose={() => setProjectModalOpen(false)}
         onSave={handleSaveProject}
       />
@@ -4465,6 +4537,9 @@ export default function App() {
         projectCategories={workspace.projectCategories}
         projectBudgetAllocations={workspace.projectBudgetAllocations}
         expenses={workspace.expenses}
+        workLogs={workspace.workLogs}
+        hoursPerManday={workspace.settings.hoursPerManday ?? 8}
+        defaultMandayCost={workspace.settings.defaultMandayCost ?? 850000}
         defaultProjectId={expenseDefaultProjectId}
         defaultBudgetAllocationId={expenseDefaultAllocationId}
         defaultAmount={workspace.settings.defaultExpenseAmount}

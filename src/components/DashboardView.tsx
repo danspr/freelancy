@@ -27,6 +27,7 @@ import {
   formatRelativeDeadline,
   formatShortDate,
   formatTaskPlanDates,
+  getProjectMandaysBudgetUsage,
   getTaskPlanDates,
   getTodayISO,
   isValidISODate,
@@ -44,6 +45,7 @@ interface DashboardViewProps {
   visits: CustomerVisit[];
   workLogs?: WorkLog[];
   hoursPerManday?: number;
+  defaultMandayCost?: number;
   alerts: AppAlert[];
   externalCalendarSyncEnabled: boolean;
   googleConnected: boolean;
@@ -74,6 +76,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   visits,
   workLogs = [],
   hoursPerManday = 8,
+  defaultMandayCost = 850000,
   alerts,
   externalCalendarSyncEnabled,
   googleConnected,
@@ -116,11 +119,6 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
     .sort((a, b) => compareOptionalDateAsc(a.deadlineDate, b.deadlineDate));
 
   const totalBudget = activeProjects.reduce((sum, p) => sum + p.budgetLimit, 0);
-  const activeProjectIds = new Set(activeProjects.map((p) => p.id));
-  const totalSpentActive = expenses
-    .filter((e) => activeProjectIds.has(e.projectId))
-    .reduce((sum, e) => sum + e.amount, 0);
-  const totalSpentAll = expenses.reduce((sum, e) => sum + e.amount, 0);
 
   const projectMap = new Map(projects.map((p) => [p.id, p]));
   const maintenanceMap = new Map(maintenanceProjects.map((m) => [m.id, m]));
@@ -128,6 +126,25 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   for (const exp of expenses) {
     spendByProject.set(exp.projectId, (spendByProject.get(exp.projectId) ?? 0) + exp.amount);
   }
+  for (const proj of projects) {
+    const mandaysCost = getProjectMandaysBudgetUsage(
+      proj,
+      workLogs,
+      safeHoursPerManday,
+      defaultMandayCost
+    ).totalCost;
+    if (mandaysCost > 0) {
+      spendByProject.set(proj.id, (spendByProject.get(proj.id) ?? 0) + mandaysCost);
+    }
+  }
+  const totalSpentActive = activeProjects.reduce(
+    (sum, p) => sum + (spendByProject.get(p.id) ?? 0),
+    0
+  );
+  const totalSpentAll = Array.from(spendByProject.values()).reduce(
+    (sum, val) => sum + val,
+    0
+  );
   const loggedMinutesByProject = new Map<string, number>();
   for (const log of workLogs) {
     if (log.projectId) {

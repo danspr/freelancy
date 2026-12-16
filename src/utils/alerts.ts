@@ -6,8 +6,15 @@ import {
   NotificationSettings,
   Project,
   Task,
+  WorkLog,
 } from '../types';
-import { diffDaysFromToday, formatCurrency, formatShortDate, isValidISODate } from './format';
+import {
+  diffDaysFromToday,
+  formatCurrency,
+  formatShortDate,
+  getProjectMandaysBudgetUsage,
+  isValidISODate,
+} from './format';
 
 export function computeWorkspaceAlerts(
   projects: Project[],
@@ -15,7 +22,8 @@ export function computeWorkspaceAlerts(
   expenses: Expense[],
   settings: NotificationSettings,
   visits: CustomerVisit[] = [],
-  maintenanceProjects: MaintenanceProject[] = []
+  maintenanceProjects: MaintenanceProject[] = [],
+  workLogs: WorkLog[] = []
 ): AppAlert[] {
   const alerts: AppAlert[] = [];
   const projectMap = new Map(projects.map((p) => [p.id, p]));
@@ -96,7 +104,13 @@ export function computeWorkspaceAlerts(
 
   for (const project of projects) {
     if (project.status === 'archived' || project.budgetLimit <= 0) continue;
-    const spent = spendByProject.get(project.id) ?? 0;
+    const mandaysUsage = getProjectMandaysBudgetUsage(
+      project,
+      workLogs,
+      settings.hoursPerManday ?? 8,
+      settings.defaultMandayCost ?? 850000
+    );
+    const spent = (spendByProject.get(project.id) ?? 0) + mandaysUsage.totalCost;
     const ratio = (spent / project.budgetLimit) * 100;
 
     if (ratio >= 100) {

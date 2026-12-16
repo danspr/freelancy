@@ -7,6 +7,7 @@ import {
   ProjectCategory,
   ProjectStatus,
   TaskStatus,
+  WorkLog,
   WorkTrack,
 } from '../types';
 
@@ -262,7 +263,18 @@ export function expenseCategoryLabel(category: ExpenseCategory): string {
 export interface ProjectBudgetAllocationBreakdownItem {
   allocation: ProjectBudgetAllocation;
   spent: number;
+  expensesSpent: number;
+  mandaysCost: number;
   remaining: number;
+}
+
+export interface ProjectMandaysBudgetUsage {
+  enabled: boolean;
+  loggedMinutes: number;
+  loggedMandays: number;
+  unitCost: number;
+  totalCost: number;
+  allocationId?: string;
 }
 
 export interface ProjectBudgetBreakdown {
@@ -271,6 +283,11 @@ export interface ProjectBudgetBreakdown {
   unallocatedBudget: number;
   customSpent: number;
   unallocatedSpent: number;
+  unallocatedExpensesSpent: number;
+  unallocatedMandaysCost: number;
+  mandaysCost: number;
+  mandaysLogged: number;
+  mandaysAllocationId?: string;
   totalSpent: number;
   customItems: ProjectBudgetAllocationBreakdownItem[];
 }
@@ -290,10 +307,56 @@ export function getExpenseAllocationInfo(
   return { id: matched.id, label: matched.name, color: matched.color || '#2563eb' };
 }
 
+export function getProjectMandaysBudgetUsage(
+  project: Pick<
+    Project,
+    'id' | 'mandaysAsBudgetEnabled' | 'mandaysBudgetAllocationId' | 'mandaysUnitCost'
+  >,
+  workLogs: Array<Pick<WorkLog, 'projectId' | 'durationMinutes'>> = [],
+  hoursPerManday = 8,
+  defaultMandayCost = 850000
+): ProjectMandaysBudgetUsage {
+  const safeHoursPerManday = hoursPerManday > 0 ? hoursPerManday : 8;
+  const unitCost =
+    typeof project.mandaysUnitCost === 'number' && Number.isFinite(project.mandaysUnitCost)
+      ? Math.max(0, Math.round(project.mandaysUnitCost))
+      : Math.max(0, Math.round(defaultMandayCost || 850000));
+  let loggedMinutes = 0;
+  for (const log of workLogs) {
+    if (log.projectId === project.id) {
+      loggedMinutes += Math.max(0, Number(log.durationMinutes) || 0);
+    }
+  }
+  const loggedMandays = loggedMinutes / 60 / safeHoursPerManday;
+  const enabled = Boolean(project.mandaysAsBudgetEnabled);
+  const totalCost = enabled ? Math.round(loggedMandays * unitCost) : 0;
+
+  return {
+    enabled,
+    loggedMinutes,
+    loggedMandays,
+    unitCost,
+    totalCost,
+    allocationId: project.mandaysBudgetAllocationId,
+  };
+}
+
 export function getProjectBudgetBreakdown(
-  project: Pick<Project, 'id' | 'budgetLimit'>,
+  project: Pick<
+    Project,
+    | 'id'
+    | 'budgetLimit'
+    | 'mandaysAsBudgetEnabled'
+    | 'mandaysBudgetAllocationId'
+    | 'mandaysUnitCost'
+  >,
   expenses: Expense[],
-  projectBudgetAllocations: ProjectBudgetAllocation[] = []
+  projectBudgetAllocations: ProjectBudgetAllocation[] = [],
+  options?: {
+    workLogs?: WorkLog[];
+    hoursPerManday?: number;
+    defaultMandayCost?: number;
+  }
 ): ProjectBudgetBreakdown {
   const totalBudget = Math.max(0, Number(project.budgetLimit) || 0);
 
@@ -301,7 +364,7 @@ export function getProjectBudgetBreakdown(
     (a) => a.projectId === project.id
   );
   const allocMap = new Map(projectAllocs.map((a) => [a.id, a]));
-  const spentByAllocId = new Map<string, number>();
+  const expensesByAllocId = new Map<string, number>();
 
   const customAllocated = projectAllocs.reduce(
     (sum, a) => sum + Math.max(0, Number(a.allocatedAmount) || 0),
@@ -309,33 +372,60 @@ export function getProjectBudgetBreakdown(
   );
   const unallocatedBudget = Math.max(0, totalBudget - customAllocated);
 
-  let unallocatedSpent = 0;
+  let unallocatedExpensesSpent = 0;
 
   for (const exp of expenses) {
     if (exp.projectId !== project.id) continue;
     const amt = Math.max(0, Number(exp.amount) || 0);
     if (exp.budgetAllocationId && allocMap.has(exp.budgetAllocationId)) {
-      spentByAllocId.set(
+      expensesByAllocId.set(
         exp.budgetAllocationId,
-        (spentByAllocId.get(exp.budgetAllocationId) ?? 0) + amt
+        (expensesByAllocId.get(exp.budgetAllocationId) ?? 0) + amt
       );
     } else {
-      unallocatedSpent += amt;
+      unallocatedExpensesSpent += amt;
+    }
+  }
+
+  const mandaysUsage = getProjectMandaysBudgetUsage(
+    project,
+    options?.workLogs ?? [],
+    options?.hoursPerManday ?? 8,
+    options?.defaultMandayCost ?? 850000
+  );
+
+  let mandaysAllocationId: string | undefined;
+  let unallocatedMandaysCost = 0;
+  if (mandaysUsage.enabled && mandaysUsage.totalCost > 0) {
+    if (
+      mandaysUsage.allocationId &&
+      allocMap.has(mandaysUsage.allocationId)
+    ) {
+      mandaysAllocationId = mandaysUsage.allocationId;
+    } else {
+      mandaysAllocationId = '__unallocated__';
+      unallocatedMandaysCost = mandaysUsage.totalCost;
     }
   }
 
   const customItems: ProjectBudgetAllocationBreakdownItem[] = projectAllocs.map(
     (allocation) => {
-      const spent = spentByAllocId.get(allocation.id) ?? 0;
+      const expensesSpent = expensesByAllocId.get(allocation.id) ?? 0;
+      const allocMandaysCost =
+        mandaysAllocationId === allocation.id ? mandaysUsage.totalCost : 0;
+      const spent = expensesSpent + allocMandaysCost;
       const allocated = Math.max(0, Number(allocation.allocatedAmount) || 0);
       return {
         allocation,
         spent,
+        expensesSpent,
+        mandaysCost: allocMandaysCost,
         remaining: allocated - spent,
       };
     }
   );
   const customSpent = customItems.reduce((sum, item) => sum + item.spent, 0);
+  const unallocatedSpent = unallocatedExpensesSpent + unallocatedMandaysCost;
 
   return {
     totalBudget,
@@ -343,6 +433,11 @@ export function getProjectBudgetBreakdown(
     unallocatedBudget,
     customSpent,
     unallocatedSpent,
+    unallocatedExpensesSpent,
+    unallocatedMandaysCost,
+    mandaysCost: mandaysUsage.totalCost,
+    mandaysLogged: mandaysUsage.loggedMandays,
+    mandaysAllocationId,
     totalSpent: customSpent + unallocatedSpent,
     customItems,
   };

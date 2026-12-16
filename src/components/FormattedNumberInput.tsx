@@ -4,6 +4,7 @@ interface FormattedNumberInputProps {
   value: number | '';
   onChange: (value: number | '') => void;
   onBlur?: () => void;
+  onKeyDown?: (e: React.KeyboardEvent<HTMLInputElement>) => void;
   prefix?: string;
   placeholder?: string;
   required?: boolean;
@@ -43,6 +44,7 @@ export const FormattedNumberInput: React.FC<FormattedNumberInputProps> = ({
   value,
   onChange,
   onBlur,
+  onKeyDown,
   prefix = 'Rp',
   placeholder = '0',
   required = false,
@@ -90,6 +92,8 @@ export const FormattedNumberInput: React.FC<FormattedNumberInputProps> = ({
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    onKeyDown?.(e);
+    if (e.defaultPrevented) return;
     const el = inputRef.current;
     if (!el) return;
     const start = el.selectionStart ?? 0;

@@ -564,6 +564,7 @@ export function createInitialWorkspaceState(): WorkspaceState {
       autoSyncOutlookCalendar: true,
       browserNotificationsEnabled: false,
       defaultProjectBudget: 10000000,
+      defaultMandayCost: 850000,
       defaultExpenseAmount: 0,
       defaultVisitCarGasCost: 50000,
       defaultVisitMotorcycleGasCost: 20000,
@@ -598,6 +599,16 @@ export function loadLegacyLocalWorkspace(): WorkspaceState | null {
             typeof p.allocatedMandays === 'number' && Number.isFinite(p.allocatedMandays)
               ? Math.max(0, p.allocatedMandays)
               : 0,
+          mandaysAsBudgetEnabled: Boolean(p.mandaysAsBudgetEnabled),
+          mandaysBudgetAllocationId:
+            typeof p.mandaysBudgetAllocationId === 'string' &&
+            p.mandaysBudgetAllocationId.trim()
+              ? p.mandaysBudgetAllocationId.trim()
+              : undefined,
+          mandaysUnitCost:
+            typeof p.mandaysUnitCost === 'number' && Number.isFinite(p.mandaysUnitCost)
+              ? Math.max(0, Math.round(p.mandaysUnitCost))
+              : 850000,
           code:
             p.code && p.code.trim()
               ? p.code.slice(0, 50)

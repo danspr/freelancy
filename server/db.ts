@@ -147,6 +147,9 @@ export interface DbProject {
   budgetTransport: number;
   budgetLabour: number;
   allocatedMandays: number;
+  mandaysAsBudgetEnabled?: boolean;
+  mandaysBudgetAllocationId?: string;
+  mandaysUnitCost?: number;
   description: string;
   startDate: string;
   targetEndDate: string;
@@ -314,6 +317,7 @@ export interface DbNotificationSettings {
   autoSyncOutlookCalendar: boolean;
   browserNotificationsEnabled: boolean;
   defaultProjectBudget: number;
+  defaultMandayCost: number;
   defaultExpenseAmount: number;
   defaultVisitCarGasCost: number;
   defaultVisitMotorcycleGasCost: number;
@@ -386,6 +390,7 @@ const DEFAULT_SETTINGS: DbNotificationSettings = {
   autoSyncOutlookCalendar: true,
   browserNotificationsEnabled: false,
   defaultProjectBudget: 10000000,
+  defaultMandayCost: 850000,
   defaultExpenseAmount: 0,
   defaultVisitCarGasCost: 50000,
   defaultVisitMotorcycleGasCost: 20000,
@@ -492,6 +497,9 @@ const EXPECTED_TABLE_COLUMNS: Record<string, ColumnSpec[]> = {
     { name: 'budget_transport', definition: 'REAL NOT NULL DEFAULT 0' },
     { name: 'budget_labour', definition: 'REAL NOT NULL DEFAULT 0' },
     { name: 'allocated_mandays', definition: 'REAL NOT NULL DEFAULT 0' },
+    { name: 'mandays_as_budget_enabled', definition: 'INTEGER NOT NULL DEFAULT 0' },
+    { name: 'mandays_budget_allocation_id', definition: 'TEXT' },
+    { name: 'mandays_unit_cost', definition: 'REAL NOT NULL DEFAULT 850000' },
     { name: 'description', definition: "TEXT NOT NULL DEFAULT ''" },
     { name: 'start_date', definition: "TEXT NOT NULL DEFAULT ''" },
     { name: 'target_end_date', definition: "TEXT NOT NULL DEFAULT ''" },
@@ -703,6 +711,9 @@ function createBaseSchemaTables(database: Database.Database): void {
       budget_transport REAL NOT NULL DEFAULT 0,
       budget_labour REAL NOT NULL DEFAULT 0,
       allocated_mandays REAL NOT NULL DEFAULT 0,
+      mandays_as_budget_enabled INTEGER NOT NULL DEFAULT 0,
+      mandays_budget_allocation_id TEXT,
+      mandays_unit_cost REAL NOT NULL DEFAULT 850000,
       description TEXT NOT NULL DEFAULT '',
       start_date TEXT NOT NULL,
       target_end_date TEXT NOT NULL,
@@ -2284,7 +2295,8 @@ export function readWorkspaceFromDb(): DbWorkspaceState {
 
   const projectRows = db
     .prepare(
-      `SELECT id, code, name, client_or_dept, track, status, budget_limit, budget_transport, budget_labour, allocated_mandays, description,
+      `SELECT id, code, name, client_or_dept, track, status, budget_limit, budget_transport, budget_labour, allocated_mandays,
+              mandays_as_budget_enabled, mandays_budget_allocation_id, mandays_unit_cost, description,
               start_date, target_end_date, accent_color, created_at
        FROM projects ORDER BY sort_order ASC, created_at ASC`
     )
@@ -2299,6 +2311,9 @@ export function readWorkspaceFromDb(): DbWorkspaceState {
     budget_transport: number;
     budget_labour: number;
     allocated_mandays: number;
+    mandays_as_budget_enabled: number;
+    mandays_budget_allocation_id: string | null;
+    mandays_unit_cost: number;
     description: string;
     start_date: string;
     target_end_date: string;
@@ -2575,6 +2590,14 @@ export function readWorkspaceFromDb(): DbWorkspaceState {
       budgetTransport: Math.max(0, Number(r.budget_transport) || 0),
       budgetLabour: Math.max(0, Number(r.budget_labour) || 0),
       allocatedMandays: Math.max(0, Number(r.allocated_mandays) || 0),
+      mandaysAsBudgetEnabled: Boolean(r.mandays_as_budget_enabled),
+      ...(typeof r.mandays_budget_allocation_id === 'string' && r.mandays_budget_allocation_id.trim()
+        ? { mandaysBudgetAllocationId: r.mandays_budget_allocation_id.trim() }
+        : {}),
+      mandaysUnitCost:
+        typeof r.mandays_unit_cost === 'number' && Number.isFinite(r.mandays_unit_cost)
+          ? Math.max(0, Math.round(r.mandays_unit_cost))
+          : 850000,
       description: r.description || '',
       startDate: r.start_date,
       targetEndDate: r.target_end_date,
@@ -2829,6 +2852,12 @@ export function sanitizeWorkspacePayload(raw: unknown): DbWorkspaceState {
     const rawBudgetLimit = Math.max(0, Math.round(num(p.budgetLimit, 0)));
     const budgetLimit = Math.max(rawBudgetLimit, budgetTransport + budgetLabour);
 
+    const rawMandaysAllocId = str(p.mandaysBudgetAllocationId, '', 120).trim();
+    const rawMandaysUnitCost =
+      typeof p.mandaysUnitCost === 'number' && Number.isFinite(p.mandaysUnitCost)
+        ? Math.max(0, Math.round(p.mandaysUnitCost))
+        : 850000;
+
     projects.push({
       id,
       code: str(p.code, `${defaultPrefix}-101`, 50),
@@ -2840,6 +2869,9 @@ export function sanitizeWorkspacePayload(raw: unknown): DbWorkspaceState {
       budgetTransport,
       budgetLabour,
       allocatedMandays: Math.max(0, Math.round(num(p.allocatedMandays, 0) * 100) / 100),
+      mandaysAsBudgetEnabled: Boolean(p.mandaysAsBudgetEnabled),
+      ...(rawMandaysAllocId ? { mandaysBudgetAllocationId: rawMandaysAllocId } : {}),
+      mandaysUnitCost: rawMandaysUnitCost,
       description: str(p.description, '', 4000),
       startDate: str(p.startDate, nowISO.slice(0, 10), 20),
       targetEndDate: str(p.targetEndDate, nowISO.slice(0, 10), 20),
@@ -2939,6 +2971,15 @@ export function sanitizeWorkspacePayload(raw: unknown): DbWorkspaceState {
       color,
       createdAt: str(b.createdAt, nowISO, 64),
     });
+  }
+
+  for (const proj of projects) {
+    if (
+      proj.mandaysBudgetAllocationId &&
+      seenBudgetAllocationProjectMap.get(proj.mandaysBudgetAllocationId) !== proj.id
+    ) {
+      delete proj.mandaysBudgetAllocationId;
+    }
   }
 
   const rawTaskCategoryTemplates = Array.isArray(obj.taskCategoryTemplates)
@@ -3295,6 +3336,10 @@ export function sanitizeWorkspacePayload(raw: unknown): DbWorkspaceState {
       0,
       Math.round(num(rawSettings.defaultProjectBudget, DEFAULT_SETTINGS.defaultProjectBudget))
     ),
+    defaultMandayCost: Math.max(
+      0,
+      Math.round(num(rawSettings.defaultMandayCost, DEFAULT_SETTINGS.defaultMandayCost))
+    ),
     defaultExpenseAmount: Math.max(
       0,
       Math.round(num(rawSettings.defaultExpenseAmount, DEFAULT_SETTINGS.defaultExpenseAmount))
@@ -3385,8 +3430,9 @@ const writeWorkspaceTransaction = db.transaction((state: DbWorkspaceState) => {
 
   const insertProject = db.prepare(`
     INSERT INTO projects
-    (id, code, name, client_or_dept, track, status, budget_limit, budget_transport, budget_labour, allocated_mandays, description, start_date, target_end_date, accent_color, created_at, sort_order)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    (id, code, name, client_or_dept, track, status, budget_limit, budget_transport, budget_labour, allocated_mandays,
+     mandays_as_budget_enabled, mandays_budget_allocation_id, mandays_unit_cost, description, start_date, target_end_date, accent_color, created_at, sort_order)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
 
   state.projects.forEach((p, idx) => {
@@ -3401,6 +3447,11 @@ const writeWorkspaceTransaction = db.transaction((state: DbWorkspaceState) => {
       p.budgetTransport,
       p.budgetLabour,
       p.allocatedMandays,
+      p.mandaysAsBudgetEnabled ? 1 : 0,
+      p.mandaysBudgetAllocationId ?? null,
+      typeof p.mandaysUnitCost === 'number' && Number.isFinite(p.mandaysUnitCost)
+        ? Math.max(0, Math.round(p.mandaysUnitCost))
+        : 850000,
       p.description,
       p.startDate,
       p.targetEndDate,

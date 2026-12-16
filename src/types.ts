@@ -73,6 +73,9 @@ export interface Project {
   budgetTransport: number;
   budgetLabour: number;
   allocatedMandays: number;
+  mandaysAsBudgetEnabled?: boolean;
+  mandaysBudgetAllocationId?: string;
+  mandaysUnitCost?: number;
   description: string;
   startDate: string; // YYYY-MM-DD
   targetEndDate: string; // YYYY-MM-DD
@@ -202,6 +205,7 @@ export interface NotificationSettings {
   autoSyncOutlookCalendar: boolean;
   browserNotificationsEnabled: boolean;
   defaultProjectBudget: number;
+  defaultMandayCost: number;
   defaultExpenseAmount: number;
   defaultVisitCarGasCost: number;
   defaultVisitMotorcycleGasCost: number;

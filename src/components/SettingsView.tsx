@@ -168,6 +168,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [draftProjectBudget, setDraftProjectBudget] = useState<number | ''>(
     settings.defaultProjectBudget
   );
+  const [draftMandayCost, setDraftMandayCost] = useState<number | ''>(
+    settings.defaultMandayCost ?? 850000
+  );
   const [draftExpenseAmount, setDraftExpenseAmount] = useState<number | ''>(
     settings.defaultExpenseAmount
   );
@@ -230,6 +233,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   useEffect(() => {
     setDraftProjectBudget(settings.defaultProjectBudget);
   }, [settings.defaultProjectBudget]);
+
+  useEffect(() => {
+    setDraftMandayCost(settings.defaultMandayCost ?? 850000);
+  }, [settings.defaultMandayCost]);
 
   useEffect(() => {
     setDraftExpenseAmount(settings.defaultExpenseAmount);
@@ -465,6 +472,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     if (isViewer) return;
     onUpdateSettings({
       defaultProjectBudget: 10000000,
+      defaultMandayCost: 850000,
       defaultExpenseAmount: 0,
       defaultVisitCarGasCost: 50000,
       defaultVisitMotorcycleGasCost: 20000,
@@ -1334,6 +1342,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               </span>
             </div>
             <div className="px-4 py-2.5 flex items-center justify-between">
+              <span className="text-slate-500">Default Cost / 1 Manday</span>
+              <span className="font-mono font-semibold text-slate-900 tabular-nums">
+                {formatCurrency(settings.defaultMandayCost ?? 850000)}
+              </span>
+            </div>
+            <div className="px-4 py-2.5 flex items-center justify-between">
               <span className="text-slate-500">Default Expense Amount</span>
               <span className="font-mono font-semibold text-slate-900 tabular-nums">
                 {formatCurrency(settings.defaultExpenseAmount)}
@@ -1386,7 +1400,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </button>
           </div>
 
-          <div className="p-6 grid grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-4">
+          <div className="p-6 grid grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-4">
             <label className="block text-xs text-slate-700">
               <span className="font-medium">Default Project Budget</span>
               <div className="mt-1.5">
@@ -1412,6 +1426,34 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               </div>
               <span className="mt-1.5 block text-[11px] text-slate-500">
                 Applied to new projects.
+              </span>
+            </label>
+
+            <label className="block text-xs text-slate-700">
+              <span className="font-medium">Default Manday Cost (1 md)</span>
+              <div className="mt-1.5">
+                <FormattedNumberInput
+                  min={0}
+                  value={draftMandayCost}
+                  disabled={isViewer}
+                  onChange={(val) => {
+                    setDraftMandayCost(val);
+                    if (val !== '') {
+                      onUpdateSettings({ defaultMandayCost: val });
+                    }
+                  }}
+                  onBlur={() => {
+                    if (draftMandayCost === '') {
+                      setDraftMandayCost(850000);
+                      onUpdateSettings({ defaultMandayCost: 850000 });
+                    }
+                  }}
+                  placeholder="850.000"
+                  aria-label="Default cost per 1 manday"
+                />
+              </div>
+              <span className="mt-1.5 block text-[11px] text-slate-500">
+                Used when mandays budget is enabled.
               </span>
             </label>
 
@@ -2317,6 +2359,26 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                       if (draftProjectBudget === '') {
                         setDraftProjectBudget(0);
                         onUpdateSettings({ defaultProjectBudget: 0 });
+                      }
+                    }}
+                  />
+                </div>
+              </label>
+
+              <label className="block text-xs text-slate-700">
+                <span className="font-medium">Default Cost per 1 Manday</span>
+                <div className="mt-1.5">
+                  <FormattedNumberInput
+                    min={0}
+                    value={draftMandayCost}
+                    onChange={(val) => {
+                      setDraftMandayCost(val);
+                      if (val !== '') onUpdateSettings({ defaultMandayCost: val });
+                    }}
+                    onBlur={() => {
+                      if (draftMandayCost === '') {
+                        setDraftMandayCost(850000);
+                        onUpdateSettings({ defaultMandayCost: 850000 });
                       }
                     }}
                   />

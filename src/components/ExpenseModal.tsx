@@ -6,6 +6,7 @@ import {
   Project,
   ProjectBudgetAllocation,
   ProjectCategory,
+  WorkLog,
 } from '../types';
 import {
   formatCurrency,
@@ -22,6 +23,9 @@ interface ExpenseModalProps {
   projectCategories?: ProjectCategory[];
   projectBudgetAllocations?: ProjectBudgetAllocation[];
   expenses?: Expense[];
+  workLogs?: WorkLog[];
+  hoursPerManday?: number;
+  defaultMandayCost?: number;
   defaultProjectId?: string;
   defaultBudgetAllocationId?: string;
   defaultAmount?: number;
@@ -46,6 +50,9 @@ export const ExpenseModal: React.FC<ExpenseModalProps> = ({
   projectCategories,
   projectBudgetAllocations = [],
   expenses = [],
+  workLogs = [],
+  hoursPerManday = 8,
+  defaultMandayCost = 850000,
   defaultProjectId,
   defaultBudgetAllocationId,
   defaultAmount = 0,
@@ -83,9 +90,17 @@ export const ExpenseModal: React.FC<ExpenseModalProps> = ({
     return getProjectBudgetBreakdown(
       selectedProject,
       expenses,
-      projectBudgetAllocations
+      projectBudgetAllocations,
+      { workLogs, hoursPerManday, defaultMandayCost }
     );
-  }, [selectedProject, expenses, projectBudgetAllocations]);
+  }, [
+    selectedProject,
+    expenses,
+    projectBudgetAllocations,
+    workLogs,
+    hoursPerManday,
+    defaultMandayCost,
+  ]);
 
   useBodyScrollLock(open);
 
