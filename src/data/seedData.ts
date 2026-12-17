@@ -9,6 +9,7 @@ import {
   ProjectBudgetAllocation,
   ProjectCategory,
   ProjectTaskCategory,
+  ReminderAlert,
   Task,
   TaskCategoryTemplate,
   WorkLog,
@@ -28,6 +29,7 @@ export interface WorkspaceState {
   visits: CustomerVisit[];
   meetings: Meeting[];
   workLogs: WorkLog[];
+  reminders: ReminderAlert[];
   settings: NotificationSettings;
   dismissedAlertIds: string[];
 }
@@ -554,6 +556,7 @@ export function createInitialWorkspaceState(): WorkspaceState {
     visits,
     meetings,
     workLogs,
+    reminders: [],
     settings: {
       deadlineLeadDays: 3,
       budgetWarningPercent: 80,
@@ -563,6 +566,16 @@ export function createInitialWorkspaceState(): WorkspaceState {
       autoSyncGoogleCalendar: true,
       autoSyncOutlookCalendar: true,
       browserNotificationsEnabled: false,
+      backgroundTaskRemindersEnabled: true,
+      dailyDigestTime: '08:30',
+      timezoneOffsetMinutes:
+        typeof Date !== 'undefined' ? new Date().getTimezoneOffset() : 0,
+      remindPlannedTasksEnabled: true,
+      remindDeadlinesEnabled: true,
+      remindMeetingsEnabled: true,
+      meetingLeadMinutes: 15,
+      remindVisitsEnabled: true,
+      visitLeadMinutes: 30,
       defaultProjectBudget: 10000000,
       defaultMandayCost: 850000,
       defaultExpenseAmount: 0,
@@ -650,6 +663,7 @@ export function loadLegacyLocalWorkspace(): WorkspaceState | null {
       visits: Array.isArray(parsed.visits) ? parsed.visits : fallback.visits,
       meetings: Array.isArray(parsed.meetings) ? parsed.meetings : fallback.meetings,
       workLogs: Array.isArray(parsed.workLogs) ? parsed.workLogs : fallback.workLogs,
+      reminders: Array.isArray(parsed.reminders) ? parsed.reminders : [],
       settings: {
         ...fallback.settings,
         ...(parsed.settings || {}),

@@ -307,6 +307,42 @@ export interface DbWorkLog {
   createdAt: string;
 }
 
+export type DbReminderRepeat = 'none' | 'daily' | 'weekdays' | 'weekly';
+
+export interface DbReminderAlert {
+  id: string;
+  title: string;
+  message: string;
+  remindDate: string;
+  remindTime: string;
+  timezoneOffsetMinutes: number;
+  repeat: DbReminderRepeat;
+  enabled: boolean;
+  taskId?: string;
+  projectId?: string;
+  lastSentAt?: string;
+  lastSentKey?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface StoredPushSubscription {
+  id: string;
+  userId: string;
+  endpoint: string;
+  p256dh: string;
+  auth: string;
+  userAgent: string;
+  timezoneOffsetMinutes: number;
+  createdAt: string;
+  lastUsedAt?: string;
+}
+
+export interface VapidKeyPair {
+  publicKey: string;
+  privateKey: string;
+}
+
 export interface DbNotificationSettings {
   deadlineLeadDays: number;
   budgetWarningPercent: number;
@@ -316,6 +352,15 @@ export interface DbNotificationSettings {
   autoSyncGoogleCalendar: boolean;
   autoSyncOutlookCalendar: boolean;
   browserNotificationsEnabled: boolean;
+  backgroundTaskRemindersEnabled: boolean;
+  dailyDigestTime: string;
+  timezoneOffsetMinutes: number;
+  remindPlannedTasksEnabled: boolean;
+  remindDeadlinesEnabled: boolean;
+  remindMeetingsEnabled: boolean;
+  meetingLeadMinutes: number;
+  remindVisitsEnabled: boolean;
+  visitLeadMinutes: number;
   defaultProjectBudget: number;
   defaultMandayCost: number;
   defaultExpenseAmount: number;
@@ -337,6 +382,7 @@ export interface DbWorkspaceState {
   visits: DbVisit[];
   meetings: DbMeeting[];
   workLogs: DbWorkLog[];
+  reminders: DbReminderAlert[];
   settings: DbNotificationSettings;
   dismissedAlertIds: string[];
 }
@@ -389,6 +435,15 @@ const DEFAULT_SETTINGS: DbNotificationSettings = {
   autoSyncGoogleCalendar: true,
   autoSyncOutlookCalendar: true,
   browserNotificationsEnabled: false,
+  backgroundTaskRemindersEnabled: true,
+  dailyDigestTime: '08:30',
+  timezoneOffsetMinutes: 0,
+  remindPlannedTasksEnabled: true,
+  remindDeadlinesEnabled: true,
+  remindMeetingsEnabled: true,
+  meetingLeadMinutes: 15,
+  remindVisitsEnabled: true,
+  visitLeadMinutes: 30,
   defaultProjectBudget: 10000000,
   defaultMandayCost: 850000,
   defaultExpenseAmount: 0,
@@ -660,6 +715,38 @@ const EXPECTED_TABLE_COLUMNS: Record<string, ColumnSpec[]> = {
     { name: 'last_accessed_at', definition: 'TEXT' },
     { name: 'revoked_at', definition: 'TEXT' },
   ],
+  reminder_alerts: [
+    { name: 'id', definition: 'TEXT' },
+    { name: 'title', definition: "TEXT NOT NULL DEFAULT ''" },
+    { name: 'message', definition: "TEXT NOT NULL DEFAULT ''" },
+    { name: 'remind_date', definition: "TEXT NOT NULL DEFAULT ''" },
+    { name: 'remind_time', definition: "TEXT NOT NULL DEFAULT '09:00'" },
+    { name: 'timezone_offset_minutes', definition: 'INTEGER NOT NULL DEFAULT 0' },
+    { name: 'repeat', definition: "TEXT NOT NULL DEFAULT 'none'" },
+    { name: 'enabled', definition: 'INTEGER NOT NULL DEFAULT 1' },
+    { name: 'task_id', definition: 'TEXT' },
+    { name: 'project_id', definition: 'TEXT' },
+    { name: 'last_sent_at', definition: 'TEXT' },
+    { name: 'last_sent_key', definition: 'TEXT' },
+    { name: 'created_at', definition: "TEXT NOT NULL DEFAULT ''" },
+    { name: 'updated_at', definition: "TEXT NOT NULL DEFAULT ''" },
+    { name: 'sort_order', definition: 'INTEGER NOT NULL DEFAULT 0' },
+  ],
+  push_subscriptions: [
+    { name: 'id', definition: 'TEXT' },
+    { name: 'user_id', definition: "TEXT NOT NULL DEFAULT ''" },
+    { name: 'endpoint', definition: "TEXT NOT NULL DEFAULT ''" },
+    { name: 'p256dh', definition: "TEXT NOT NULL DEFAULT ''" },
+    { name: 'auth', definition: "TEXT NOT NULL DEFAULT ''" },
+    { name: 'user_agent', definition: "TEXT NOT NULL DEFAULT ''" },
+    { name: 'timezone_offset_minutes', definition: 'INTEGER NOT NULL DEFAULT 0' },
+    { name: 'created_at', definition: "TEXT NOT NULL DEFAULT ''" },
+    { name: 'last_used_at', definition: 'TEXT' },
+  ],
+  push_delivery_log: [
+    { name: 'delivery_key', definition: 'TEXT' },
+    { name: 'sent_at', definition: "TEXT NOT NULL DEFAULT ''" },
+  ],
 };
 
 function createBaseSchemaTables(database: Database.Database): void {
@@ -911,6 +998,41 @@ function createBaseSchemaTables(database: Database.Database): void {
       created_at TEXT NOT NULL,
       last_accessed_at TEXT,
       revoked_at TEXT
+    );
+
+    CREATE TABLE IF NOT EXISTS reminder_alerts (
+      id TEXT PRIMARY KEY,
+      title TEXT NOT NULL DEFAULT '',
+      message TEXT NOT NULL DEFAULT '',
+      remind_date TEXT NOT NULL DEFAULT '',
+      remind_time TEXT NOT NULL DEFAULT '09:00',
+      timezone_offset_minutes INTEGER NOT NULL DEFAULT 0,
+      repeat TEXT NOT NULL DEFAULT 'none',
+      enabled INTEGER NOT NULL DEFAULT 1,
+      task_id TEXT REFERENCES tasks(id) ON DELETE SET NULL,
+      project_id TEXT REFERENCES projects(id) ON DELETE SET NULL,
+      last_sent_at TEXT,
+      last_sent_key TEXT,
+      created_at TEXT NOT NULL DEFAULT '',
+      updated_at TEXT NOT NULL DEFAULT '',
+      sort_order INTEGER NOT NULL DEFAULT 0
+    );
+
+    CREATE TABLE IF NOT EXISTS push_subscriptions (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL,
+      endpoint TEXT NOT NULL UNIQUE,
+      p256dh TEXT NOT NULL,
+      auth TEXT NOT NULL,
+      user_agent TEXT NOT NULL DEFAULT '',
+      timezone_offset_minutes INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL,
+      last_used_at TEXT
+    );
+
+    CREATE TABLE IF NOT EXISTS push_delivery_log (
+      delivery_key TEXT PRIMARY KEY,
+      sent_at TEXT NOT NULL
     );
   `);
 }
@@ -1379,6 +1501,50 @@ const MIGRATIONS: MigrationSpec[] = [
       database.exec(`
         CREATE INDEX IF NOT EXISTS idx_work_logs_linked_task ON work_logs (linked_task_id);
         CREATE INDEX IF NOT EXISTS idx_work_logs_task_category ON work_logs (task_category_id);
+      `);
+    },
+  },
+  {
+    version: 14,
+    name: '014_reminder_alerts_and_web_push',
+    up: (database) => {
+      database.exec(`
+        CREATE TABLE IF NOT EXISTS reminder_alerts (
+          id TEXT PRIMARY KEY,
+          title TEXT NOT NULL DEFAULT '',
+          message TEXT NOT NULL DEFAULT '',
+          remind_date TEXT NOT NULL DEFAULT '',
+          remind_time TEXT NOT NULL DEFAULT '09:00',
+          timezone_offset_minutes INTEGER NOT NULL DEFAULT 0,
+          repeat TEXT NOT NULL DEFAULT 'none',
+          enabled INTEGER NOT NULL DEFAULT 1,
+          task_id TEXT REFERENCES tasks(id) ON DELETE SET NULL,
+          project_id TEXT REFERENCES projects(id) ON DELETE SET NULL,
+          last_sent_at TEXT,
+          last_sent_key TEXT,
+          created_at TEXT NOT NULL DEFAULT '',
+          updated_at TEXT NOT NULL DEFAULT '',
+          sort_order INTEGER NOT NULL DEFAULT 0
+        );
+        CREATE INDEX IF NOT EXISTS idx_reminder_alerts_enabled ON reminder_alerts (enabled, remind_date, remind_time);
+
+        CREATE TABLE IF NOT EXISTS push_subscriptions (
+          id TEXT PRIMARY KEY,
+          user_id TEXT NOT NULL,
+          endpoint TEXT NOT NULL UNIQUE,
+          p256dh TEXT NOT NULL,
+          auth TEXT NOT NULL,
+          user_agent TEXT NOT NULL DEFAULT '',
+          timezone_offset_minutes INTEGER NOT NULL DEFAULT 0,
+          created_at TEXT NOT NULL,
+          last_used_at TEXT
+        );
+        CREATE INDEX IF NOT EXISTS idx_push_subscriptions_user ON push_subscriptions (user_id);
+
+        CREATE TABLE IF NOT EXISTS push_delivery_log (
+          delivery_key TEXT PRIMARY KEY,
+          sent_at TEXT NOT NULL
+        );
       `);
     },
   },
@@ -2474,6 +2640,29 @@ export function readWorkspaceFromDb(): DbWorkspaceState {
     created_at: string;
   }>;
 
+  const reminderRows = db
+    .prepare(
+      `SELECT id, title, message, remind_date, remind_time, timezone_offset_minutes,
+              repeat, enabled, task_id, project_id, last_sent_at, last_sent_key, created_at, updated_at
+       FROM reminder_alerts ORDER BY sort_order ASC, created_at ASC`
+    )
+    .all() as Array<{
+    id: string;
+    title: string;
+    message: string;
+    remind_date: string;
+    remind_time: string;
+    timezone_offset_minutes: number;
+    repeat: string;
+    enabled: number;
+    task_id: string | null;
+    project_id: string | null;
+    last_sent_at: string | null;
+    last_sent_key: string | null;
+    created_at: string;
+    updated_at: string;
+  }>;
+
   const settingsRow = db
     .prepare("SELECT value_json FROM app_settings WHERE key = 'notification_settings'")
     .get() as { value_json: string } | undefined;
@@ -2751,6 +2940,27 @@ export function readWorkspaceFromDb(): DbWorkspaceState {
       durationMinutes: Number(r.duration_minutes) || 30,
       notes: r.notes || '',
       createdAt: r.created_at,
+    })),
+    reminders: reminderRows.map((r) => ({
+      id: r.id,
+      title: r.title,
+      message: r.message || '',
+      remindDate: r.remind_date,
+      remindTime: r.remind_time || '09:00',
+      timezoneOffsetMinutes: Number.isFinite(r.timezone_offset_minutes)
+        ? Math.round(r.timezone_offset_minutes)
+        : 0,
+      repeat:
+        r.repeat === 'daily' || r.repeat === 'weekdays' || r.repeat === 'weekly'
+          ? r.repeat
+          : 'none',
+      enabled: Boolean(r.enabled),
+      ...(r.task_id ? { taskId: r.task_id } : {}),
+      ...(r.project_id ? { projectId: r.project_id } : {}),
+      ...(r.last_sent_at ? { lastSentAt: r.last_sent_at } : {}),
+      ...(r.last_sent_key ? { lastSentKey: r.last_sent_key } : {}),
+      createdAt: r.created_at,
+      updatedAt: r.updated_at || r.created_at,
     })),
     settings,
     dismissedAlertIds,
@@ -3298,10 +3508,65 @@ export function sanitizeWorkspacePayload(raw: unknown): DbWorkspaceState {
     });
   }
 
+  const rawReminders = Array.isArray(obj.reminders) ? obj.reminders : [];
+  const reminders: DbReminderAlert[] = [];
+  const seenReminderIds = new Set<string>();
+
+  for (const item of rawReminders) {
+    if (!item || typeof item !== 'object') continue;
+    const r = item as Record<string, unknown>;
+    const id = str(r.id, '', 120).trim();
+    if (!id || seenReminderIds.has(id)) continue;
+    seenReminderIds.add(id);
+
+    const rawDate = typeof r.remindDate === 'string' ? r.remindDate.trim() : '';
+    const remindDate = isoDatePattern.test(rawDate) ? rawDate : nowISO.slice(0, 10);
+    const rawTime = typeof r.remindTime === 'string' ? r.remindTime.trim() : '';
+    const remindTime = timePattern.test(rawTime) ? rawTime : '09:00';
+    const repeat: DbReminderRepeat =
+      r.repeat === 'daily' || r.repeat === 'weekdays' || r.repeat === 'weekly'
+        ? r.repeat
+        : 'none';
+    const rawTaskId = typeof r.taskId === 'string' ? r.taskId.trim() : '';
+    const taskId = rawTaskId && seenTaskIds.has(rawTaskId) ? rawTaskId : undefined;
+    const rawProjectId = typeof r.projectId === 'string' ? r.projectId.trim() : '';
+    const projectId =
+      rawProjectId && seenProjectIds.has(rawProjectId) ? rawProjectId : undefined;
+    const tzOffset = Math.max(
+      -840,
+      Math.min(840, Math.round(num(r.timezoneOffsetMinutes, 0)))
+    );
+
+    reminders.push({
+      id,
+      title: str(r.title, 'Reminder', 200).trim() || 'Reminder',
+      message: str(r.message, '', 2000),
+      remindDate,
+      remindTime,
+      timezoneOffsetMinutes: tzOffset,
+      repeat,
+      enabled: typeof r.enabled === 'boolean' ? r.enabled : true,
+      ...(taskId ? { taskId } : {}),
+      ...(projectId ? { projectId } : {}),
+      ...(typeof r.lastSentAt === 'string' && r.lastSentAt.trim()
+        ? { lastSentAt: r.lastSentAt.trim().slice(0, 64) }
+        : {}),
+      ...(typeof r.lastSentKey === 'string' && r.lastSentKey.trim()
+        ? { lastSentKey: r.lastSentKey.trim().slice(0, 64) }
+        : {}),
+      createdAt: str(r.createdAt, nowISO, 64),
+      updatedAt: str(r.updatedAt, nowISO, 64),
+    });
+  }
+
   const rawSettings =
     obj.settings && typeof obj.settings === 'object'
       ? (obj.settings as Record<string, unknown>)
       : {};
+  const rawDigestTime =
+    typeof rawSettings.dailyDigestTime === 'string'
+      ? rawSettings.dailyDigestTime.trim()
+      : '';
   const settings: DbNotificationSettings = {
     deadlineLeadDays: Math.max(0, Math.min(30, Math.round(num(rawSettings.deadlineLeadDays, DEFAULT_SETTINGS.deadlineLeadDays)))),
     budgetWarningPercent: Math.max(10, Math.min(100, Math.round(num(rawSettings.budgetWarningPercent, DEFAULT_SETTINGS.budgetWarningPercent)))),
@@ -3332,6 +3597,41 @@ export function sanitizeWorkspacePayload(raw: unknown): DbWorkspaceState {
       typeof rawSettings.browserNotificationsEnabled === 'boolean'
         ? rawSettings.browserNotificationsEnabled
         : DEFAULT_SETTINGS.browserNotificationsEnabled,
+    backgroundTaskRemindersEnabled:
+      typeof rawSettings.backgroundTaskRemindersEnabled === 'boolean'
+        ? rawSettings.backgroundTaskRemindersEnabled
+        : DEFAULT_SETTINGS.backgroundTaskRemindersEnabled,
+    dailyDigestTime: timePattern.test(rawDigestTime)
+      ? rawDigestTime
+      : DEFAULT_SETTINGS.dailyDigestTime,
+    timezoneOffsetMinutes: Math.max(
+      -840,
+      Math.min(840, Math.round(num(rawSettings.timezoneOffsetMinutes, DEFAULT_SETTINGS.timezoneOffsetMinutes)))
+    ),
+    remindPlannedTasksEnabled:
+      typeof rawSettings.remindPlannedTasksEnabled === 'boolean'
+        ? rawSettings.remindPlannedTasksEnabled
+        : DEFAULT_SETTINGS.remindPlannedTasksEnabled,
+    remindDeadlinesEnabled:
+      typeof rawSettings.remindDeadlinesEnabled === 'boolean'
+        ? rawSettings.remindDeadlinesEnabled
+        : DEFAULT_SETTINGS.remindDeadlinesEnabled,
+    remindMeetingsEnabled:
+      typeof rawSettings.remindMeetingsEnabled === 'boolean'
+        ? rawSettings.remindMeetingsEnabled
+        : DEFAULT_SETTINGS.remindMeetingsEnabled,
+    meetingLeadMinutes: Math.max(
+      5,
+      Math.min(240, Math.round(num(rawSettings.meetingLeadMinutes, DEFAULT_SETTINGS.meetingLeadMinutes)))
+    ),
+    remindVisitsEnabled:
+      typeof rawSettings.remindVisitsEnabled === 'boolean'
+        ? rawSettings.remindVisitsEnabled
+        : DEFAULT_SETTINGS.remindVisitsEnabled,
+    visitLeadMinutes: Math.max(
+      5,
+      Math.min(240, Math.round(num(rawSettings.visitLeadMinutes, DEFAULT_SETTINGS.visitLeadMinutes)))
+    ),
     defaultProjectBudget: Math.max(
       0,
       Math.round(num(rawSettings.defaultProjectBudget, DEFAULT_SETTINGS.defaultProjectBudget))
@@ -3390,6 +3690,7 @@ export function sanitizeWorkspacePayload(raw: unknown): DbWorkspaceState {
     visits,
     meetings,
     workLogs,
+    reminders,
     settings,
     dismissedAlertIds,
   };
@@ -3398,6 +3699,33 @@ export function sanitizeWorkspacePayload(raw: unknown): DbWorkspaceState {
 const writeWorkspaceTransaction = db.transaction((state: DbWorkspaceState) => {
   const nowISO = new Date().toISOString();
 
+  const existingReminderMeta = new Map<
+    string,
+    { remindDate: string; remindTime: string; repeat: string; lastSentAt: string | null; lastSentKey: string | null }
+  >();
+  const existingReminderRows = db
+    .prepare(
+      'SELECT id, remind_date, remind_time, repeat, last_sent_at, last_sent_key FROM reminder_alerts'
+    )
+    .all() as Array<{
+    id: string;
+    remind_date: string;
+    remind_time: string;
+    repeat: string;
+    last_sent_at: string | null;
+    last_sent_key: string | null;
+  }>;
+  for (const row of existingReminderRows) {
+    existingReminderMeta.set(row.id, {
+      remindDate: row.remind_date,
+      remindTime: row.remind_time,
+      repeat: row.repeat,
+      lastSentAt: row.last_sent_at,
+      lastSentKey: row.last_sent_key,
+    });
+  }
+
+  db.prepare('DELETE FROM reminder_alerts').run();
   db.prepare('DELETE FROM daily_tasks').run();
   db.prepare('DELETE FROM tasks').run();
   db.prepare('DELETE FROM project_task_categories').run();
@@ -3698,6 +4026,41 @@ const writeWorkspaceTransaction = db.transaction((state: DbWorkspaceState) => {
     );
   });
 
+  const insertReminder = db.prepare(`
+    INSERT INTO reminder_alerts
+    (id, title, message, remind_date, remind_time, timezone_offset_minutes, repeat, enabled, task_id, project_id, last_sent_at, last_sent_key, created_at, updated_at, sort_order)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `);
+
+  state.reminders.forEach((rem, idx) => {
+    const prevMeta = existingReminderMeta.get(rem.id);
+    const sameSchedule =
+      prevMeta &&
+      prevMeta.remindDate === rem.remindDate &&
+      prevMeta.remindTime === rem.remindTime &&
+      prevMeta.repeat === rem.repeat;
+    const effectiveLastSentAt = rem.lastSentAt ?? (sameSchedule ? prevMeta?.lastSentAt ?? null : null);
+    const effectiveLastSentKey = rem.lastSentKey ?? (sameSchedule ? prevMeta?.lastSentKey ?? null : null);
+
+    insertReminder.run(
+      rem.id,
+      rem.title,
+      rem.message,
+      rem.remindDate,
+      rem.remindTime,
+      rem.timezoneOffsetMinutes,
+      rem.repeat,
+      rem.enabled ? 1 : 0,
+      rem.taskId ?? null,
+      rem.projectId ?? null,
+      effectiveLastSentAt,
+      effectiveLastSentKey,
+      rem.createdAt,
+      rem.updatedAt,
+      idx
+    );
+  });
+
   const upsertSetting = db.prepare(`
     INSERT INTO app_settings (key, value_json, updated_at)
     VALUES (?, ?, ?)
@@ -3715,6 +4078,154 @@ export function writeWorkspaceToDb(rawPayload: unknown): DbWorkspaceState {
   const clean = sanitizeWorkspacePayload(rawPayload);
   writeWorkspaceTransaction(clean);
   return clean;
+}
+
+// ---- Web Push & Reminder Delivery Persistence ----
+
+export function getOrCreateVapidKeys(generateFn: () => VapidKeyPair): VapidKeyPair {
+  const row = db
+    .prepare("SELECT value_json FROM app_settings WHERE key = 'vapid_keys'")
+    .get() as { value_json: string } | undefined;
+
+  if (row) {
+    try {
+      const parsed = JSON.parse(row.value_json) as Partial<VapidKeyPair>;
+      if (
+        typeof parsed.publicKey === 'string' &&
+        parsed.publicKey.trim() &&
+        typeof parsed.privateKey === 'string' &&
+        parsed.privateKey.trim()
+      ) {
+        return {
+          publicKey: parsed.publicKey.trim(),
+          privateKey: parsed.privateKey.trim(),
+        };
+      }
+    } catch {
+      // Fall through to regenerate
+    }
+  }
+
+  const generated = generateFn();
+  db.prepare(
+    `INSERT INTO app_settings (key, value_json, updated_at)
+     VALUES ('vapid_keys', ?, ?)
+     ON CONFLICT(key) DO UPDATE SET
+       value_json = excluded.value_json,
+       updated_at = excluded.updated_at`
+  ).run(JSON.stringify(generated), new Date().toISOString());
+  return generated;
+}
+
+interface PushSubscriptionRow {
+  id: string;
+  user_id: string;
+  endpoint: string;
+  p256dh: string;
+  auth: string;
+  user_agent: string;
+  timezone_offset_minutes: number;
+  created_at: string;
+  last_used_at: string | null;
+}
+
+function mapPushSubscriptionRow(row: PushSubscriptionRow): StoredPushSubscription {
+  return {
+    id: row.id,
+    userId: row.user_id,
+    endpoint: row.endpoint,
+    p256dh: row.p256dh,
+    auth: row.auth,
+    userAgent: row.user_agent || '',
+    timezoneOffsetMinutes: Number.isFinite(row.timezone_offset_minutes)
+      ? Math.round(row.timezone_offset_minutes)
+      : 0,
+    createdAt: row.created_at,
+    lastUsedAt: row.last_used_at ?? undefined,
+  };
+}
+
+export function upsertPushSubscription(sub: StoredPushSubscription): StoredPushSubscription {
+  db.prepare(
+    `INSERT INTO push_subscriptions
+     (id, user_id, endpoint, p256dh, auth, user_agent, timezone_offset_minutes, created_at, last_used_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT(endpoint) DO UPDATE SET
+       user_id = excluded.user_id,
+       p256dh = excluded.p256dh,
+       auth = excluded.auth,
+       user_agent = excluded.user_agent,
+       timezone_offset_minutes = excluded.timezone_offset_minutes,
+       last_used_at = excluded.last_used_at`
+  ).run(
+    sub.id,
+    sub.userId,
+    sub.endpoint,
+    sub.p256dh,
+    sub.auth,
+    sub.userAgent,
+    sub.timezoneOffsetMinutes,
+    sub.createdAt,
+    sub.lastUsedAt ?? null
+  );
+  const row = db
+    .prepare('SELECT * FROM push_subscriptions WHERE endpoint = ?')
+    .get(sub.endpoint) as PushSubscriptionRow;
+  return mapPushSubscriptionRow(row);
+}
+
+export function deletePushSubscriptionByEndpoint(userId: string, endpoint: string): boolean {
+  const info = db
+    .prepare('DELETE FROM push_subscriptions WHERE user_id = ? AND endpoint = ?')
+    .run(userId, endpoint);
+  return info.changes > 0;
+}
+
+export function deletePushSubscriptionById(id: string): void {
+  db.prepare('DELETE FROM push_subscriptions WHERE id = ?').run(id);
+}
+
+export function listPushSubscriptionsForUser(userId: string): StoredPushSubscription[] {
+  const rows = db
+    .prepare('SELECT * FROM push_subscriptions WHERE user_id = ? ORDER BY created_at DESC')
+    .all(userId) as PushSubscriptionRow[];
+  return rows.map(mapPushSubscriptionRow);
+}
+
+export function listAllActivePushSubscriptions(): StoredPushSubscription[] {
+  const rows = db
+    .prepare('SELECT * FROM push_subscriptions ORDER BY created_at DESC')
+    .all() as PushSubscriptionRow[];
+  return rows.map(mapPushSubscriptionRow);
+}
+
+export function touchPushSubscriptionLastUsed(id: string, iso: string): void {
+  db.prepare('UPDATE push_subscriptions SET last_used_at = ? WHERE id = ?').run(iso, id);
+}
+
+export function markReminderAlertSent(id: string, sentAtIso: string, sentKey: string): void {
+  db.prepare(
+    'UPDATE reminder_alerts SET last_sent_at = ?, last_sent_key = ? WHERE id = ?'
+  ).run(sentAtIso, sentKey, id);
+}
+
+export function hasPushDeliveryBeenSent(deliveryKey: string): boolean {
+  const row = db
+    .prepare('SELECT delivery_key FROM push_delivery_log WHERE delivery_key = ?')
+    .get(deliveryKey) as { delivery_key: string } | undefined;
+  return Boolean(row);
+}
+
+export function recordPushDeliverySent(deliveryKey: string, sentAtIso: string): void {
+  db.prepare(
+    `INSERT INTO push_delivery_log (delivery_key, sent_at)
+     VALUES (?, ?)
+     ON CONFLICT(delivery_key) DO UPDATE SET sent_at = excluded.sent_at`
+  ).run(deliveryKey, sentAtIso);
+}
+
+export function pruneOldPushDeliveryLogs(olderThanIso: string): void {
+  db.prepare('DELETE FROM push_delivery_log WHERE sent_at < ?').run(olderThanIso);
 }
 
 let bootLogged = false;

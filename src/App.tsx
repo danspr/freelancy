@@ -24,6 +24,8 @@ import {
   ProjectCategory,
   ProjectDetailSection,
   ProjectTaskCategory,
+  ReminderAlert,
+  ReminderRepeat,
   Task,
   TaskCategoryTemplate,
   TaskStatus,
@@ -79,6 +81,14 @@ import {
   restoreLocalSession,
   setLocalSession,
 } from './services/localAuth';
+import {
+  getCurrentBrowserPushSubscription,
+  isWebPushSupported,
+  sendTestBackgroundPush,
+  showLocalNotificationSafe,
+  subscribeDeviceToBackgroundPush,
+  unsubscribeDeviceFromBackgroundPush,
+} from './services/pushNotifications';
 import { computeWorkspaceAlerts } from './utils/alerts';
 import {
   addDaysISO,
@@ -110,6 +120,7 @@ import { ExpenseModal } from './components/ExpenseModal';
 import { DailyEntryDraft, DailyEntryModal } from './components/DailyEntryModal';
 import { VisitModal } from './components/VisitModal';
 import { MeetingModal } from './components/MeetingModal';
+import { ReminderDraft, ReminderModal } from './components/ReminderModal';
 import { NotificationsDrawer } from './components/NotificationsDrawer';
 import { ConfirmCalendarModal } from './components/ConfirmCalendarModal';
 import {
@@ -244,6 +255,12 @@ export default function App() {
   );
 
   const [alertsDrawerOpen, setAlertsDrawerOpen] = useState(false);
+  const [reminderModalOpen, setReminderModalOpen] = useState(false);
+  const [editingReminder, setEditingReminder] = useState<ReminderAlert | null>(null);
+  const [reminderDraft, setReminderDraft] = useState<ReminderDraft | null>(null);
+  const pushSupported = useMemo(() => isWebPushSupported(), []);
+  const [devicePushSubscribed, setDevicePushSubscribed] = useState(false);
+  const [pushBusy, setPushBusy] = useState(false);
   const [deleteConfirmRequest, setDeleteConfirmRequest] =
     useState<DeleteConfirmationRequest | null>(null);
   const [calendarConfirmQueue, setCalendarConfirmQueue] = useState<
@@ -407,6 +424,9 @@ export default function App() {
               : [],
             taskCategoryTemplates: Array.isArray(res.workspace.taskCategoryTemplates)
               ? res.workspace.taskCategoryTemplates
+              : [],
+            reminders: Array.isArray(res.workspace.reminders)
+              ? res.workspace.reminders
               : [],
             settings: {
               ...fallbackDefaults.settings,
@@ -734,7 +754,7 @@ export default function App() {
     notifyInfo('Outlook Calendar disconnected');
   };
 
-  // Compute automated deadline, visit & budget alerts
+  // Compute automated planned task, deadline, meeting, visit & budget alerts
   const allAlerts = useMemo(
     () =>
       computeWorkspaceAlerts(
@@ -744,7 +764,9 @@ export default function App() {
         workspace.settings,
         workspace.visits,
         workspace.maintenanceProjects,
-        workspace.workLogs
+        workspace.workLogs,
+        workspace.meetings,
+        workspace.dailyTasks
       ),
     [
       workspace.projects,
@@ -754,6 +776,8 @@ export default function App() {
       workspace.visits,
       workspace.maintenanceProjects,
       workspace.workLogs,
+      workspace.meetings,
+      workspace.dailyTasks,
     ]
   );
 
@@ -776,10 +800,217 @@ export default function App() {
     for (const alert of visibleAlerts) {
       if (alert.severity === 'critical' && !notifiedIdsRef.current.has(alert.id)) {
         notifiedIdsRef.current.add(alert.id);
-        new Notification(alert.title, { body: alert.detail });
+        void showLocalNotificationSafe(alert.title, alert.detail, {
+          projectId: alert.projectId,
+          section: alert.projectId ? 'projects' : undefined,
+        });
       }
     }
   }, [visibleAlerts, workspace.settings.browserNotificationsEnabled]);
+
+  // Keep browser timezone offset synced in workspace settings when changed
+  useEffect(() => {
+    if (!localUser || localUser.role === 'viewer') return;
+    if (dbLoadedForUserIdRef.current !== localUser.id) return;
+    const tzOffset = new Date().getTimezoneOffset();
+    if (workspace.settings.timezoneOffsetMinutes !== tzOffset) {
+      setWorkspace((prev) => ({
+        ...prev,
+        settings: { ...prev.settings, timezoneOffsetMinutes: tzOffset },
+      }));
+    }
+  }, [localUser, workspace.settings.timezoneOffsetMinutes]);
+
+  // Check current browser Web Push subscription status
+  useEffect(() => {
+    let active = true;
+    if (!localUser || !pushSupported) {
+      setDevicePushSubscribed(false);
+      return;
+    }
+    void getCurrentBrowserPushSubscription().then((sub) => {
+      if (active) setDevicePushSubscribed(Boolean(sub));
+    });
+    return () => {
+      active = false;
+    };
+  }, [localUser, pushSupported]);
+
+  // Foreground reminder check while app is open (provides in-app toast & local notification fallback when push isn't subscribed)
+  const firedForegroundRemindersRef = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    if (!localUser) return;
+
+    const checkDueReminders = () => {
+      const now = new Date();
+      const todayISO = getTodayISO();
+      const nowHHMM = `${String(now.getHours()).padStart(2, '0')}:${String(
+        now.getMinutes()
+      ).padStart(2, '0')}`;
+      const dayOfWeek = now.getDay();
+      const nowMins = now.getHours() * 60 + now.getMinutes();
+
+      const dueUpdates: Array<{ id: string; occKey: string; sentAt: string }> = [];
+
+      for (const rem of workspace.reminders) {
+        if (!rem.enabled) continue;
+        if (!rem.remindDate || !rem.remindTime) continue;
+
+        let occKey: string | null = null;
+        if (rem.repeat === 'none') {
+          if (
+            (rem.remindDate === todayISO && nowHHMM >= rem.remindTime) ||
+            rem.remindDate < todayISO
+          ) {
+            const sched = new Date(`${rem.remindDate}T${rem.remindTime}:00`);
+            const diff = now.getTime() - sched.getTime();
+            if (!Number.isNaN(diff) && diff >= 0 && diff <= 24 * 60 * 60 * 1000) {
+              occKey = `${rem.remindDate}T${rem.remindTime}`;
+            }
+          }
+        } else if (todayISO >= rem.remindDate && nowHHMM >= rem.remindTime) {
+          const [rh, rm] = rem.remindTime.split(':').map(Number);
+          const remMins = (rh || 0) * 60 + (rm || 0);
+          if (nowMins - remMins <= 360) {
+            if (rem.repeat === 'daily') {
+              occKey = `${todayISO}T${rem.remindTime}`;
+            } else if (rem.repeat === 'weekdays' && dayOfWeek >= 1 && dayOfWeek <= 5) {
+              occKey = `${todayISO}T${rem.remindTime}`;
+            } else if (rem.repeat === 'weekly') {
+              const [y, m, d] = rem.remindDate.split('-').map(Number);
+              const startDow = new Date(Date.UTC(y, (m || 1) - 1, d || 1)).getUTCDay();
+              if (dayOfWeek === startDow) {
+                occKey = `${todayISO}T${rem.remindTime}`;
+              }
+            }
+          }
+        }
+
+        if (!occKey) continue;
+        if (rem.lastSentKey === occKey) continue;
+
+        const dedupeId = `${rem.id}:${occKey}`;
+        if (firedForegroundRemindersRef.current.has(dedupeId)) continue;
+        firedForegroundRemindersRef.current.add(dedupeId);
+
+        const linkedTask = rem.taskId
+          ? workspace.tasks.find((t) => t.id === rem.taskId)
+          : undefined;
+        if (rem.repeat === 'none' && linkedTask?.status === 'done') continue;
+
+        const detail =
+          rem.message.trim() ||
+          (linkedTask ? `Task: ${linkedTask.title}` : `Scheduled for ${rem.remindTime}`);
+        notifyInfo(`Reminder: ${rem.title}`, detail);
+
+        if (!devicePushSubscribed) {
+          void showLocalNotificationSafe(rem.title, detail, {
+            reminderId: rem.id,
+            taskId: rem.taskId,
+            projectId: rem.projectId ?? linkedTask?.projectId,
+            section: rem.projectId || linkedTask?.projectId ? 'projects' : rem.taskId ? 'tasks' : 'daily_tasks',
+          });
+          if (localUser.role !== 'viewer') {
+            dueUpdates.push({
+              id: rem.id,
+              occKey,
+              sentAt: now.toISOString(),
+            });
+          }
+        }
+      }
+
+      // Automatic foreground reminders for upcoming meetings & customer visits while app is open
+      if (workspace.settings.backgroundTaskRemindersEnabled) {
+        const meetingLead = Math.max(5, workspace.settings.meetingLeadMinutes ?? 15);
+        const visitLead = Math.max(5, workspace.settings.visitLeadMinutes ?? 30);
+
+        if (workspace.settings.remindMeetingsEnabled !== false) {
+          for (const m of workspace.meetings) {
+            if (m.status !== 'scheduled' || m.meetingDate !== todayISO) continue;
+            const [mh, mm] = m.startTime.split(':').map(Number);
+            if (!Number.isFinite(mh) || !Number.isFinite(mm)) continue;
+            const minsUntil = mh * 60 + mm - nowMins;
+            if (minsUntil >= 0 && minsUntil <= meetingLead) {
+              const fgKey = `auto:meeting:${m.id}:${todayISO}`;
+              if (firedForegroundRemindersRef.current.has(fgKey)) continue;
+              firedForegroundRemindersRef.current.add(fgKey);
+
+              const title =
+                minsUntil <= 1
+                  ? `Meeting starting now: ${m.title}`
+                  : `Meeting in ${minsUntil} min: ${m.title}`;
+              const detail = `${m.startTime}${m.location ? ` · ${m.location}` : ''}`;
+              notifyInfo(title, detail);
+              if (!devicePushSubscribed) {
+                void showLocalNotificationSafe(title, detail, {
+                  section: 'daily_tasks',
+                  projectId: m.projectId,
+                });
+              }
+            }
+          }
+        }
+
+        if (workspace.settings.remindVisitsEnabled !== false) {
+          for (const v of workspace.visits) {
+            if (v.status !== 'scheduled' || v.visitDate !== todayISO) continue;
+            const [vh, vm] = v.visitTime.split(':').map(Number);
+            if (!Number.isFinite(vh) || !Number.isFinite(vm)) continue;
+            const minsUntil = vh * 60 + vm - nowMins;
+            if (minsUntil >= 0 && minsUntil <= visitLead) {
+              const fgKey = `auto:visit:${v.id}:${todayISO}`;
+              if (firedForegroundRemindersRef.current.has(fgKey)) continue;
+              firedForegroundRemindersRef.current.add(fgKey);
+
+              const title =
+                minsUntil <= 1
+                  ? `Visit starting now: ${v.customerName}`
+                  : `Visit in ${minsUntil} min: ${v.customerName}`;
+              const detail = `${v.visitTime}${v.location ? ` · ${v.location}` : ''}`;
+              notifyInfo(title, detail);
+              if (!devicePushSubscribed) {
+                void showLocalNotificationSafe(title, detail, {
+                  section: 'visits',
+                  projectId: v.projectId,
+                });
+              }
+            }
+          }
+        }
+      }
+
+      if (dueUpdates.length > 0) {
+        const updateMap = new Map(dueUpdates.map((u) => [u.id, u]));
+        setWorkspace((prev) => ({
+          ...prev,
+          reminders: prev.reminders.map((r) => {
+            const u = updateMap.get(r.id);
+            return u
+              ? { ...r, lastSentKey: u.occKey, lastSentAt: u.sentAt }
+              : r;
+          }),
+        }));
+      }
+    };
+
+    checkDueReminders();
+    const timer = window.setInterval(checkDueReminders, 20_000);
+    return () => window.clearInterval(timer);
+  }, [
+    localUser,
+    workspace.reminders,
+    workspace.tasks,
+    workspace.meetings,
+    workspace.visits,
+    workspace.settings.backgroundTaskRemindersEnabled,
+    workspace.settings.remindMeetingsEnabled,
+    workspace.settings.meetingLeadMinutes,
+    workspace.settings.remindVisitsEnabled,
+    workspace.settings.visitLeadMinutes,
+    devicePushSubscribed,
+    notifyInfo,
+  ]);
 
   const externalSyncEnabled = workspace.settings.externalCalendarSyncEnabled;
   const googleConnected = externalSyncEnabled && Boolean(googleToken);
@@ -3807,12 +4038,262 @@ export default function App() {
     setAlertsDrawerOpen(false);
     if (alert.kind === 'visit_upcoming') {
       setActiveSection('visits');
+    } else if (alert.kind === 'meeting_upcoming') {
+      setActiveSection('daily_tasks');
     } else if (alert.kind === 'budget_exceeded' || alert.kind === 'budget_warning') {
       setActiveSection('budgets');
     } else if (alert.projectId) {
       setSelectedProjectId(alert.projectId);
       setActiveSection('projects');
+    } else if (alert.kind === 'task_planned') {
+      setActiveSection('daily_tasks');
+    } else {
+      setActiveSection('tasks');
     }
+  };
+
+  // Navigate to target view when clicking a background notification
+  const applyNotificationNavigation = useCallback(
+    (payload: { section?: unknown; projectId?: unknown; taskId?: unknown }) => {
+      if (!localUser) return;
+      const validSections: WorkspaceSection[] = [
+        'dashboard',
+        'projects',
+        'daily_tasks',
+        'tasks',
+        'calendar',
+        'visits',
+        'budgets',
+        'logs',
+        'settings',
+        'users',
+      ];
+      if (
+        typeof payload.projectId === 'string' &&
+        payload.projectId.trim() &&
+        canAccessSection('projects')
+      ) {
+        setSelectedProjectId(payload.projectId);
+        setActiveSection('projects');
+        return;
+      }
+      if (
+        typeof payload.section === 'string' &&
+        validSections.includes(payload.section as WorkspaceSection) &&
+        canAccessSection(payload.section as WorkspaceSection)
+      ) {
+        if (payload.section === 'projects') {
+          setSelectedProjectId(null);
+        }
+        setActiveSection(payload.section as WorkspaceSection);
+      }
+    },
+    [localUser, canAccessSection]
+  );
+
+  useEffect(() => {
+    if (!localUser) return;
+    const params = new URLSearchParams(window.location.search);
+    const sectionParam = params.get('section');
+    const projectParam = params.get('projectId');
+    const taskParam = params.get('taskId');
+    if (sectionParam || projectParam || taskParam) {
+      applyNotificationNavigation({
+        section: sectionParam,
+        projectId: projectParam,
+        taskId: taskParam,
+      });
+      window.history.replaceState({}, '', window.location.pathname);
+    }
+  }, [localUser, applyNotificationNavigation]);
+
+  useEffect(() => {
+    if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return;
+    const handleSwMessage = (event: MessageEvent) => {
+      if (event.data && event.data.type === 'NOTIFICATION_CLICK') {
+        applyNotificationNavigation(
+          (event.data.payload as {
+            section?: unknown;
+            projectId?: unknown;
+            taskId?: unknown;
+          }) || {}
+        );
+      }
+    };
+    navigator.serviceWorker.addEventListener('message', handleSwMessage);
+    return () => {
+      navigator.serviceWorker.removeEventListener('message', handleSwMessage);
+    };
+  }, [applyNotificationNavigation]);
+
+  // Background Web Push Handlers
+  const handleEnableBackgroundPush = useCallback(async (): Promise<boolean> => {
+    setPushBusy(true);
+    try {
+      await subscribeDeviceToBackgroundPush();
+      setDevicePushSubscribed(true);
+      setWorkspace((prev) => ({
+        ...prev,
+        settings: {
+          ...prev.settings,
+          browserNotificationsEnabled: true,
+          timezoneOffsetMinutes: new Date().getTimezoneOffset(),
+        },
+      }));
+      notifySuccess(
+        'Background alerts enabled',
+        'You will receive notifications even when Freelancy is closed.'
+      );
+      return true;
+    } catch (err: unknown) {
+      const msg =
+        err instanceof Error ? err.message : 'Failed to enable background alerts.';
+      notifyError('Could not enable alerts', msg);
+      return false;
+    } finally {
+      setPushBusy(false);
+    }
+  }, [notifyError, notifySuccess]);
+
+  const handleDisableBackgroundPush = useCallback(async (): Promise<void> => {
+    setPushBusy(true);
+    try {
+      await unsubscribeDeviceFromBackgroundPush();
+      setDevicePushSubscribed(false);
+      setWorkspace((prev) => ({
+        ...prev,
+        settings: {
+          ...prev.settings,
+          browserNotificationsEnabled: false,
+        },
+      }));
+      notifyInfo('Background alerts turned off for this device.');
+    } catch (err: unknown) {
+      const msg =
+        err instanceof Error ? err.message : 'Failed to disable background alerts.';
+      notifyError('Could not disable alerts', msg);
+    } finally {
+      setPushBusy(false);
+    }
+  }, [notifyError, notifyInfo]);
+
+  const handleSendTestPush = useCallback(async (): Promise<void> => {
+    setPushBusy(true);
+    try {
+      const result = await sendTestBackgroundPush();
+      if (result.sent > 0) {
+        notifySuccess(
+          'Test alert sent',
+          `Delivered to ${result.sent} subscribed device${result.sent === 1 ? '' : 's'}.`
+        );
+      } else {
+        notifyError(
+          'No active subscriptions',
+          'Enable background alerts on this device first.'
+        );
+      }
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Failed to send test alert.';
+      notifyError('Test alert failed', msg);
+    } finally {
+      setPushBusy(false);
+    }
+  }, [notifyError, notifySuccess]);
+
+  // Reminder Alert CRUD
+  const openNewReminder = () => {
+    if (isReadOnly) return;
+    setEditingReminder(null);
+    setReminderDraft(null);
+    setReminderModalOpen(true);
+  };
+
+  const openEditReminder = (rem: ReminderAlert) => {
+    if (isReadOnly) return;
+    setEditingReminder(rem);
+    setReminderDraft(null);
+    setReminderModalOpen(true);
+  };
+
+  const handleSaveReminder = (
+    data: {
+      title: string;
+      message: string;
+      remindDate: string;
+      remindTime: string;
+      timezoneOffsetMinutes: number;
+      repeat: ReminderRepeat;
+      enabled: boolean;
+      taskId?: string;
+      projectId?: string;
+    },
+    existingId?: string
+  ) => {
+    if (isReadOnly) return;
+    const nowISO = new Date().toISOString();
+    if (existingId) {
+      setWorkspace((prev) => ({
+        ...prev,
+        reminders: prev.reminders.map((r) =>
+          r.id === existingId
+            ? {
+                ...r,
+                ...data,
+                lastSentAt: undefined,
+                lastSentKey: undefined,
+                updatedAt: nowISO,
+              }
+            : r
+        ),
+      }));
+      notifySuccess('Reminder updated', `${data.title} · ${data.remindDate} ${data.remindTime}`);
+    } else {
+      const created: ReminderAlert = {
+        id: createId('rem'),
+        ...data,
+        createdAt: nowISO,
+        updatedAt: nowISO,
+      };
+      setWorkspace((prev) => ({
+        ...prev,
+        reminders: [created, ...prev.reminders],
+      }));
+      notifySuccess('Reminder scheduled', `${data.title} · ${data.remindDate} ${data.remindTime}`);
+    }
+  };
+
+  const handleToggleReminder = (rem: ReminderAlert) => {
+    if (isReadOnly) return;
+    const nowISO = new Date().toISOString();
+    setWorkspace((prev) => ({
+      ...prev,
+      reminders: prev.reminders.map((r) =>
+        r.id === rem.id
+          ? {
+              ...r,
+              enabled: !r.enabled,
+              updatedAt: nowISO,
+            }
+          : r
+      ),
+    }));
+  };
+
+  const handleDeleteReminder = (rem: ReminderAlert) => {
+    if (isReadOnly) return;
+    setDeleteConfirmRequest({
+      title: 'Delete Reminder Alert',
+      itemName: rem.title,
+      description: 'Are you sure you want to delete this scheduled reminder alert?',
+      confirmLabel: 'Delete Reminder',
+      onConfirm: () => {
+        setWorkspace((prev) => ({
+          ...prev,
+          reminders: prev.reminders.filter((r) => r.id !== rem.id),
+        }));
+        notifyInfo('Reminder deleted', rem.title);
+      },
+    });
   };
 
   // Modal openers (blocked when viewer read-only)
@@ -4466,6 +4947,13 @@ export default function App() {
               onOpenUsersAccess={
                 canManageUsers ? () => setActiveSection('users') : undefined
               }
+              isPushSupported={pushSupported}
+              devicePushSubscribed={devicePushSubscribed}
+              pushBusy={pushBusy}
+              onEnableBackgroundPush={handleEnableBackgroundPush}
+              onDisableBackgroundPush={handleDisableBackgroundPush}
+              onSendTestPush={handleSendTestPush}
+              onOpenReminders={() => setAlertsDrawerOpen(true)}
             />
           )}
 
@@ -4627,6 +5115,42 @@ export default function App() {
         onDismissAlert={handleDismissAlert}
         onClearDismissed={handleClearDismissed}
         onNavigateAlert={handleNavigateAlert}
+        settings={workspace.settings}
+        onUpdateSettings={(next) => {
+          if (!isReadOnly) handleUpdateSettings(next);
+        }}
+        reminders={workspace.reminders}
+        tasks={workspace.tasks}
+        projects={workspace.projects}
+        isReadOnly={isReadOnly}
+        isPushSupported={pushSupported}
+        devicePushSubscribed={devicePushSubscribed}
+        pushBusy={pushBusy}
+        onEnableBackgroundPush={handleEnableBackgroundPush}
+        onDisableBackgroundPush={handleDisableBackgroundPush}
+        onSendTestPush={handleSendTestPush}
+        onOpenNewReminder={openNewReminder}
+        onEditReminder={openEditReminder}
+        onToggleReminder={handleToggleReminder}
+        onDeleteReminder={handleDeleteReminder}
+      />
+
+      <ReminderModal
+        open={reminderModalOpen}
+        editingReminder={editingReminder}
+        initialDraft={reminderDraft}
+        tasks={workspace.tasks}
+        projects={workspace.projects}
+        isPushSupported={pushSupported}
+        devicePushSubscribed={devicePushSubscribed}
+        subscribingPush={pushBusy}
+        onEnableBackgroundPush={handleEnableBackgroundPush}
+        onClose={() => {
+          setReminderModalOpen(false);
+          setEditingReminder(null);
+          setReminderDraft(null);
+        }}
+        onSave={handleSaveReminder}
       />
 
       <ConfirmCalendarModal

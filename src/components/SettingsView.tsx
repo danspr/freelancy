@@ -87,6 +87,13 @@ interface SettingsViewProps {
   onDeleteMaintenanceProject: (project: MaintenanceProject) => void;
   onLogout: () => void;
   onOpenUsersAccess?: () => void;
+  isPushSupported?: boolean;
+  devicePushSubscribed?: boolean;
+  pushBusy?: boolean;
+  onEnableBackgroundPush?: () => Promise<boolean>;
+  onDisableBackgroundPush?: () => Promise<void>;
+  onSendTestPush?: () => Promise<void>;
+  onOpenReminders?: () => void;
 }
 
 const SECTION_NAMES: Record<WorkspaceSection, string> = {
@@ -153,6 +160,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onDeleteMaintenanceProject,
   onLogout,
   onOpenUsersAccess,
+  isPushSupported = false,
+  devicePushSubscribed = false,
+  pushBusy = false,
+  onEnableBackgroundPush,
+  onDisableBackgroundPush,
+  onSendTestPush,
+  onOpenReminders,
 }) => {
   const { notifyError, notifyInfo, notifySuccess, setBackgroundBusy } =
     useNotifications();
@@ -482,6 +496,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
   const handleToggleBrowserAlerts = async () => {
     if (!settings.browserNotificationsEnabled && typeof Notification !== 'undefined') {
+      if (isPushSupported && onEnableBackgroundPush) {
+        await onEnableBackgroundPush();
+        return;
+      }
       const perm = await Notification.requestPermission();
       if (perm !== 'granted') {
         notifyError(
@@ -491,8 +509,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       }
       onUpdateSettings({ browserNotificationsEnabled: perm === 'granted' });
     } else {
+      if (devicePushSubscribed && onDisableBackgroundPush) {
+        await onDisableBackgroundPush();
+      }
       onUpdateSettings({
-        browserNotificationsEnabled: !settings.browserNotificationsEnabled,
+        browserNotificationsEnabled: false,
       });
     }
   };
@@ -1625,9 +1646,25 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 </span>
               </div>
               <div className="px-4 py-3 flex items-center justify-between">
-                <span className="text-slate-500">Browser alerts</span>
-                <span className="font-semibold text-slate-900">
-                  {settings.browserNotificationsEnabled ? 'Enabled' : 'Disabled'}
+                <span className="text-slate-500">Background alerts</span>
+                <span
+                  className={`font-semibold ${
+                    devicePushSubscribed ? 'text-emerald-700' : 'text-slate-900'
+                  }`}
+                >
+                  {devicePushSubscribed
+                    ? 'Active on device'
+                    : settings.browserNotificationsEnabled
+                      ? 'Browser only'
+                      : 'Disabled'}
+                </span>
+              </div>
+              <div className="px-4 py-3 flex items-center justify-between">
+                <span className="text-slate-500">Daily task reminder</span>
+                <span className="font-mono font-semibold text-slate-900">
+                  {settings.backgroundTaskRemindersEnabled
+                    ? settings.dailyDigestTime || '08:30'
+                    : 'Off'}
                 </span>
               </div>
             </div>
@@ -1807,23 +1844,263 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 <div className="pt-3 flex items-center justify-between gap-4">
                   <div>
                     <div className="text-xs font-medium text-slate-900">
-                      Desktop browser notifications
+                      Background push notifications (this device)
                     </div>
                     <div className="text-[11px] text-slate-500">
-                      Send browser alerts when critical deadlines are overdue.
+                      {devicePushSubscribed
+                        ? 'Subscribed — reminders and pending task alerts arrive even when Freelancy is closed.'
+                        : 'Receive reminder alerts in the background without keeping the web app open.'}
                     </div>
                   </div>
-                  <button
-                    type="button"
-                    onClick={handleToggleBrowserAlerts}
-                    className={`rounded-md border px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
-                      settings.browserNotificationsEnabled
-                        ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
-                        : 'border-slate-200 bg-white text-slate-600'
-                    }`}
-                  >
-                    {settings.browserNotificationsEnabled ? 'Enabled' : 'Enable'}
-                  </button>
+                  <div className="flex items-center gap-2 shrink-0">
+                    {devicePushSubscribed && onSendTestPush && (
+                      <button
+                        type="button"
+                        disabled={pushBusy}
+                        onClick={() => void onSendTestPush()}
+                        className="rounded-md border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap disabled:opacity-50"
+                      >
+                        Test Push
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      disabled={pushBusy}
+                      onClick={() => void handleToggleBrowserAlerts()}
+                      className={`rounded-md border px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 disabled:opacity-50 ${
+                        devicePushSubscribed || settings.browserNotificationsEnabled
+                          ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                          : 'border-slate-200 bg-white text-slate-600'
+                      }`}
+                    >
+                      {pushBusy
+                        ? 'Working...'
+                        : devicePushSubscribed
+                          ? 'Active'
+                          : settings.browserNotificationsEnabled
+                            ? 'Enabled'
+                            : 'Enable'}
+                    </button>
+                  </div>
+                </div>
+
+                <div className="pt-3 mt-3 border-t border-slate-200 space-y-3">
+                  <div className="flex items-center justify-between gap-4">
+                    <div>
+                      <div className="text-xs font-medium text-slate-900">
+                        Automatic schedule & task reminders
+                      </div>
+                      <div className="text-[11px] text-slate-500">
+                        Automatically notifies from your Plan Dates, Deadlines, Meetings, and Visits without extra reminder entries.
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      {settings.backgroundTaskRemindersEnabled && (
+                        <input
+                          type="time"
+                          aria-label="Daily reminder time"
+                          disabled={isViewer}
+                          value={settings.dailyDigestTime || '08:30'}
+                          onChange={(e) =>
+                            onUpdateSettings({
+                              dailyDigestTime: e.target.value || '08:30',
+                              timezoneOffsetMinutes: new Date().getTimezoneOffset(),
+                            })
+                          }
+                          className="rounded-md border border-slate-200 bg-white px-2.5 py-1.5 font-mono text-xs text-slate-900 focus:border-blue-600 focus:outline-none disabled:bg-slate-50"
+                        />
+                      )}
+                      <button
+                        type="button"
+                        disabled={isViewer}
+                        onClick={() =>
+                          onUpdateSettings({
+                            backgroundTaskRemindersEnabled:
+                              !settings.backgroundTaskRemindersEnabled,
+                            timezoneOffsetMinutes: new Date().getTimezoneOffset(),
+                          })
+                        }
+                        className={`rounded-md border px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 disabled:opacity-50 ${
+                          settings.backgroundTaskRemindersEnabled
+                            ? 'border-blue-200 bg-blue-50 text-blue-700'
+                            : 'border-slate-200 bg-white text-slate-600'
+                        }`}
+                      >
+                        {settings.backgroundTaskRemindersEnabled ? 'Enabled' : 'Off'}
+                      </button>
+                    </div>
+                  </div>
+
+                  {settings.backgroundTaskRemindersEnabled && (
+                    <div className="rounded-md border border-slate-200 bg-slate-50/60 divide-y divide-slate-200">
+                      <div className="px-3.5 py-2.5 flex items-center justify-between gap-3">
+                        <div>
+                          <div className="text-xs font-medium text-slate-900">
+                            Tasks based on Plan Date
+                          </div>
+                          <div className="text-[11px] text-slate-500">
+                            Notifies at {settings.dailyDigestTime || '08:30'} for tasks planned today
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          disabled={isViewer}
+                          onClick={() =>
+                            onUpdateSettings({
+                              remindPlannedTasksEnabled:
+                                settings.remindPlannedTasksEnabled === false,
+                            })
+                          }
+                          className={`rounded-md border px-2.5 py-1 text-xs font-medium ${
+                            settings.remindPlannedTasksEnabled !== false
+                              ? 'border-blue-200 bg-blue-50 text-blue-700'
+                              : 'border-slate-200 bg-white text-slate-600'
+                          }`}
+                        >
+                          {settings.remindPlannedTasksEnabled !== false ? 'On' : 'Off'}
+                        </button>
+                      </div>
+
+                      <div className="px-3.5 py-2.5 flex items-center justify-between gap-3">
+                        <div>
+                          <div className="text-xs font-medium text-slate-900">
+                            Task Deadlines
+                          </div>
+                          <div className="text-[11px] text-slate-500">
+                            Overdue & due within {settings.deadlineLeadDays}d lead time
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          disabled={isViewer}
+                          onClick={() =>
+                            onUpdateSettings({
+                              remindDeadlinesEnabled:
+                                settings.remindDeadlinesEnabled === false,
+                            })
+                          }
+                          className={`rounded-md border px-2.5 py-1 text-xs font-medium ${
+                            settings.remindDeadlinesEnabled !== false
+                              ? 'border-blue-200 bg-blue-50 text-blue-700'
+                              : 'border-slate-200 bg-white text-slate-600'
+                          }`}
+                        >
+                          {settings.remindDeadlinesEnabled !== false ? 'On' : 'Off'}
+                        </button>
+                      </div>
+
+                      <div className="px-3.5 py-2.5 flex items-center justify-between gap-3">
+                        <div>
+                          <div className="text-xs font-medium text-slate-900">
+                            Meetings
+                          </div>
+                          <div className="text-[11px] text-slate-500">
+                            Morning heads-up & pre-meeting alert
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          {settings.remindMeetingsEnabled !== false && (
+                            <select
+                              aria-label="Meeting reminder lead time"
+                              disabled={isViewer}
+                              value={settings.meetingLeadMinutes ?? 15}
+                              onChange={(e) =>
+                                onUpdateSettings({
+                                  meetingLeadMinutes: Number(e.target.value) || 15,
+                                })
+                              }
+                              className="rounded-md border border-slate-200 bg-white px-2 py-1 text-xs text-slate-800"
+                            >
+                              <option value={10}>10m before</option>
+                              <option value={15}>15m before</option>
+                              <option value={30}>30m before</option>
+                              <option value={60}>60m before</option>
+                            </select>
+                          )}
+                          <button
+                            type="button"
+                            disabled={isViewer}
+                            onClick={() =>
+                              onUpdateSettings({
+                                remindMeetingsEnabled:
+                                  settings.remindMeetingsEnabled === false,
+                              })
+                            }
+                            className={`rounded-md border px-2.5 py-1 text-xs font-medium ${
+                              settings.remindMeetingsEnabled !== false
+                                ? 'border-blue-200 bg-blue-50 text-blue-700'
+                                : 'border-slate-200 bg-white text-slate-600'
+                            }`}
+                          >
+                            {settings.remindMeetingsEnabled !== false ? 'On' : 'Off'}
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="px-3.5 py-2.5 flex items-center justify-between gap-3">
+                        <div>
+                          <div className="text-xs font-medium text-slate-900">
+                            Customer Visits
+                          </div>
+                          <div className="text-[11px] text-slate-500">
+                            Morning heads-up & pre-visit alert
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          {settings.remindVisitsEnabled !== false && (
+                            <select
+                              aria-label="Customer visit reminder lead time"
+                              disabled={isViewer}
+                              value={settings.visitLeadMinutes ?? 30}
+                              onChange={(e) =>
+                                onUpdateSettings({
+                                  visitLeadMinutes: Number(e.target.value) || 30,
+                                })
+                              }
+                              className="rounded-md border border-slate-200 bg-white px-2 py-1 text-xs text-slate-800"
+                            >
+                              <option value={15}>15m before</option>
+                              <option value={30}>30m before</option>
+                              <option value={60}>1h before</option>
+                              <option value={120}>2h before</option>
+                            </select>
+                          )}
+                          <button
+                            type="button"
+                            disabled={isViewer}
+                            onClick={() =>
+                              onUpdateSettings({
+                                remindVisitsEnabled:
+                                  settings.remindVisitsEnabled === false,
+                              })
+                            }
+                            className={`rounded-md border px-2.5 py-1 text-xs font-medium ${
+                              settings.remindVisitsEnabled !== false
+                                ? 'border-blue-200 bg-blue-50 text-blue-700'
+                                : 'border-slate-200 bg-white text-slate-600'
+                            }`}
+                          >
+                            {settings.remindVisitsEnabled !== false ? 'On' : 'Off'}
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
+                  {onOpenReminders && (
+                    <div className="flex items-center justify-between gap-4 pt-1">
+                      <span className="text-[11px] text-slate-500">
+                        View active alerts & optional one-off follow-ups
+                      </span>
+                      <button
+                        type="button"
+                        onClick={onOpenReminders}
+                        className="rounded-md border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-blue-600 hover:bg-blue-50 whitespace-nowrap shrink-0"
+                      >
+                        Open Reminders
+                      </button>
+                    </div>
+                  )}
                 </div>
               </div>
             </div>
@@ -2653,22 +2930,222 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 </>
               )}
 
-              <div className="flex items-center justify-between py-2 border-t border-slate-200">
-                <span className="text-xs font-medium text-slate-900">
-                  Desktop browser notifications
-                </span>
-                <button
-                  type="button"
-                  onClick={handleToggleBrowserAlerts}
-                  className={`rounded-md border px-3 py-1.5 text-xs font-medium ${
-                    settings.browserNotificationsEnabled
-                      ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
-                      : 'border-slate-200 bg-white text-slate-600'
-                  }`}
-                >
-                  {settings.browserNotificationsEnabled ? 'Enabled' : 'Enable'}
-                </button>
+              <div className="flex items-center justify-between gap-2 py-2 border-t border-slate-200">
+                <div>
+                  <span className="text-xs font-medium text-slate-900 block">
+                    Background push notifications
+                  </span>
+                  <span className="text-[11px] text-slate-500">
+                    Notify even when web app is closed
+                  </span>
+                </div>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  {devicePushSubscribed && onSendTestPush && (
+                    <button
+                      type="button"
+                      disabled={pushBusy}
+                      onClick={() => void onSendTestPush()}
+                      className="rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700"
+                    >
+                      Test
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    disabled={pushBusy}
+                    onClick={() => void handleToggleBrowserAlerts()}
+                    className={`rounded-md border px-3 py-1.5 text-xs font-medium ${
+                      devicePushSubscribed || settings.browserNotificationsEnabled
+                        ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                        : 'border-slate-200 bg-white text-slate-600'
+                    }`}
+                  >
+                    {pushBusy
+                      ? '...'
+                      : devicePushSubscribed
+                        ? 'Active'
+                        : settings.browserNotificationsEnabled
+                          ? 'Enabled'
+                          : 'Enable'}
+                  </button>
+                </div>
               </div>
+
+              <div className="py-2 border-t border-slate-200 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-medium text-slate-900">
+                    Auto schedule reminders
+                  </span>
+                  <div className="flex items-center gap-2 shrink-0">
+                    {settings.backgroundTaskRemindersEnabled && (
+                      <input
+                        type="time"
+                        aria-label="Daily reminder time"
+                        value={settings.dailyDigestTime || '08:30'}
+                        onChange={(e) =>
+                          onUpdateSettings({
+                            dailyDigestTime: e.target.value || '08:30',
+                            timezoneOffsetMinutes: new Date().getTimezoneOffset(),
+                          })
+                        }
+                        className="rounded-md border border-slate-200 bg-white px-2 py-1 font-mono text-xs text-slate-900"
+                      />
+                    )}
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onUpdateSettings({
+                          backgroundTaskRemindersEnabled:
+                            !settings.backgroundTaskRemindersEnabled,
+                          timezoneOffsetMinutes: new Date().getTimezoneOffset(),
+                        })
+                      }
+                      className={`rounded-md border px-3 py-1.5 text-xs font-medium ${
+                        settings.backgroundTaskRemindersEnabled
+                          ? 'border-blue-200 bg-blue-50 text-blue-700'
+                          : 'border-slate-200 bg-white text-slate-600'
+                      }`}
+                    >
+                      {settings.backgroundTaskRemindersEnabled ? 'On' : 'Off'}
+                    </button>
+                  </div>
+                </div>
+
+                {settings.backgroundTaskRemindersEnabled && (
+                  <div className="space-y-2 pl-2 border-l-2 border-slate-200 text-xs">
+                    <div className="flex items-center justify-between">
+                      <span className="text-slate-700">Planned tasks (Plan Date)</span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onUpdateSettings({
+                            remindPlannedTasksEnabled:
+                              settings.remindPlannedTasksEnabled === false,
+                          })
+                        }
+                        className={`rounded border px-2.5 py-1 text-[11px] font-medium ${
+                          settings.remindPlannedTasksEnabled !== false
+                            ? 'border-blue-200 bg-blue-50 text-blue-700'
+                            : 'border-slate-200 bg-white text-slate-600'
+                        }`}
+                      >
+                        {settings.remindPlannedTasksEnabled !== false ? 'On' : 'Off'}
+                      </button>
+                    </div>
+                    <div className="flex items-center justify-between">
+                      <span className="text-slate-700">Task deadlines</span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onUpdateSettings({
+                            remindDeadlinesEnabled:
+                              settings.remindDeadlinesEnabled === false,
+                          })
+                        }
+                        className={`rounded border px-2.5 py-1 text-[11px] font-medium ${
+                          settings.remindDeadlinesEnabled !== false
+                            ? 'border-blue-200 bg-blue-50 text-blue-700'
+                            : 'border-slate-200 bg-white text-slate-600'
+                        }`}
+                      >
+                        {settings.remindDeadlinesEnabled !== false ? 'On' : 'Off'}
+                      </button>
+                    </div>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-slate-700">Meetings</span>
+                      <div className="flex items-center gap-1.5">
+                        {settings.remindMeetingsEnabled !== false && (
+                          <select
+                            value={settings.meetingLeadMinutes ?? 15}
+                            onChange={(e) =>
+                              onUpdateSettings({
+                                meetingLeadMinutes: Number(e.target.value) || 15,
+                              })
+                            }
+                            className="rounded border border-slate-200 bg-white px-1.5 py-1 text-[11px]"
+                          >
+                            <option value={10}>10m</option>
+                            <option value={15}>15m</option>
+                            <option value={30}>30m</option>
+                            <option value={60}>60m</option>
+                          </select>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onUpdateSettings({
+                              remindMeetingsEnabled:
+                                settings.remindMeetingsEnabled === false,
+                            })
+                          }
+                          className={`rounded border px-2.5 py-1 text-[11px] font-medium ${
+                            settings.remindMeetingsEnabled !== false
+                              ? 'border-blue-200 bg-blue-50 text-blue-700'
+                              : 'border-slate-200 bg-white text-slate-600'
+                          }`}
+                        >
+                          {settings.remindMeetingsEnabled !== false ? 'On' : 'Off'}
+                        </button>
+                      </div>
+                    </div>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-slate-700">Customer visits</span>
+                      <div className="flex items-center gap-1.5">
+                        {settings.remindVisitsEnabled !== false && (
+                          <select
+                            value={settings.visitLeadMinutes ?? 30}
+                            onChange={(e) =>
+                              onUpdateSettings({
+                                visitLeadMinutes: Number(e.target.value) || 30,
+                              })
+                            }
+                            className="rounded border border-slate-200 bg-white px-1.5 py-1 text-[11px]"
+                          >
+                            <option value={15}>15m</option>
+                            <option value={30}>30m</option>
+                            <option value={60}>1h</option>
+                            <option value={120}>2h</option>
+                          </select>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onUpdateSettings({
+                              remindVisitsEnabled:
+                                settings.remindVisitsEnabled === false,
+                            })
+                          }
+                          className={`rounded border px-2.5 py-1 text-[11px] font-medium ${
+                            settings.remindVisitsEnabled !== false
+                              ? 'border-blue-200 bg-blue-50 text-blue-700'
+                              : 'border-slate-200 bg-white text-slate-600'
+                          }`}
+                        >
+                          {settings.remindVisitsEnabled !== false ? 'On' : 'Off'}
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {onOpenReminders && (
+                <div className="flex items-center justify-between py-2 border-t border-slate-200">
+                  <span className="text-xs font-medium text-slate-900">
+                    Active reminders & alerts
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setRulesModalOpen(false);
+                      onOpenReminders();
+                    }}
+                    className="rounded-md border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-blue-600"
+                  >
+                    View Alerts
+                  </button>
+                </div>
+              )}
 
               <div className="pt-3 border-t border-slate-200">
                 <button

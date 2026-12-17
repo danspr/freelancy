@@ -14,6 +14,7 @@ import {
   deleteLocalSession,
   deleteLocalSessionsForUser,
   deleteLocalUserRecord,
+  deletePushSubscriptionByEndpoint,
   findActiveApiTokenByHash,
   findActiveCalendarFeedByHash,
   getAllLocalUsers,
@@ -32,6 +33,7 @@ import {
   listActiveCalendarFeedHttpFlags,
   listApiTokens,
   listCalendarFeeds,
+  listPushSubscriptionsForUser,
   pruneExpiredLocalSessions,
   readWorkspaceFromDb,
   revokeApiTokenRecord,
@@ -53,9 +55,18 @@ import {
   updateCalendarFeedRecord,
   updateLocalUserRecord,
   upsertLocalSession,
+  upsertPushSubscription,
   writeWorkspaceToDb,
 } from './server/db.ts';
 import { buildCalendarFeedIcs } from './server/calendarIcs.ts';
+import {
+  ensureVapidConfigured,
+  evaluateAndDispatchBackgroundReminders,
+  sendPushNotificationToSubscriptions,
+  startBackgroundReminderScheduler,
+  validatePushEndpointUrl,
+  validatePushKeyString,
+} from './server/pushScheduler.ts';
 
 dotenv.config();
 
@@ -2081,11 +2092,120 @@ async function startServer() {
     }
     try {
       const saved = writeWorkspaceToDb(req.body);
+      void evaluateAndDispatchBackgroundReminders();
       res.json({ ok: true, workspace: saved });
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : 'Failed to save workspace to database.';
       res.status(500).json({ error: message });
     }
+  });
+
+  // Web Push Notification Subscription API (for background reminders)
+  app.get('/api/push/status', requireLocalAuth, (req: AuthedRequest, res: Response) => {
+    const keys = ensureVapidConfigured();
+    const subs = listPushSubscriptionsForUser(req.localUser!.id);
+    res.json({
+      configured: true,
+      vapidPublicKey: keys.publicKey,
+      subscriptionCount: subs.length,
+      subscriptions: subs.map((s) => {
+        let endpointHost = 'push-service';
+        try {
+          endpointHost = new URL(s.endpoint).hostname;
+        } catch {
+          endpointHost = 'push-service';
+        }
+        return {
+          id: s.id,
+          endpointHost,
+          userAgent: s.userAgent,
+          timezoneOffsetMinutes: s.timezoneOffsetMinutes,
+          createdAt: s.createdAt,
+          lastUsedAt: s.lastUsedAt,
+        };
+      }),
+    });
+  });
+
+  app.post('/api/push/subscribe', requireLocalAuth, (req: AuthedRequest, res: Response) => {
+    const subscription = req.body?.subscription as Record<string, unknown> | undefined;
+    if (!subscription || typeof subscription !== 'object') {
+      res.status(400).json({ error: 'Valid push subscription payload is required.' });
+      return;
+    }
+
+    const endpoint = validatePushEndpointUrl(subscription.endpoint);
+    if (!endpoint) {
+      res.status(400).json({ error: 'Invalid or unsupported push endpoint URL.' });
+      return;
+    }
+
+    const keys = subscription.keys as Record<string, unknown> | undefined;
+    const p256dh = validatePushKeyString(keys?.p256dh);
+    const auth = validatePushKeyString(keys?.auth);
+    if (!p256dh || !auth) {
+      res.status(400).json({ error: 'Valid push encryption keys (p256dh and auth) are required.' });
+      return;
+    }
+
+    const rawTz = Number(req.body?.timezoneOffsetMinutes);
+    const timezoneOffsetMinutes = Number.isFinite(rawTz)
+      ? Math.max(-840, Math.min(840, Math.round(rawTz)))
+      : 0;
+    const userAgent =
+      typeof req.headers['user-agent'] === 'string'
+        ? req.headers['user-agent'].slice(0, 240)
+        : '';
+
+    const saved = upsertPushSubscription({
+      id: `push_${crypto.randomBytes(8).toString('hex')}`,
+      userId: req.localUser!.id,
+      endpoint,
+      p256dh,
+      auth,
+      userAgent,
+      timezoneOffsetMinutes,
+      createdAt: new Date().toISOString(),
+    });
+
+    res.status(201).json({ ok: true, subscriptionId: saved.id });
+  });
+
+  app.post('/api/push/unsubscribe', requireLocalAuth, (req: AuthedRequest, res: Response) => {
+    const endpoint = typeof req.body?.endpoint === 'string' ? req.body.endpoint.trim() : '';
+    if (!endpoint) {
+      res.status(400).json({ error: 'Push endpoint is required to unsubscribe.' });
+      return;
+    }
+    const removed = deletePushSubscriptionByEndpoint(req.localUser!.id, endpoint);
+    res.json({ ok: true, removed });
+  });
+
+  app.post('/api/push/test', requireLocalAuth, async (req: AuthedRequest, res: Response) => {
+    const subs = listPushSubscriptionsForUser(req.localUser!.id);
+    if (subs.length === 0) {
+      res.status(400).json({
+        error: 'No active push subscription found on this account. Enable background notifications first.',
+      });
+      return;
+    }
+
+    const result = await sendPushNotificationToSubscriptions(subs, {
+      title: 'Freelancy Background Alerts Active',
+      body: 'Task reminders and alerts will appear here even when the web app is closed.',
+      tag: `freelancy-test-${Date.now()}`,
+      url: '/?section=daily_tasks',
+      section: 'daily_tasks',
+    });
+
+    if (result.sent === 0) {
+      res.status(502).json({
+        error: 'Push service rejected delivery. Try disabling and re-enabling background notifications on this device.',
+      });
+      return;
+    }
+
+    res.json({ ok: true, sent: result.sent, failed: result.failed });
   });
 
   app.get('/api/outlook/config', (_req, res) => {
@@ -2514,12 +2634,15 @@ async function startServer() {
     });
   }
 
+  const stopReminderScheduler = startBackgroundReminderScheduler();
+
   const server = httpServer.listen(PORT, '0.0.0.0', () => {
     console.log(`Freelancy server listening on http://0.0.0.0:${PORT}`);
   });
 
   const shutdown = (signal: string) => {
     console.log(`Received ${signal}, shutting down Freelancy server...`);
+    stopReminderScheduler();
     server.close(() => {
       process.exit(0);
     });

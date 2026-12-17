@@ -195,6 +195,25 @@ export interface WorkLog {
   createdAt: string;
 }
 
+export type ReminderRepeat = 'none' | 'daily' | 'weekdays' | 'weekly';
+
+export interface ReminderAlert {
+  id: string;
+  title: string;
+  message: string;
+  remindDate: string; // YYYY-MM-DD
+  remindTime: string; // HH:mm
+  timezoneOffsetMinutes: number;
+  repeat: ReminderRepeat;
+  enabled: boolean;
+  taskId?: string;
+  projectId?: string;
+  lastSentAt?: string;
+  lastSentKey?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface NotificationSettings {
   deadlineLeadDays: number; // Alert when deadline is within N days
   budgetWarningPercent: number; // Alert when project spend reaches N% of budget
@@ -204,6 +223,15 @@ export interface NotificationSettings {
   autoSyncGoogleCalendar: boolean;
   autoSyncOutlookCalendar: boolean;
   browserNotificationsEnabled: boolean;
+  backgroundTaskRemindersEnabled: boolean;
+  dailyDigestTime: string; // HH:mm local time for daily planned tasks & deadline reminders
+  timezoneOffsetMinutes: number; // Browser Date.getTimezoneOffset() minutes
+  remindPlannedTasksEnabled: boolean; // Auto-remind tasks scheduled by plan date
+  remindDeadlinesEnabled: boolean; // Auto-remind overdue & upcoming task deadlines
+  remindMeetingsEnabled: boolean; // Auto-remind scheduled meetings
+  meetingLeadMinutes: number; // Minutes before meeting startTime to notify
+  remindVisitsEnabled: boolean; // Auto-remind scheduled customer visits
+  visitLeadMinutes: number; // Minutes before visitTime to notify
   defaultProjectBudget: number;
   defaultMandayCost: number;
   defaultExpenseAmount: number;
@@ -214,11 +242,13 @@ export interface NotificationSettings {
 
 export type AlertSeverity = 'critical' | 'warning' | 'info';
 export type AlertKind =
+  | 'task_planned'
   | 'deadline_overdue'
   | 'deadline_upcoming'
+  | 'meeting_upcoming'
+  | 'visit_upcoming'
   | 'budget_exceeded'
-  | 'budget_warning'
-  | 'visit_upcoming';
+  | 'budget_warning';
 
 export interface AppAlert {
   id: string;
@@ -228,6 +258,7 @@ export interface AppAlert {
   detail: string;
   projectId?: string;
   taskId?: string;
+  meetingId?: string;
   visitId?: string;
   date?: string;
 }
@@ -355,4 +386,20 @@ export interface CalendarFeedSummary {
   lastAccessedAt?: string;
   revokedAt?: string;
   status: CalendarFeedStatus;
+}
+
+export interface PushSubscriptionSummary {
+  id: string;
+  endpointHost: string;
+  userAgent: string;
+  timezoneOffsetMinutes: number;
+  createdAt: string;
+  lastUsedAt?: string;
+}
+
+export interface PushStatusResponse {
+  configured: boolean;
+  vapidPublicKey: string;
+  subscriptionCount: number;
+  subscriptions: PushSubscriptionSummary[];
 }
