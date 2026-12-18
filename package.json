@@ -49,6 +49,7 @@
   "overrides": {
     "@grpc/grpc-js": "^1.14.7",
     "glob": "^15.0.0",
-    "minimatch": "^11.0.10"
+    "minimatch": "^11.0.10",
+    "websocket-driver": "^0.8.3"
   }
 }
