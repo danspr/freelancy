@@ -33,8 +33,12 @@ export interface DailyEntryDraft {
   maintenanceProjectId?: string;
   linkedTaskId?: string;
   taskCategoryId?: string;
+  status?: WorkLogStatus;
   date?: string;
+  startTime?: string;
+  durationMinutes?: number;
   notes?: string;
+  isDuplicate?: boolean;
 }
 
 interface DailyEntryModalProps {
@@ -166,11 +170,21 @@ export const DailyEntryModal: React.FC<DailyEntryModalProps> = ({
     setTaskCategoryId(
       initialDraft?.taskCategoryId ?? draftLinked?.taskCategoryId ?? ''
     );
-    setStatus('doing');
+    setStatus(initialDraft?.status ?? 'doing');
     setDate(initialDraft?.date || getTodayISO());
-    setStartTime(getCurrentTimeHHMM());
-    setDurationUnit('hours');
-    setDurationValue('1');
+    setStartTime(initialDraft?.startTime || getCurrentTimeHHMM());
+    const draftMins =
+      typeof initialDraft?.durationMinutes === 'number' &&
+      initialDraft.durationMinutes > 0
+        ? initialDraft.durationMinutes
+        : 60;
+    if (draftMins % 30 === 0) {
+      setDurationUnit('hours');
+      setDurationValue(String(Number((draftMins / 60).toFixed(2))));
+    } else {
+      setDurationUnit('minutes');
+      setDurationValue(String(draftMins));
+    }
     setNotes(initialDraft?.notes ?? '');
     setTaskSourceMode('planned');
     setSelectedTaskKey(draftLinked ? `task:${draftLinked.id}` : '');
@@ -428,7 +442,11 @@ export const DailyEntryModal: React.FC<DailyEntryModalProps> = ({
       <div className="flex h-full w-full max-w-none flex-col overflow-hidden bg-white sm:h-auto sm:max-h-[90dvh] sm:max-w-lg sm:rounded-xl sm:border sm:border-slate-200">
         <div className="flex shrink-0 items-center justify-between border-b border-slate-200 bg-white px-4 py-3.5 sm:px-6 sm:py-4">
           <h2 id="daily-entry-modal-title" className="font-display text-base font-semibold text-slate-900">
-            {editingWorkLog ? 'Edit Work Log' : 'Daily Entry'}
+            {editingWorkLog
+              ? 'Edit Work Log'
+              : initialDraft?.isDuplicate
+                ? 'Duplicate Work Log'
+                : 'Daily Entry'}
           </h2>
           <button
             type="button"
@@ -442,6 +460,11 @@ export const DailyEntryModal: React.FC<DailyEntryModalProps> = ({
 
         <form onSubmit={handleSubmit} className="flex min-h-0 flex-1 flex-col">
           <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 py-4 sm:p-6 space-y-4">
+            {!editingWorkLog && initialDraft?.isDuplicate && (
+              <div className="rounded-md border border-blue-200 bg-blue-50 px-3 py-2 text-xs text-blue-800">
+                Copied from existing entry. Adjust the date, start time, or duration below and save it as a new log.
+              </div>
+            )}
             {error && (
               <div className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-xs font-medium text-red-700">
                 {error}
@@ -932,7 +955,11 @@ export const DailyEntryModal: React.FC<DailyEntryModalProps> = ({
               type="submit"
               className="inline-flex min-h-[44px] sm:min-h-0 w-full sm:w-auto items-center justify-center rounded-md bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800"
             >
-              {editingWorkLog ? 'Update Entry' : 'Save Daily Entry'}
+              {editingWorkLog
+                ? 'Update Entry'
+                : initialDraft?.isDuplicate
+                  ? 'Save as New Log'
+                  : 'Save Daily Entry'}
             </button>
           </div>
         </form>

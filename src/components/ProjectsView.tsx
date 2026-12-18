@@ -10,6 +10,7 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
+  Copy,
   Edit2,
   Filter,
   FolderPlus,
@@ -143,6 +144,7 @@ interface ProjectsViewProps {
   onUpdateVisitStatus?: (visit: CustomerVisit, nextStatus: VisitStatus) => void;
   onOpenNewWorkLog?: (projectId: string, taskCategoryId?: string) => void;
   onEditWorkLog?: (log: WorkLog) => void;
+  onDuplicateWorkLog?: (log: WorkLog) => void;
   onUpdateWorkLogCategory?: (log: WorkLog, taskCategoryId: string | undefined) => void;
   onToggleWorkLogStatus?: (logId: string) => void;
   onDeleteWorkLog?: (logId: string) => void;
@@ -213,6 +215,7 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
   onUpdateVisitStatus,
   onOpenNewWorkLog,
   onEditWorkLog,
+  onDuplicateWorkLog,
   onUpdateWorkLogCategory,
   onToggleWorkLogStatus,
   onDeleteWorkLog,
@@ -4492,6 +4495,17 @@ export const ProjectsView: React.FC<ProjectsViewProps> = ({
                         </div>
                         {!isReadOnly && (
                           <div className="flex items-center gap-1">
+                            {onDuplicateWorkLog && (
+                              <button
+                                type="button"
+                                onClick={() => onDuplicateWorkLog(log)}
+                                className="inline-flex h-9 w-9 sm:h-8 sm:w-8 items-center justify-center rounded text-slate-400 hover:bg-blue-50 hover:text-blue-600"
+                                aria-label={`Duplicate work log ${log.title}`}
+                                title="Duplicate entry"
+                              >
+                                <Copy className="h-4 w-4 sm:h-3.5 sm:w-3.5" />
+                              </button>
+                            )}
                             {onEditWorkLog && (
                               <button
                                 type="button"

@@ -4691,6 +4691,24 @@ export default function App() {
                 setEditingWorkLog(log);
                 setDailyEntryModalOpen(true);
               }}
+              onDuplicateWorkLog={(log) => {
+                if (isReadOnly) return;
+                setEditingWorkLog(null);
+                setDailyEntryDraft({
+                  title: log.title,
+                  projectId: log.projectId,
+                  maintenanceProjectId: log.maintenanceProjectId,
+                  linkedTaskId: log.linkedTaskId,
+                  taskCategoryId: log.taskCategoryId,
+                  status: log.status,
+                  date: log.date,
+                  startTime: log.startTime,
+                  durationMinutes: log.durationMinutes,
+                  notes: log.notes,
+                  isDuplicate: true,
+                });
+                setDailyEntryModalOpen(true);
+              }}
               onUpdateWorkLogCategory={(log, taskCategoryId) => {
                 if (!isReadOnly) handleUpdateWorkLogCategory(log, taskCategoryId);
               }}
